@@ -1,10 +1,14 @@
 # MCP 增强型证据约束 ReAct Agent · 阶段汇报
 
 > 涉及仓库
-> - Agent 侧：`text-ReAct-agent`（GitHub: `bmmbll1881-creator/text-ReAct-agent`，master）
-> - RAG 侧：`evidence-reflective-trace-rag`（GitHub: `bmmbll1881-creator/evidence-reflective-trace-rag`，master）
+> - **当前**：单仓库 `react-rag-agent`（uv workspace，`packages/agent` + `packages/rag`）。
+>   本汇报文件随 Agent 代码迁入 `packages/agent/docs/`，历史记录 A1–A6 描述的是迁移前的两仓库阶段。
+> - 迁移前：Agent 侧 `text-ReAct-agent`、RAG 侧 `evidence-reflective-trace-rag`
+>   （GitHub: `bmmbll1881-creator/*`，master）。两个原仓库的提交历史保持不变，本次是复制而非改写。
 >
 > 方案文档：`docs/mcp-rag-integration-plan.md`
+>
+> 最新进展见文末 **A7：合并为 monorepo 并落地 P0 个人使用改造**。
 
 ---
 
@@ -348,3 +352,54 @@ Agent：ruff check .           All checks passed
        pytest -q              102 passed, 1 skipped
        demo.run_demo / demo.run_integrated_demo    行为不变 / 21/21
 ```
+
+---
+
+### 2026-10-30 · A7 合并为 monorepo 并落地 P0「个人使用」改造
+
+**背景**：A1–A6 阶段两端是两个独立仓库/两个 venv，`.env` 里写死 `E:/PycharmProjects/...`
+绝对路径，在线模式强依赖 Redis，启动要记多条命令。按"方案 A"新建单仓库
+`react-rag-agent`，用 `git archive` 把两端已提交源码完整复制进去（不带 `.git`/`.venv`/`.env`/
+数据），再在新仓库内落地 P0。两个原仓库保持原样，未删除、未改写。
+
+**结构改造**
+
+- 根 `pyproject.toml` 定义 uv workspace：`members = ["packages/agent", "packages/rag"]`，
+  根以 virtual 项目显式依赖两个成员（配 `[tool.uv.sources] workspace = true`），
+  因此**默认 `uv sync` 一次就把两端装进同一个 `.venv`、解析到唯一一份 `uv.lock`**。
+- Agent 由扁平模块改用 setuptools `py-modules` 打包，注册 `[project.scripts] react-agent`；
+  既有 `from config import ...` 等顶层导入保持不变，测试零改动即可通过。
+- dev 依赖组（pytest/pytest-asyncio/pytest-cov/ruff + ragas 评测全家桶）统一提升到根，
+  评测不再需要单独 `--extra evaluation`。删除两个子项目各自的旧 `uv.lock`。
+
+**P0 四项**
+
+| 项 | 实现 | 效果 |
+|---|---|---|
+| P0-1 消除绝对路径 | `config.py` 新增 `_find_repo_root()`；`RAG_MCP_PYTHON` 默认 `sys.executable`，`RAG_MCP_PROJECT`/`DATA_DIR`/`WORKSPACE` 按仓库结构推导；显式 env 仍优先 | 全仓库 grep 旧盘符 **0 命中**，换机器零改动 |
+| P0-2 Redis 可选 | `budget.py` 新增 `MemoryStore`/`MemoryBudget`/`_MemoryLock`（线程安全，模拟 Redis 最小接口）；`StepBudget` 按 `SESSION_BACKEND` 选择，默认 `memory`；保留 `RedisBudget` 与 `redis.from_url` 接口 | 在线 API **免 Redis**；原 Redis 测试靠 autouse fixture 切到 redis 仍全绿，新增 `test_memory_budget.py` 覆盖内存路径 |
+| P0-3 一键启动 | 新增 `react_agent_cli.py`：`serve` 首跑自动调用 RAG 侧唯一 seed 逻辑建演示库后起 uvicorn（单 worker）；另提供 `ask`（不起服务直接跑一次 ReAct）、`doctor`（自检，含实测拉起 MCP 子进程） | `uv run react-agent serve` 一条命令可用 |
+| P0-4 通用文档导入 | `ingest <path> --kb NAME`：复用 RAG `Container`/`IngestionService`，支持单文件/目录、`.md/.markdown/.txt` 校验、按文件名+sha256 去重、重建并激活索引 | 实测自建库 `mykb` 可被 MCP `knowledge_search` 检索到，答案带 `[S1]` |
+
+附带修 `doctor` 自检顺序 bug（首跑会先误报"数据未初始化"再 seed），统一根 `.env.example`
+（无绝对路径、`SESSION_BACKEND=memory`）与根 README；两个子项目 README 加迁移指引并修正
+过时的"单独 uv sync / 需要 Redis"描述。
+
+**验证**
+
+```
+uv sync                         一次装齐两端 + 测试 + 评测，单一 .venv / uv.lock
+ruff format --check . / check .   96 files formatted / All checks passed
+Agent  pytest -q                107 passed, 1 skipped
+RAG    pytest -q                132 passed
+真实 MCP 集成测试 (RAG_INTEGRATION=1)   PASSED（ListToolsRequest + CallToolRequest）
+doctor --full                    全部就绪（依赖/LLM/会话后端/数据/子进程握手）
+serve 等价冒烟 (TestClient)      /health -> mcp: ready；POST /invoke -> 200「正常」（免 Redis）
+ask 端到端                       LLM 决策调用 knowledge_search -> 100万元 [S1]
+ingest                           建库/激活索引/去重/检索 全部通过
+git init + commit 55ffe0f       113 文件；.env / data / workspace 均未入库
+```
+
+**待办**：删除两个原仓库的 `.venv`（约 413M，可 `uv sync` 重建）以释放空间——
+需在新仓库确认无误后由用户确认再操作。P1/P2（错误可读化、会话持久化、Web UI、
+真实语义嵌入、成本面板）见根 README「已知边界」。

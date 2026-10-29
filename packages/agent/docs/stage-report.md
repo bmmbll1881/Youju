@@ -456,3 +456,41 @@ ruff format/check                   96 files / All checks passed
 
 **文档**：根 README 增「故障排查」表（含错误码对照）与「会话持久化」小节；
 `.env.example` 补 `SESSION_SQLITE_PATH` 与三后端说明。
+
+---
+
+### 2026-10-30 · A9 OpenAI 兼容接口与内置 Web UI
+
+**接口**（新增 `openai_compat.py`，随 `py-modules` 打包；`errors.py` 抽出共享错误分类）
+
+- `GET /v1/models`：模型列表（多数 OpenAI 前端启动时会拉取）。
+- `POST /v1/chat/completions`：支持 `stream`（SSE，OpenAI chunk 格式 + `data: [DONE]`）。
+  - 会话 id 取 `user` 字段 → `X-Session-Id` 头 → 新建。
+  - ReAct 推理以 `reasoning_content` 下发；RAG 引用放自定义字段 `react_agent`
+    （`citations`/`run_id`/`status`），流式结束附 `elapsed_ms`。
+  - `usage` token 暂为 0：`llm_token_usage` 目前只走 `log_event`，不经过 `on_event` 回调，
+    无法从事件流取（后续如需成本面板，需把 usage 回流到 emit）。
+- `GET /ui`：内置聊天页，HTML 内嵌为字符串常量（随包分发，零额外静态文件），
+  含推理过程展示、引用展示、`localStorage` 会话保持、"新建会话"。
+- `api.py` 移除重复的 `_classify_error`，统一 `from errors import classify_error`（避免循环导入）。
+
+**修复的真实 bug**：`_stream_agent` 最初写成 `async def` + 内部 `generate()` 返回，
+传给 `StreamingResponse` 的是 coroutine → `TypeError: 'coroutine' object is not iterable`。
+改为真正的 async generator（函数体直接 `yield`）。
+
+**验证**（真实端口 + TestClient）
+
+```
+GET  /health                 {"status":"ok","mcp":"ready"}
+GET  /v1/models              正常返回 deepseek-chat
+GET  /ui                     200，完整 HTML
+POST /v1/chat/completions    非流式 content 正常；usage 结构完整
+     流式                    role -> 推理 -> RAG引用[S1]+run_id -> 内容 -> finish=stop -> [DONE]
+Agent pytest                112 passed, 1 skipped
+RAG   pytest                132 passed
+真实 MCP 集成                PASSED
+ruff format/check           98 files / All checks passed
+```
+
+**用法**：`uv run react-agent serve` 后浏览器打开 http://127.0.0.1:8000/ui ；
+或把 Open WebUI 的 API Base URL 填 `http://127.0.0.1:8000/v1`。

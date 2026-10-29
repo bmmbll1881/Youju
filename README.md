@@ -76,6 +76,34 @@ curl -N -X POST http://127.0.0.1:8000/stream -H "Content-Type: application/json"
 uv run react-agent ask "合同是否约定违约金比例？" --session-id cli-1
 ```
 
+## Web UI 与 OpenAI 兼容接口
+
+服务启动后自带一个聊天页面，直接用浏览器打开即可（无需额外前端）：
+
+- 内置 UI：<http://127.0.0.1:8000/ui>
+- 同时提供 OpenAI 兼容接口，可接入 Open WebUI / Chatbox / NextChat 等任意 OpenAI 客户端：
+
+```powershell
+# 模型列表（多数前端启动时会拉取）
+curl http://127.0.0.1:8000/v1/models
+
+# 非流式
+curl -X POST http://127.0.0.1:8000/v1/chat/completions -H "Content-Type: application/json" ^
+  -d '{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"合同是否约定违约金比例？\"}]}'
+
+# 流式（stream=true，SSE）
+```
+
+在 Open WebUI 里填：API Base URL `http://127.0.0.1:8000/v1`，API Key 任意（本服务不校验）。
+
+约定：
+
+- 会话 id 取请求体 `user` 字段，其次 `X-Session-Id` 头；都没有则视为新会话。
+- ReAct 的推理过程以 `reasoning_content` 流式下发（前端渲染为"思考中"）。
+- RAG 引用信息放在自定义字段 `react_agent`（`citations` / `run_id` / `status`），
+  兼容前端会忽略，内置 UI 会展示；流式结束还会带 `elapsed_ms`。
+- `usage` 的 token 数暂为 0（LLM 的 token 统计目前只写日志，未回流到事件流）。
+
 ## 导入自己的文档
 
 ```powershell

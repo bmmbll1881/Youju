@@ -121,6 +121,11 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         f"[react-agent] 启动服务 http://{args.host}:{args.port}  "
         f"(session_backend={config.session_backend}, rag_mcp={config.rag_mcp_enabled})"
     )
+    print(f"[react-agent] 内置 Web UI:  http://{args.host}:{args.port}/ui")
+    print(
+        f"[react-agent] OpenAI 兼容接口: http://{args.host}:{args.port}/v1"
+        "  （可接入 Open WebUI 等前端）"
+    )
     uvicorn.run(
         "api:app",
         host=args.host,
@@ -314,6 +319,11 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
         reachable, detail = asyncio.run(_probe())
         line(reachable, "拉起 RAG 子进程并握手", detail)
+
+    print("- 接口入口")
+    print("  [INFO] 内置 Web UI           GET  /ui")
+    print("  [INFO] OpenAI 模型列表       GET  /v1/models")
+    print("  [INFO] OpenAI 聊天接口       POST /v1/chat/completions（支持 stream）")
 
     print("结论：" + ("全部就绪" if ok else "存在未通过项，请按上面提示修复"))
     return 0 if ok else 1

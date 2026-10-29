@@ -98,7 +98,8 @@ uv run react-agent serve                       # 导入后重启服务加载新�
 
 | 配置 | 默认值 | 说明 |
 |------|--------|------|
-| `SESSION_BACKEND` | `memory` | 免 Redis；多进程/多实例时改 `redis` 并填 `REDIS_URL` |
+| `SESSION_BACKEND` | `memory` | 三选一：`memory` 纯内存零依赖（重启丢失）／`sqlite` 落本地库**重启仍可接着聊**／`redis` 多实例共享 |
+| `SESSION_SQLITE_PATH` | `<仓库根>/data/agent_sessions.sqlite3` | 仅 `SESSION_BACKEND=sqlite` 时才需关心 |
 | `RAG_MCP_ENABLED` | `true`（serve/CLI 默认） | 置 `false` 则只加载本地文件工具，便于单独调试 |
 | `RAG_MCP_PYTHON` | 自动 = 当前 venv 的 `sys.executable` | 想对接外部 RAG 时才显式覆盖 |
 | `RAG_MCP_PROJECT` | 自动 = `<仓库根>/packages/rag` | 同上 |
@@ -127,5 +128,34 @@ cd packages/agent; $env:RAG_INTEGRATION='1'; uv run pytest tests/test_mcp_bridge
 - MCP 集成方案：[packages/agent/docs/mcp-rag-integration-plan.md](packages/agent/docs/mcp-rag-integration-plan.md)
 - 阶段汇报：[packages/agent/docs/stage-report.md](packages/agent/docs/stage-report.md)
 
-> 已知边界（P1/P2 待办）：错误当前统一返回 `500 server error`，可读性待提升；
-> 会话仅进程内内存，重启不保留；尚无成本/延迟面板与 Web UI；真实语义嵌入未默认启用。
+## 故障排查
+
+在线接口现在会把失败翻译成**可操作的原因 + 修复建议**，不再是笼统的 `500 server error`：
+
+| 现象（HTTP） | 含义 | 处理 |
+|---|---|---|
+| 500 提示 `DEEPSEEK_API_KEY` / `CHAT_URL` | 配置缺失 | 在仓库根 `.env` 填写后重启 |
+| 502 `HTTP 401/403` | API Key 无效或无权限 | 更新 `.env` 的 Key |
+| 429 | LLM 限流或额度不足 | 稍后重试 / 检查余额 |
+| 503 无法连接 LLM | 网络不可达或 `CHAT_URL` 写错 | 检查网络与 `CHAT_URL` |
+| 504 调用超时 | LLM 响应慢 | 调大 `.env` 的 `LLM_TIMEOUT` |
+| 429 步骤预算用尽 / 400 达到最大步数 | 任务太复杂 | 调大 `MAX_STEPS` 或拆分任务 |
+| 503 RAG 知识库不可用 | MCP 子进程异常 | 跑 `uv run react-agent doctor --full` |
+
+先用 `uv run react-agent doctor --full` 自检（依赖 / LLM 配置 / 会话后端 / 知识库 / MCP 握手），
+再定位问题会快很多。
+
+## 会话持久化（可选）
+
+默认 `memory` 后端重启即失。想"重开窗口还能接着聊"，把 `.env` 改为：
+
+```powershell
+SESSION_BACKEND=sqlite
+# 可选：指定库文件位置，默认 <仓库根>/data/agent_sessions.sqlite3
+# SESSION_SQLITE_PATH=
+```
+
+已验证跨进程保留（新进程仍能读回上一个进程的对话历史）。
+
+> 已知边界（P2 待办）：尚无成本/延迟面板与 Web UI；真实语义嵌入未默认启用；
+> sqlite 后端的锁仅进程内有效（多实例请用 `redis`）。

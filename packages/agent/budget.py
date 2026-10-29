@@ -7,10 +7,16 @@
 import json
 import os
 import threading
+from pathlib import Path
 from typing import Any
 
 import redis
 from redis.exceptions import LockNotOwnedError
+
+#: SESSION_BACKEND=sqlite 时的默认库文件位置（工作区根的 data/ 下）。
+DEFAULT_SQLITE_PATH = (
+    Path(__file__).resolve().parent.parent.parent / "data" / "agent_sessions.sqlite3"
+)
 
 
 class BudgetExceeded(RuntimeError):
@@ -123,6 +129,87 @@ class MemoryStore:
 #: 进程内唯一共享存储，让多个 StepBudget 实例像连同一个 Redis 那样共享计数与历史。
 _MEMORY_STORE = MemoryStore()
 
+#: SQLite 落盘存储（惰性单例），仅在 SESSION_BACKEND=sqlite 时创建。
+_SQLITE_STORE: "SqliteStore | None" = None
+
+
+class SqliteStore:
+    """基于 sqlite3 的会话存储：重启后保留预算计数与对话历史。
+
+    与 :class:`MemoryStore` 接口一致，额外把每个键的值写入本地 SQLite 文件，
+    进程启动时自动加载。适合"个人单机、但希望重开窗口还能接着聊"的场景。
+    锁仍然只在进程内有效（单机单进程部署足够；多实例请用 redis）。
+    """
+
+    def __init__(self, db_path: Path) -> None:
+        import sqlite3
+
+        self._path = db_path
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS sessions (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        )
+        self._conn.commit()
+        self._locks: dict[str, threading.Lock] = {}
+        self._guard = threading.Lock()
+        # 进程内缓存，避免每次读都走磁盘；启动时预热一次。
+        self._values: dict[str, Any] = {
+            key: value for key, value in self._conn.execute("SELECT key, value FROM sessions")
+        }
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    def incr(self, key: str) -> int:
+        with self._guard:
+            value = int(self._values.get(key, 0)) + 1
+            self._set(key, value)
+            return value
+
+    def expire(self, key: str, seconds: int) -> None:
+        return None
+
+    def get(self, key: str) -> Any:
+        with self._guard:
+            return self._values.get(key)
+
+    def set(self, key: str, value: Any, ex: int | None = None) -> None:
+        with self._guard:
+            self._set(key, value)
+
+    def _set(self, key: str, value: Any) -> None:
+        self._values[key] = value
+        self._conn.execute(
+            "INSERT INTO sessions (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, value),
+        )
+        self._conn.commit()
+
+    def delete(self, *keys: str) -> None:
+        with self._guard:
+            for key in keys:
+                self._values.pop(key, None)
+                self._conn.execute("DELETE FROM sessions WHERE key = ?", (key,))
+            self._conn.commit()
+
+    def lock(
+        self, name: str, timeout: int | None = None, thread_local: bool = False
+    ) -> _MemoryLock:
+        with self._guard:
+            lock = self._locks.setdefault(name, threading.Lock())
+        return _MemoryLock(lock)
+
+
+def get_sqlite_store(db_path: Path) -> SqliteStore:
+    """获取（或首次创建）SQLite 存储单例。"""
+    global _SQLITE_STORE
+    if _SQLITE_STORE is None or _SQLITE_STORE.path != db_path:
+        _SQLITE_STORE = SqliteStore(db_path)
+    return _SQLITE_STORE
+
 
 class MemoryBudget:
     """基于内存存储的会话预算，接口与 ``RedisBudget`` 完全一致。"""
@@ -144,22 +231,46 @@ class MemoryBudget:
         return current
 
 
+class SqliteBudget:
+    """基于 SQLite 的会话预算，接口与 ``RedisBudget`` 完全一致，但重启后数据保留。"""
+
+    TTL_SECONDS = 3600
+
+    def __init__(self, session_id: str, max_steps: int, db_path: Path | None = None):
+        if max_steps <= 0:
+            raise ValueError("max_steps 必须大于 0")
+        if db_path is None:
+            configured = os.getenv("SESSION_SQLITE_PATH", "").strip()
+            db_path = Path(configured) if configured else DEFAULT_SQLITE_PATH
+        self.redis_client = get_sqlite_store(db_path)
+        self.key = f"agent:budget:{session_id}"
+        self.max_steps = max_steps
+
+    def consume(self) -> int:
+        current = int(self.redis_client.incr(self.key))
+        self.redis_client.expire(self.key, self.TTL_SECONDS)
+        if current > self.max_steps:
+            raise BudgetExceeded(f"会话步骤已用 {current} 次，最大允许 {self.max_steps} 次")
+        return current
+
+
 class StepBudget:
-    """同时检查本地预算和会话级预算；后端可为 Redis 或进程内内存。"""
+    """同时检查本地预算和会话级预算；后端可为 Redis / SQLite / 进程内内存。"""
 
     def __init__(self, session_id: str, max_steps: int, backend: str | None = None):
         self.session_id = session_id
         self._lock = None
         self.local = LocalBudget(max_steps)
         resolved = (backend or os.getenv("SESSION_BACKEND") or "memory").strip().lower()
-        if resolved not in {"memory", "redis"}:
-            raise ValueError(f"SESSION_BACKEND 只能是 memory 或 redis，收到：{resolved!r}")
+        if resolved not in {"memory", "sqlite", "redis"}:
+            raise ValueError(f"SESSION_BACKEND 只能是 memory / sqlite / redis，收到：{resolved!r}")
         self.backend = resolved
-        self.redis = (
-            RedisBudget(session_id, max_steps)
-            if resolved == "redis"
-            else MemoryBudget(session_id, max_steps)
-        )
+        if resolved == "redis":
+            self.redis = RedisBudget(session_id, max_steps)
+        elif resolved == "sqlite":
+            self.redis = SqliteBudget(session_id, max_steps)
+        else:
+            self.redis = MemoryBudget(session_id, max_steps)
         self.history_key = f"agent:history:{session_id}"
         self.max_steps = max_steps
 

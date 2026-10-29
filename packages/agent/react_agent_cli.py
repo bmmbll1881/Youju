@@ -259,7 +259,19 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
     print("- 会话后端")
     line(True, "SESSION_BACKEND", config.session_backend)
-    if config.session_backend == "redis":
+    if config.session_backend == "sqlite":
+        from budget import DEFAULT_SQLITE_PATH, get_sqlite_store
+
+        configured = os.getenv("SESSION_SQLITE_PATH", "").strip()
+        db_path = Path(configured) if configured else DEFAULT_SQLITE_PATH
+        try:
+            store = get_sqlite_store(db_path)
+            store.set("__doctor_probe__", "1")
+            store.delete("__doctor_probe__")
+            line(True, f"SQLite 可读写 {db_path}")
+        except Exception as exc:  # 自检需把所有失败原因如实呈现
+            line(False, f"SQLite 可读写 {db_path}", str(exc))
+    elif config.session_backend == "redis":
         try:
             import redis
 

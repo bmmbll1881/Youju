@@ -403,3 +403,56 @@ git init + commit 55ffe0f       113 文件；.env / data / workspace 均未入�
 **待办**：删除两个原仓库的 `.venv`（约 413M，可 `uv sync` 重建）以释放空间——
 需在新仓库确认无误后由用户确认再操作。P1/P2（错误可读化、会话持久化、Web UI、
 真实语义嵌入、成本面板）见根 README「已知边界」。
+
+---
+
+### 2026-10-30 · A8 P1 深化：错误可读化 + 会话持久化
+
+**1. 错误可读化（原 P1 第一项）**
+
+`/invoke` 与 SSE `/stream` 原先把所有异常统一吞成 `500 server error`，个人使用完全无法自助排障。
+新增 `api.py::_classify_error()`，把内部异常翻译为「HTTP 状态码 + 明确原因 + 修复建议」，两端共用：
+
+| 场景 | 状态码 | 提示要点 |
+|---|---|---|
+| 缺 `DEEPSEEK_API_KEY` / `CHAT_URL` | 500 | 在仓库根 .env 填写后重启 |
+| `httpx.HTTPStatusError` 401/403 | 502 | API Key 无效或无权限 |
+| 429 | 429 | 限流或额度不足 |
+| 其他 HTTP 错误 | 502 | 带原始状态码 |
+| `ConnectError` | 503 | 网络不可达 / CHAT_URL 写错 |
+| `ReadTimeout`/超时 | 504 | 调大 `LLM_TIMEOUT` |
+| `BudgetExceeded` | 429 | 调大 `MAX_STEPS` |
+| `MaxStepsExceeded` | 400 | 简化或拆分任务 |
+| `McpStartupError`/`McpToolError` | 503 | 提示跑 `doctor --full` |
+| 未知异常 | 500 | 保留原始消息（不再丢弃） |
+
+实测 11 种失败场景分类全部正确。SSE 的 error 事件同步带上 `status` 字段，与普通接口一致。
+
+**2. 会话持久化：新增 sqlite 后端（原 P1）**
+
+memory 后端重启即失，个人"重开窗口还想接着聊"做不到。`budget.py` 新增
+`SqliteStore` / `SqliteBudget`（标准库 sqlite3，无新依赖），与 `MemoryStore`/`RedisBudget`
+接口完全一致，`SESSION_BACKEND` 由二选一扩为三选一：
+
+- `memory`（默认，零依赖，重启丢失）
+- `sqlite`（落 `<仓库根>/data/agent_sessions.sqlite3`，可用 `SESSION_SQLITE_PATH` 覆盖）
+- `redis`（多实例）
+
+锁仍仅在进程内有效（单机单进程足够），多实例请用 redis —— 已在 README 注明。
+`doctor` 增加 SQLite 读写探针。`config.py` 同步放开 `sqlite` 取值。
+
+**验证**
+
+```
+新增 test_sqlite_budget.py          5 项（跨实例持久化/共享计数/锁冲突/clear/非法值）
+Agent  pytest                       112 passed, 1 skipped（原 107 → +5）
+RAG    pytest                       132 passed
+真实 MCP 集成                        PASSED
+联调 Demo 离线                      9/9
+doctor --full（切 sqlite 后端）      全部就绪，SQLite 可读写
+跨进程实测                          进程1 写历史 -> 新进程仍能读回 ✅
+ruff format/check                   96 files / All checks passed
+```
+
+**文档**：根 README 增「故障排查」表（含错误码对照）与「会话持久化」小节；
+`.env.example` 补 `SESSION_SQLITE_PATH` 与三后端说明。

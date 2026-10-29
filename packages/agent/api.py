@@ -4,12 +4,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 import knowledge_backend
-from agent import SessionBusyError, run_agent
+from agent import MaxStepsExceeded, SessionBusyError, run_agent
+from budget import BudgetExceeded
 from config import (
     EVENT_QUEUE_PUT_TIMEOUT,
     MAX_CONCURRENT_RUNS,
@@ -24,7 +26,7 @@ from config import (
 )
 from knowledge_backend import McpKnowledgeBackend
 from logger import log_event
-from mcp_client import client_from_config
+from mcp_client import McpStartupError, McpToolError, client_from_config
 
 
 class TaskRequest(BaseModel):
@@ -89,10 +91,49 @@ async def invoke(task_request: TaskRequest):
         async with _global_semaphore:
             result = await run_agent(task_request.task, task_request.session_id)
         return {"session_id": task_request.session_id, "result": result}
-    except SessionBusyError as exc:
-        raise HTTPException(status_code=409, detail="session busy") from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail="server error") from exc
+        status, detail = _classify_error(exc)
+        raise HTTPException(status_code=status, detail=detail) from exc
+
+
+def _classify_error(exc: BaseException) -> tuple[int, str]:
+    """把内部异常映射为 ``(HTTP 状态码, 可操作的用户提示)``。
+
+    个人使用场景下 "500 server error" 完全无法自助排障，因此这里把常见失败
+    （配置缺失、鉴权、限流、网络、超时、预算、知识库不可用）翻译成明确原因 + 修复建议。
+    未知异常仍返回 500，但会带上原始消息，避免信息全部丢失。
+    """
+    if isinstance(exc, SessionBusyError):
+        return 409, "session busy：该会话正被另一个请求占用，请稍后重试或换一个 session_id"
+    if isinstance(exc, BudgetExceeded):
+        return 429, f"步骤预算已用尽（{exc}）。可调大 .env 的 MAX_STEPS，或把任务拆得更具体"
+    if isinstance(exc, MaxStepsExceeded):
+        return 400, f"{exc}。可调大 .env 的 MAX_STEPS，或简化任务后重试"
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        if status in (401, 403):
+            return (
+                502,
+                f"LLM 鉴权失败（HTTP {status}）：DEEPSEEK_API_KEY 无效或无权限，请更新仓库根 .env 后重启",
+            )
+        if status == 429:
+            return 429, "LLM 限流或额度不足（HTTP 429）：请稍后重试，或检查账户余额"
+        return 502, f"LLM 服务返回错误（HTTP {status}）：{exc}"
+    if isinstance(exc, httpx.ConnectError):
+        return 503, "无法连接 LLM 服务：请检查网络，或确认 .env 的 CHAT_URL 是否正确"
+    if isinstance(exc, (httpx.ReadTimeout, httpx.TimeoutException, TimeoutError)):
+        return 504, "LLM 调用超时：可调大 .env 的 LLM_TIMEOUT，或稍后重试"
+    if isinstance(exc, (McpStartupError, McpToolError)):
+        return 503, f"RAG 知识库不可用：{exc}。可运行 `react-agent doctor --full` 排查"
+
+    message = str(exc)
+    if "DEEPSEEK_API_KEY" in message:
+        return 500, "未配置 DEEPSEEK_API_KEY：请在仓库根 .env 中填写后重启服务"
+    if "CHAT_URL" in message:
+        return 500, "未配置 CHAT_URL：请在仓库根 .env 中填写 LLM 端点后重启服务"
+    if "格式错误" in message:
+        return 502, f"上游 LLM 返回内容格式异常：{message}"
+    return 500, f"服务内部错误：{message}"
 
 
 def _format_sse(event: str, data: dict[str, Any]) -> str:
@@ -109,8 +150,9 @@ async def _send_final_result(agent_task: asyncio.Task, format_sse) -> AsyncItera
         # 任务被取消，直接抛出让上层处理 / Propagate cancellation to the caller
         raise
     except Exception as exc:
-        # 捕获普通异常（如 MaxStepsExceeded 等） / Report ordinary agent errors
-        yield format_sse("error", {"detail": str(exc)})
+        # 捕获普通异常（如 MaxStepsExceeded 等），并给出可操作的分类提示
+        status, detail = _classify_error(exc)
+        yield format_sse("error", {"status": status, "detail": detail})
 
 
 async def _event_generator(

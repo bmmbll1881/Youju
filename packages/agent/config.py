@@ -264,8 +264,10 @@ class Config:
         _validate_rag_mcp(rag_mcp_enabled, rag_mcp_python, rag_mcp_project, rag_mcp_data_dir)
 
         session_backend = (os.getenv("SESSION_BACKEND") or "memory").strip().lower()
-        if session_backend not in {"memory", "redis"}:
-            raise ValueError(f"SESSION_BACKEND 只能是 memory 或 redis，收到：{session_backend!r}")
+        if session_backend not in {"memory", "sqlite", "redis"}:
+            raise ValueError(
+                f"SESSION_BACKEND 只能是 memory / sqlite / redis，收到：{session_backend!r}"
+            )
 
         return cls(
             max_steps=_int_env("MAX_STEPS", 10, positive=True),

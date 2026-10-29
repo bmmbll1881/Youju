@@ -31,6 +31,12 @@ class Settings(BaseSettings):
     embedding_timeout_seconds: float = Field(default=15.0, gt=0)
     retrieve_top_k: int = Field(default=6, ge=1)
     rrf_k: int = Field(default=60, ge=1)
+    # 混合检索：Dense 向量 + BM25 关键词两路召回，用 RRF 融合。
+    # 关闭则退回纯 Dense（与改造前行为一致）。
+    enable_hybrid_search: bool = True
+    # BM25 参数
+    bm25_k1: float = Field(default=1.5, gt=0)
+    bm25_b: float = Field(default=0.75, ge=0, le=1)
     evidence_min_score: float = Field(default=0.20, ge=0.0, le=1.0)
 
     # Reflection LLM 配置，API Key 通过 .env 或 RAG_LLM_API_KEY 注入

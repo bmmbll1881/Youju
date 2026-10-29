@@ -144,8 +144,13 @@ class RetrievalHit(BaseModel):
     text: str
     contextual_text: str
     source: SourceLocation
+    #: 语义（余弦）相似度，始终为真实值，供证据门控与置信度使用
     dense_score: float
     rank: int
+    #: BM25 关键词分数（混合检索开启时有值；纯 Dense 或未命中为 0.0）
+    bm25_score: float = 0.0
+    #: RRF 融合分（仅用于排序；0.0 表示未参与融合）
+    fused_score: float = 0.0
 
 
 class RetrievalResult(BaseModel):

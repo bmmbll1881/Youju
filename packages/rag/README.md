@@ -150,6 +150,16 @@ ruff check .            # 零告警（配置见 pyproject.toml）
 `tests/test_demo.py` 会校验 `demo/cases.json` 里每条 `expected_answer` 去掉引用标记后
 能在对应源文档中原样找到——文档改了却忘了改用例，测试会直接失败。
 
+## 检索
+
+默认**混合检索**：Dense（余弦）+ BM25（关键词，CJK bigram 切词）两路召回，用
+RRF（`score = Σ 1/(rrf_k + rank)`，默认 `rrf_k=60`）融合排序。
+
+- `RAG_ENABLE_HYBRID_SEARCH=false` 可回退纯 Dense；关键词一路无命中时也会自动退化。
+- `dense_score` 始终保存真实余弦值（供证据门控/置信度使用），RRF 分写进 `fused_score`。
+- 证据门控取**全部命中中的最高语义分**，因此关键词命中但语义较弱的片段排到第一位时不会误判拒答。
+- `RAG_RETRIEVE_TOP_K` 默认 6；抽取式生成器对每个片段各抽一句话，调大 top_k 会让答案变长、引用变多。
+
 ## 设计范围和限制
 
 - `DeterministicEmbeddingClient` 使用带符号字符 n-gram 哈希，支持相同数据和配置下稳定复现，也能利用字符重合检索本 Demo 的短文本。它不是语义模型，无法可靠处理真正的语义改写。

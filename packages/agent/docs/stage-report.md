@@ -494,3 +494,54 @@ ruff format/check           98 files / All checks passed
 
 **用法**：`uv run react-agent serve` 后浏览器打开 http://127.0.0.1:8000/ui ；
 或把 Open WebUI 的 API Base URL 填 `http://127.0.0.1:8000/v1`。
+
+---
+
+### 2026-10-30 · A10 混合检索（Dense + BM25 + RRF）与 top_k 观测
+
+**1. 混合检索落地**（`packages/rag`）
+
+- 新增 `bm25.py`：零新依赖的 BM25。CJK 用 **bigram** 切词（"第三季度" → 第三/三季/季度），
+  ASCII 保留单词、编号、金额、百分比（`q3-2025`、`12.5%`）；IDF 取 Lucene 形式
+  `ln(1 + (N - df + 0.5)/(df + 0.5))`，保证非负。
+- `DenseRetriever.retrieve()` 改为两路召回 + RRF 融合：
+  `score = Σ 1/(rrf_k + rank)`，`rrf_k` 取 `RAG_RRF_K`（默认 60）。
+  关键词一路无命中时自动退化为纯 Dense，行为与改造前一致。
+- **关键契约**：`dense_score` 仍写入真实余弦值，RRF 分只进新字段 `fused_score`，
+  原始 BM25 分进 `bm25_score`。原因：证据门控阈值 0.20 是针对语义相似度标定的，
+  RRF 量纲约 1/61，直接写入会让门控对所有问题都判"证据不足"。
+- 证据门控改为取**全部命中中的最高语义分**（原为固定看 rank 1）：混合检索下
+  rank 1 可能是关键词命中但语义较弱的片段，若仍看 rank 1 会误判拒答。
+- 开关 `RAG_ENABLE_HYBRID_SEARCH`（默认 true，可回退纯 Dense）。
+
+**2. `retrieve_top_k` 观测结论**
+
+`seed_demo` 里的 `retrieve_top_k=1` 是**死配置**——建索引过程不做检索，该参数从未被读到；
+已删除并加注释说明。真正生效的有两处：`run_demo`（显式 1）与服务侧 `RAG_RETRIEVE_TOP_K`（默认 6）。
+
+在 `data/rag` 真实索引上跑 7 条用例 × top_k ∈ {1,2,3,4,6} × hybrid ∈ {off,on}：
+
+| top_k | routes 匹配 | 答案匹配 | gold chunk 名次 |
+|---|---|---|---|
+| 1 | 7/7 | **4/4** | [1,1,1,1] |
+| 2 / 3 / 4 / 6 | 7/7 | 1/4 | [1,1,1,1] |
+
+- **路由完全不受影响**（4 success + 3 abstain 稳定），说明混合检索没有破坏拒答边界。
+- 答案匹配在 top_k>1 时掉到 1/4，原因不在检索（gold 始终 rank 1），而在**抽取式生成器
+  对每个命中片段各抽一句话拼接**：top_k=6 时合同类问题会输出 3 句 + `[S1][S2][S3]`。
+  这正是 Demo 固定 `top_k=1` 的原因，已在 `run_demo` 与 README 注明。
+- 关键词类查询的排序收益实测：`违约金比例` 的 gold chunk 名次 dense=3 → **hybrid=1**；
+  其余查询两者同为 1（本 Demo 语料短、确定性嵌入对原文重合已足够敏感）。
+
+**3. 测试**
+
+```
+新增 tests/test_bm25.py                 6 项（切词/排序/无命中/参数校验/空语料）
+新增 test_retrieval.py 混合检索用例      4 项（BM25 提权、dense_score 不被污染、
+                                            无关键词时退化、RRF 奖励两路共识）
+新增 test_evidence.py 门控用例           2 项（取最高语义分 / 全弱仍拒答）
+RAG   pytest                            144 passed
+Agent pytest                            112 passed, 1 skipped
+真实 MCP 集成 (RAG_INTEGRATION=1)        PASSED（答案事实与引用仍与 cases.json 一致）
+ruff format/check                       All checks passed
+```

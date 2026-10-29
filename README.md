@@ -120,6 +120,25 @@ uv run react-agent serve                       # 导入后重启服务加载新�
 - 默认使用确定性字符 n-gram 嵌入，无需 Embedding API Key；要真实语义检索，把
   `.env` 的 `RAG_EMBEDDING_PROVIDER` 改为 `openai-compatible` 并配置 Key/地址（P2 增强）。
 
+## 检索策略（Dense + BM25 + RRF）
+
+默认开启**混合检索**：同一份 chunks 上并行跑两路召回，再用 RRF 融合排序。
+
+| 路 | 作用 | 实现 |
+|----|------|------|
+| Dense | 语义相似（字符 n-gram / 真实 embedding） | 余弦相似度，全量打分 |
+| BM25 | 关键词精确命中（条款号、金额、专有名词、年份季度） | `bm25.py`，CJK bigram 切词，零新依赖 |
+
+- 融合公式 `score = Σ 1/(rrf_k + rank)`（`RAG_RRF_K`，默认 60）：被两路同时命中的片段得分更高。
+- **`dense_score` 始终是真实余弦值**，RRF 分只写进 `fused_score` —— 证据门控的 0.20 阈值仍然作用于语义分，
+  不会因为 RRF 量纲（约 1/61）而失效。
+- 证据门控改为取**全部命中中的最高语义分**，避免"关键词命中但语义很弱"的片段排在第一位时误判拒答。
+- 关键词一路没有命中时自动退化为纯 Dense 排序，行为与改造前一致。
+- 关闭方式：`RAG_ENABLE_HYBRID_SEARCH=false`（回退纯 Dense）。
+
+> `RAG_RETRIEVE_TOP_K` 默认 6。注意抽取式生成器会**对每个命中片段各抽一句话拼接**，
+> 所以 top_k 越大答案越长、引用越多（Demo 用例因此固定用 1 保证单引用答案可比）。
+
 ## 配置要点
 
 所有配置集中在仓库根 `.env`（模板见 `.env.example`）。**路径类配置无需填写**：
@@ -135,6 +154,9 @@ uv run react-agent serve                       # 导入后重启服务加载新�
 | `WORKSPACE` | 自动 = `<仓库根>/workspace` | 文件工具白名单目录 |
 | `MAX_OBSERVATION_CHARS` | `2000` | 单次工具 observation 上限 |
 | `RAG_MCP_TOOL_TIMEOUT` | `60` | 适配 RAG 内部 LLM 重写 |
+| `RAG_ENABLE_HYBRID_SEARCH` | `true` | 关掉则回退纯 Dense 检索 |
+| `RAG_RETRIEVE_TOP_K` | `6` | 最终证据条数；越大答案越长、引用越多 |
+| `RAG_RRF_K` | `60` | RRF 融合常数，越小越偏向头部名次 |
 
 ## 测试与静态检查
 

@@ -3,6 +3,7 @@ import math
 
 from pydantic import BaseModel
 
+from .bm25 import BM25Index
 from .models import embedding_client_for_index
 from .schemas import IndexStatus, RetrievalHit, RetrievalResult
 
@@ -88,6 +89,8 @@ class DenseRetriever:
             ((-_cosine(query_vector, chunk.embedding), chunk) for chunk in chunks),
             key=lambda item: item[0],
         )
+        ordered_chunks = [chunk for _, chunk in scored]
+        dense_scores = [-neg_score for neg_score, _ in scored]
 
         if top_k is None and options is not None:
             top_k = options.top_k
@@ -96,18 +99,77 @@ class DenseRetriever:
         if top_k < 1:
             raise ValueError("top_k must be at least 1")
 
-        hits = [
-            RetrievalHit(
-                chunk_id=chunk.id,
-                text=chunk.text,
-                contextual_text=chunk.contextual_text,
-                source=chunk.source,
-                dense_score=-neg_score,
-                rank=rank,
-            )
-            for rank, (neg_score, chunk) in enumerate(scored[:top_k], start=1)
-        ]
+        if self.settings.enable_hybrid_search:
+            hits = self._hybrid_hits(ordered_chunks, dense_scores, query, top_k)
+        else:
+            hits = [
+                self._make_hit(chunk, dense_scores[index], rank, bm25_score=0.0, fused_score=0.0)
+                for rank, (index, chunk) in enumerate(enumerate(ordered_chunks[:top_k]), start=1)
+            ]
         return RetrievalResult(index_version_id=index_id, hits=hits, query=query)
+
+    @staticmethod
+    def _make_hit(
+        chunk,
+        dense_score: float,
+        rank: int,
+        bm25_score: float = 0.0,
+        fused_score: float = 0.0,
+    ) -> RetrievalHit:
+        return RetrievalHit(
+            chunk_id=chunk.id,
+            text=chunk.text,
+            contextual_text=chunk.contextual_text,
+            source=chunk.source,
+            dense_score=dense_score,
+            rank=rank,
+            bm25_score=bm25_score,
+            fused_score=fused_score,
+        )
+
+    def _hybrid_hits(
+        self,
+        ordered_chunks: list,
+        dense_scores: list[float],
+        query: str,
+        top_k: int,
+    ) -> list[RetrievalHit]:
+        """Dense + BM25 两路召回，用 RRF 融合排序；关键词一路无命中时退化为纯 Dense。
+
+        RRF 只决定**顺序**：``dense_score`` 始终保存真实余弦值，供证据门控与
+        置信度使用（RRF 分数约 1/(k+rank)，量纲不可与阈值 0.20 比较）。
+        """
+        keyword_scores = BM25Index(
+            [chunk.text for chunk in ordered_chunks],
+            k1=self.settings.bm25_k1,
+            b=self.settings.bm25_b,
+        ).scores(query)
+        keyword_hits = [index for index, score in enumerate(keyword_scores) if score > 0.0]
+
+        if not keyword_hits:
+            return [
+                self._make_hit(chunk, dense_scores[index], rank)
+                for rank, (index, chunk) in enumerate(enumerate(ordered_chunks[:top_k]), start=1)
+            ]
+
+        # dense 路：按当前排序给出名次；bm25 路：按分数降序、同分下标升序
+        keyword_hits.sort(key=lambda index: (-keyword_scores[index], index))
+        rrf_k = self.settings.rrf_k
+        fused_scores = [1.0 / (rrf_k + rank) for rank in range(1, len(ordered_chunks) + 1)]
+        for rank, index in enumerate(keyword_hits, start=1):
+            fused_scores[index] += 1.0 / (rrf_k + rank)
+
+        order = sorted(range(len(ordered_chunks)), key=lambda index: (-fused_scores[index], index))
+        return [
+            self._make_hit(
+                ordered_chunks[index],
+                dense_scores[index],
+                rank,
+                bm25_score=keyword_scores[index],
+                fused_score=fused_scores[index],
+            )
+            for rank, index in enumerate(order[:top_k], start=1)
+        ]
 
     async def retrieve_many(
         self,

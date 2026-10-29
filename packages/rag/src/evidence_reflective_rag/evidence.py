@@ -73,7 +73,9 @@ class EvidenceGate:
                 confidence=0.0,
             )
 
-        top_score = hits[0].dense_score
+        # 混合检索下 Top-1 可能因关键词命中而排在语义更强的片段之前，
+        # 因此门控取**全部命中中的最高语义分**，而不是固定看 rank 1。
+        top_score = max(hit.dense_score for hit in hits)
         confidence = min(max(top_score, 0.0), 1.0)
         if question:
             evidence_text = _normalize_temporal_text(" ".join(hit.text for hit in hits))
@@ -96,7 +98,7 @@ class EvidenceGate:
         if top_score < self.min_score:
             return EvidenceDecision(
                 decision=EvidenceDecisionType.RETRY,
-                reason=f"top-1 dense score {top_score:.3f} is below threshold {self.min_score:.3f}",
+                reason=f"best dense score {top_score:.3f} is below threshold {self.min_score:.3f}",
                 missing_facts=["retrieved chunks are not relevant enough for the question"],
                 confidence=confidence,
             )

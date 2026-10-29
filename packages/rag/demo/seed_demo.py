@@ -32,10 +32,11 @@ def seed_demo(data_dir: str | Path, rebuild: bool = False) -> dict[str, Any]:
     data_dir = Path(data_dir).resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = data_dir / "runtime_manifest.json"
+    # 注意：建索引过程不做检索，因此这里**不设置** retrieve_top_k——
+    # 检索条数由消费方决定（run_demo 显式传 1，服务侧用 RAG_RETRIEVE_TOP_K，默认 6）。
     settings = Settings(
         data_dir=data_dir,
         embedding_provider="deterministic",
-        retrieve_top_k=1,
         llm_api_key=None,
         enable_reflection=True,
     )

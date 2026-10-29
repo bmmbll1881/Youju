@@ -93,3 +93,18 @@ def test_gate_rejects_invalid_configuration():
         EvidenceGate(min_score=1.5)
     with pytest.raises(ValueError, match="min_hits"):
         EvidenceGate(min_hits=0)
+
+
+def test_gate_uses_best_dense_score_across_hits():
+    """混合检索下 rank 1 可能是关键词命中、语义较弱；门控应看全部命中里的最高语义分。"""
+    hits = [_hit("chk_kw", 0.10, 1), _hit("chk_sem", 0.80, 2)]
+    decision = EvidenceGate(min_score=0.5).evaluate(_evidence(hits))
+    assert decision.decision is EvidenceDecisionType.ANSWER
+    assert decision.confidence == pytest.approx(0.8)
+
+
+def test_gate_still_retries_when_all_hits_are_weak():
+    hits = [_hit("chk_a", 0.10, 1), _hit("chk_b", 0.15, 2)]
+    decision = EvidenceGate(min_score=0.5).evaluate(_evidence(hits))
+    assert decision.decision is EvidenceDecisionType.RETRY
+    assert "below threshold" in decision.reason

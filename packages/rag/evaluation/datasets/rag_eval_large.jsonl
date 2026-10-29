@@ -1,0 +1,12 @@
+{"id":"large_finance_001","knowledge_base":"financial_report","question":"2025年第三季度营业收入和净利润是多少？","ground_truth":"2025年第三季度营业收入为100万元，净利润为20万元。","reference_contexts":["2025年第三季度营业收入为100万元，净利润为20万元。"],"expected_route":"success"}
+{"id":"large_finance_002","knowledge_base":"financial_report","question":"请核对2025年第三季度财报中的收入和净利润。","ground_truth":"2025年第三季度营业收入为100万元，净利润为20万元。","reference_contexts":["2025年第三季度营业收入为100万元，净利润为20万元。"],"expected_route":"success"}
+{"id":"large_finance_003","knowledge_base":"financial_report","question":"2027年第一季度营业收入是多少？","ground_truth":"","reference_contexts":[],"expected_route":"abstain"}
+{"id":"large_finance_004","knowledge_base":"financial_report","question":"报告中有没有2028年的净利润数据？","ground_truth":"","reference_contexts":[],"expected_route":"abstain"}
+{"id":"large_finance_005","knowledge_base":"financial_report","question":"2025年第三季度的营业收入是多少？","ground_truth":"2025年第三季度营业收入为100万元。","reference_contexts":["2025年第三季度营业收入为100万元，净利润为20万元。"],"expected_route":"success"}
+{"id":"large_finance_006","knowledge_base":"financial_report","question":"2025年第三季度的净利润是多少？","ground_truth":"2025年第三季度净利润为20万元。","reference_contexts":["2025年第三季度营业收入为100万元，净利润为20万元。"],"expected_route":"success"}
+{"id":"large_contract_001","knowledge_base":"contract","question":"合同是否约定提前终止时需要承担违约责任？","ground_truth":"任一方提前终止合同，应按照合同约定承担违约责任。","reference_contexts":["任一方提前终止合同，应按照合同约定承担违约责任。"],"expected_route":"success"}
+{"id":"large_contract_002","knowledge_base":"contract","question":"任一方提前终止合同，需要承担什么责任？","ground_truth":"任一方提前终止合同，应按照合同约定承担违约责任。","reference_contexts":["任一方提前终止合同，应按照合同约定承担违约责任。"],"expected_route":"success"}
+{"id":"large_contract_003","knowledge_base":"contract","question":"合同是否约定提前终止后的具体赔偿金额？","ground_truth":"合同未约定提前终止后的具体赔偿金额。","reference_contexts":["合同未约定提前终止后的具体赔偿金额。"],"expected_route":"success"}
+{"id":"large_contract_004","knowledge_base":"contract","question":"合同是否规定自动续约期限？","ground_truth":"合同未约定自动续约期限。","reference_contexts":["合同未约定自动续约期限。"],"expected_route":"success"}
+{"id":"large_contract_005","knowledge_base":"contract","question":"合同约定的通知送达地址是什么？","ground_truth":"","reference_contexts":[],"expected_route":"abstain"}
+{"id":"large_contract_006","knowledge_base":"contract","question":"合同中的签约日期是哪一天？","ground_truth":"","reference_contexts":[],"expected_route":"abstain"}

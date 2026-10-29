@@ -1,0 +1,55 @@
+# Text ReAct Agent —— 扁平模块布局，用 setuptools 的 py-modules 直接打包顶层模块。
+# 这样所有 `from config import ...` / `import api` 之类的既有顶层导入保持不变，
+# 同时能对外提供 `react-agent` 命令行入口。
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "text-react-agent"
+version = "0.1.0"
+description = "Text ReAct Agent with Evidence Reflective RAG integrated via MCP"
+requires-python = ">=3.11"
+dependencies = [
+    "python-dotenv==1.0.1",
+    "redis==5.2.1",
+    "pydantic==2.14.1",
+    "httpx==0.28.1",
+    "tenacity==9.0.0",
+    "fastapi==0.115.6",
+    "starlette==0.41.3",
+    "uvicorn[standard]==0.34.0",
+    "mcp>=1.0,<2.0",
+    # mcp 默认会拉 sse-starlette 3.x，把 starlette 顶到 1.x，与 fastapi 0.115 的 <0.42 冲突。
+    # 显式锁 <3，与 RAG 端 SSE 实现保持一致。
+    "sse-starlette<3",
+]
+
+[project.scripts]
+react-agent = "react_agent_cli:main"
+
+[tool.setuptools]
+packages = []
+py-modules = [
+    "agent",
+    "api",
+    "budget",
+    "config",
+    "context",
+    "knowledge_backend",
+    "logger",
+    "mcp_client",
+    "parser",
+    "prompts",
+    "tool_dispatch",
+    "tools",
+    "react_agent_cli",
+]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+exclude = [".venv", ".backup", ".test-tmp", ".pytest_cache", "workspace"]
+
+[tool.ruff.lint]
+ignore = ["BLE001"]

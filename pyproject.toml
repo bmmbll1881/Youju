@@ -1,0 +1,45 @@
+# react-rag-agent —— Text ReAct Agent + Evidence Reflective RAG 单仓库工作区
+#
+# 一次 `uv sync` 即可把 agent 与 rag 两个成员装进同一个 .venv（仓库根），
+# 并统一解析到唯一的一份 uv.lock。这样 Agent 拉起 RAG 子进程时可以直接复用
+# sys.executable，不再需要任何机器相关的绝对路径。
+[project]
+name = "react-rag-agent-workspace"
+version = "0.1.0"
+description = "Unified workspace: Text ReAct Agent with Evidence Reflective RAG over MCP stdio"
+requires-python = ">=3.11"
+# 根是 virtual 项目（package=false），显式依赖两个成员，
+# 这样默认的 `uv sync` 就会把两端装进同一个 venv，无需 --all-packages。
+dependencies = [
+    "text-react-agent",
+    "evidence-reflective-rag",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/agent", "packages/rag"]
+
+[tool.uv.sources]
+text-react-agent = { workspace = true }
+evidence-reflective-rag = { workspace = true }
+
+[dependency-groups]
+# 开发/测试/静态检查/评测依赖：一次 uv sync 即全部安装（uv 默认启用 dev group）。
+# 评测依赖原属 rag 的 evaluation extra，这里统一提升到工作区层，避免分两次安装。
+dev = [
+    "pytest==8.3.4",
+    "pytest-asyncio==0.25.3",
+    "pytest-cov==6.0.0",
+    "ruff==0.16.6",
+    "ragas>=0.2,<0.3",
+    "langchain-community>=0.3,<0.4",
+    "langchain-ollama",
+    "datasets",
+    "pandas",
+]
+
+[tool.ruff]
+line-length = 100
+exclude = [".venv", "data", "workspace", ".pytest_cache", ".ruff_cache"]

@@ -1,0 +1,131 @@
+# react-rag-agent
+
+**Text ReAct Agent + Evidence Reflective RAG**，合并为单一仓库（uv workspace）。
+Agent 通过 stdio MCP 把可追溯 RAG 当作一个工具使用；答案只采用带 `[S1]` 引用、
+且通过引用校验的抽取式结果，拒答/存疑状态由运行时约束注入历史，防止模型自行编造。
+
+> 本仓库合并自两个独立项目：`text-ReAct-agent` 与 `evidence-reflective-trace-rag`。
+> 两端源码以 `git archive` 完整迁移，现分别位于 `packages/agent` 与 `packages/rag`。
+
+## 为什么合并成单仓库
+
+| 合并前 | 合并后 |
+|--------|--------|
+| 两个仓库、两个 venv、两份 lock | 一个仓库、**一个 venv**、一份 `uv.lock` |
+| `.env` 里写死 `E:\PycharmProjects\...` 绝对路径 | 路径按仓库结构**自动推导**，换机器/换盘符零改动 |
+| 在线模式必须先装/起 Redis | 默认**进程内内存会话后端**，零外部依赖 |
+| 启动要记多条命令 | `react-agent serve` **一条命令**，首跑自动初始化演示数据 |
+| 只有 demo 文档，无法导入自己的资料 | `react-agent ingest` 导入自己的 md/txt 建库 |
+
+## 目录结构
+
+```text
+react-rag-agent/
+├── pyproject.toml            # uv workspace 定义（成员 + 统一 dev 依赖组）
+├── uv.lock                   # 唯一锁文件
+├── .env.example              # 配置模板（复制为 .env，.env 永不入库）
+├── .gitignore
+├── README.md                 # 本文件（总入口）
+├── data/                     # 运行时数据（SQLite/索引，gitignore；自动生成）
+├── workspace/                # Agent 文件工具的工作区（gitignore）
+└── packages/
+    ├── agent/                # Text ReAct Agent（扁平模块，py-modules 打包）
+    │   ├── react_agent_cli.py    # react-agent 命令：serve / ask / ingest / doctor
+    │   ├── config.py             # 配置 + 路径自动推导 + 会话后端选择
+    │   ├── budget.py             # 会话预算：memory（默认）/ redis
+    │   ├── api.py / agent.py / tools.py / mcp_client.py ...
+    │   ├── demo/  docs/  evaluation/  tests/
+    │   └── README.md
+    └── rag/                  # Evidence Reflective RAG（src 布局）
+        ├── src/evidence_reflective_rag/   # mcp_server.py 等
+        ├── demo/             # cases.json（两端共用测试数据）+ seed_demo.py
+        ├── evaluation/  tests/
+        └── README.md
+```
+
+## 快速开始（个人使用，免 Redis）
+
+需要 Python 3.11+ 与 [uv](https://docs.astral.sh/uv/)。
+
+```powershell
+# 1. 一次安装：两端运行时 + 测试 + 评测依赖，装进同一个 .venv
+uv sync
+
+# 2. 配置：复制模板，至少填 DEEPSEEK_API_KEY（在线问答需要）
+Copy-Item .env.example .env
+#   编辑 .env，填 DEEPSEEK_API_KEY=... ；其余保持默认即可
+
+# 3. 自检（含首跑自动初始化演示知识库 + 实测拉起 RAG 子进程）
+uv run react-agent doctor --full
+
+# 4. 启动服务（首跑会自动 seed；单 worker，MCP 子进程生命周期要求）
+uv run react-agent serve
+#   -> http://127.0.0.1:8000  健康检查 GET /health
+```
+
+调用：
+
+```powershell
+curl -X POST http://127.0.0.1:8000/invoke -H "Content-Type: application/json" -d '{\"task\":\"根据财务报告回答：2025年第三季度营业收入和净利润分别是多少？\",\"session_id\":\"demo-1\"}'
+curl -N -X POST http://127.0.0.1:8000/stream -H "Content-Type: application/json" -d '{\"task\":\"合同是否约定提前终止时需要承担违约责任？\",\"session_id\":\"demo-2\"}'
+```
+
+不想起服务，直接问一句（自动拉起 RAG 子进程）：
+
+```powershell
+uv run react-agent ask "合同是否约定违约金比例？" --session-id cli-1
+```
+
+## 导入自己的文档
+
+```powershell
+# 导入单个文件或整个目录到指定知识库（别名或名称）
+uv run react-agent ingest .\my_docs\报告.md --kb financial_report
+uv run react-agent ingest .\my_docs --kb contract
+# 导入到全新知识库
+uv run react-agent ingest .\notes --kb mykb
+uv run react-agent ask "部署口令是什么？"     # 需把 .env 的 RAG_MCP_DEFAULT_KB 设为 mykb，或提问时指明
+uv run react-agent serve                       # 导入后重启服务加载新索引
+```
+
+- 支持 `.md` / `.markdown` / `.txt`；重复导入（文件名 + 内容哈希相同）自动跳过。
+- 默认使用确定性字符 n-gram 嵌入，无需 Embedding API Key；要真实语义检索，把
+  `.env` 的 `RAG_EMBEDDING_PROVIDER` 改为 `openai-compatible` 并配置 Key/地址（P2 增强）。
+
+## 配置要点
+
+所有配置集中在仓库根 `.env`（模板见 `.env.example`）。**路径类配置无需填写**：
+
+| 配置 | 默认值 | 说明 |
+|------|--------|------|
+| `SESSION_BACKEND` | `memory` | 免 Redis；多进程/多实例时改 `redis` 并填 `REDIS_URL` |
+| `RAG_MCP_ENABLED` | `true`（serve/CLI 默认） | 置 `false` 则只加载本地文件工具，便于单独调试 |
+| `RAG_MCP_PYTHON` | 自动 = 当前 venv 的 `sys.executable` | 想对接外部 RAG 时才显式覆盖 |
+| `RAG_MCP_PROJECT` | 自动 = `<仓库根>/packages/rag` | 同上 |
+| `RAG_MCP_DATA_DIR` | 自动 = `<仓库根>/data/rag` | 首跑自动创建并 seed |
+| `WORKSPACE` | 自动 = `<仓库根>/workspace` | 文件工具白名单目录 |
+| `MAX_OBSERVATION_CHARS` | `2000` | 单次工具 observation 上限 |
+| `RAG_MCP_TOOL_TIMEOUT` | `60` | 适配 RAG 内部 LLM 重写 |
+
+## 测试与静态检查
+
+```powershell
+uv run ruff check .            # 静态检查（全仓库）
+uv run ruff format --check .   # 格式检查
+uv run pytest -q               # 建议分别在 packages/agent 与 packages/rag 下运行
+# 真实 MCP 子进程集成测试（默认 skip，需显式打开开关）
+cd packages/agent; $env:RAG_INTEGRATION='1'; uv run pytest tests/test_mcp_bridge.py -k integration
+```
+
+两条会话后端都有单测覆盖：`test_budget.py` / `test_lock.py` 测 Redis 路径，
+`test_memory_budget.py` 测内存路径。
+
+## 架构与更多细节
+
+- Agent 侧说明：[packages/agent/README.md](packages/agent/README.md)
+- RAG 侧说明：[packages/rag/README.md](packages/rag/README.md)
+- MCP 集成方案：[packages/agent/docs/mcp-rag-integration-plan.md](packages/agent/docs/mcp-rag-integration-plan.md)
+- 阶段汇报：[packages/agent/docs/stage-report.md](packages/agent/docs/stage-report.md)
+
+> 已知边界（P1/P2 待办）：错误当前统一返回 `500 server error`，可读性待提升；
+> 会话仅进程内内存，重启不保留；尚无成本/延迟面板与 Web UI；真实语义嵌入未默认启用。

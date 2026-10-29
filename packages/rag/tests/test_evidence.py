@@ -1,0 +1,95 @@
+import pytest
+
+from evidence_reflective_rag.evidence import EvidenceGate, EvidenceSetBuilder
+from evidence_reflective_rag.schemas import (
+    EvidenceDecisionType,
+    RetrievalHit,
+    RetrievalResult,
+    SourceLocation,
+)
+
+
+def _hit(chunk_id, dense_score, rank):
+    return RetrievalHit(
+        chunk_id=chunk_id,
+        text=f"text of {chunk_id}",
+        contextual_text="Document: doc.txt | Section: Untitled",
+        source=SourceLocation(document_id="doc_1", start=0, end=1, section=None),
+        dense_score=dense_score,
+        rank=rank,
+    )
+
+
+def _evidence(hits, index_version_id="idx_1"):
+    return EvidenceSetBuilder().build(
+        RetrievalResult(index_version_id=index_version_id, hits=hits, query="q")
+    )
+
+
+def test_evidence_set_builder_preserves_rank_order_and_index():
+    hits = [_hit("chk_a", 0.9, 1), _hit("chk_b", 0.5, 2)]
+    evidence = EvidenceSetBuilder().build(
+        RetrievalResult(index_version_id="idx_7", hits=hits, query="q")
+    )
+    assert evidence.index_version_id == "idx_7"
+    assert evidence.selected_chunk_ids == ["chk_a", "chk_b"]
+    assert evidence.hits == hits
+
+
+def test_gate_retries_without_hits():
+    decision = EvidenceGate().evaluate(_evidence([]))
+    assert decision.decision is EvidenceDecisionType.RETRY
+    assert decision.reason
+    assert decision.missing_facts
+    assert decision.confidence == 0.0
+
+
+def test_gate_retries_on_low_top_score():
+    decision = EvidenceGate(min_score=0.5).evaluate(_evidence([_hit("chk_a", 0.25, 1)]))
+    assert decision.decision is EvidenceDecisionType.RETRY
+    assert "below threshold" in decision.reason
+    assert decision.confidence == pytest.approx(0.25)
+
+
+def test_gate_retries_when_hits_below_minimum():
+    decision = EvidenceGate(min_hits=2).evaluate(_evidence([_hit("chk_a", 0.9, 1)]))
+    assert decision.decision is EvidenceDecisionType.RETRY
+    assert "at least 2" in decision.reason
+
+
+def test_gate_allows_answer_when_evidence_sufficient():
+    evidence = _evidence([_hit("chk_a", 0.8, 1), _hit("chk_b", 0.4, 2)])
+    decision = EvidenceGate(min_score=0.5).evaluate(evidence)
+    assert decision.decision is EvidenceDecisionType.ANSWER
+    assert decision.confidence == pytest.approx(0.8)
+    assert decision.missing_facts == []
+    # 契约：evaluate 不改写传入的 EvidenceSet（Gate 审核对象即后续生成使用对象）
+    assert evidence.selected_chunk_ids == ["chk_a", "chk_b"]
+    assert [hit.chunk_id for hit in evidence.hits] == ["chk_a", "chk_b"]
+
+
+def test_gate_retries_when_requested_year_is_missing_from_evidence():
+    hit = _hit("chk_finance", 0.8, 1).model_copy(
+        update={"text": "2025年第三季度营业收入为100万元。"}
+    )
+    decision = EvidenceGate().evaluate(_evidence([hit]), question="2027年第一季度营业收入是多少？")
+
+    assert decision.decision is EvidenceDecisionType.RETRY
+    assert "2027" in decision.reason
+    assert "Q1" in decision.reason
+
+
+def test_gate_accepts_matching_year_and_quarter_in_chinese():
+    hit = _hit("chk_finance", 0.8, 1).model_copy(
+        update={"text": "2025年第三季度营业收入为100万元。"}
+    )
+    decision = EvidenceGate().evaluate(_evidence([hit]), question="2025年Q3营业收入是多少？")
+
+    assert decision.decision is EvidenceDecisionType.ANSWER
+
+
+def test_gate_rejects_invalid_configuration():
+    with pytest.raises(ValueError, match="min_score"):
+        EvidenceGate(min_score=1.5)
+    with pytest.raises(ValueError, match="min_hits"):
+        EvidenceGate(min_hits=0)

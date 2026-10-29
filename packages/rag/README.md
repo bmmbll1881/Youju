@@ -1,0 +1,159 @@
+# Evidence Reflective Trace RAG
+
+> **本包已从独立仓库迁入单仓库工作区** `react-rag-agent`。安装、配置与启动请优先阅读
+> [仓库根 README](../../README.md)：`uv sync` 一次装齐两端、评测依赖（RAGAS 等）已统一在根的
+> dev 组、`react-agent serve` 首跑会自动调用本包的 `demo.seed_demo` 初始化数据。
+> 本文件保留 RAG 侧的模块、建库与评测细节。
+
+面向财务报告和合同条款的可追溯问答 Demo。系统会从 Markdown 文档建索引，通过 LangGraph 完成检索、证据门控、反思重检索、抽取式回答、引用验证和失败归因。Demo 使用项目内的确定性字符 n-gram 特征，不需要 Embedding 或反思模型 API Key；它适合复现代码流程，不代表生产级语义检索效果。
+
+## 安装
+
+Python 3.11+。依赖由**仓库根**的 uv workspace 统一管理——在仓库根执行一次 `uv sync`
+即可把本包与 Agent 装进同一个 `.venv`，并一并装好测试与 RAGAS 评测依赖
+（详见 [根 README](../../README.md)）。若只想单独安装本包：
+
+```powershell
+python -m pip install -e .
+```
+
+## 一键本地 Demo
+
+从仓库根目录执行：
+
+```powershell
+python -m demo.run_demo
+```
+
+命令会在临时数据目录中创建 SQLite 数据库、导入两份 Markdown 文档、构建索引并运行 `demo/cases.json` 中的全部用例（当前 7 条）。输出包含答案、路由、Run ID、Trace 和失败报告。临时数据会在命令结束时清理。
+
+`demo/cases.json` 是演示与测试数据的单一来源：文档定义、问题、预期路由与预期答案都在这里，`demo/seed_demo.py`、`demo/run_demo.py`、`tests/test_demo.py` 以及 Agent 仓库的联调 Demo 和集成测试都读这一份，改数据只改一处。
+
+要保留数据库和索引：
+
+```powershell
+python -m demo.seed_demo --data-dir demo/data
+python -m demo.run_demo --data-dir demo/data
+```
+
+再次运行 `seed_demo` 会复用当前 manifest 和索引。运行 `--rebuild` 会在同一组知识库内重建索引，不删除已有文档或数据库记录。修改 Demo 文档并想从空库重建时，请指定一个新的空目录，例如 `demo/data-v2`。
+
+## 启动 API
+
+先准备持久 Demo 数据：
+
+```powershell
+python -m demo.seed_demo --data-dir demo/data
+```
+
+在一个 PowerShell 窗口设置 API 使用同一个数据目录并启动服务：
+
+```powershell
+$env:RAG_DATA_DIR = (Resolve-Path "demo/data").Path
+$env:RAG_LLM_API_KEY = ""
+python -m uvicorn evidence_reflective_rag.main:app --host 127.0.0.1 --port 8080
+```
+
+在另一个窗口调用 Demo：
+
+```powershell
+python -m demo.run_demo --data-dir demo/data
+```
+
+可访问 `GET /health`；问答 API 为 `POST /v1/query`；运行详情、Trace 和失败报告分别可通过 `/v1/runs/{run_id}`、`/v1/runs/{run_id}/failure-report` 查询。
+
+## 评测
+
+启动 API 后，使用本地自定义指标运行基础集：
+
+```powershell
+python -m evaluation.run_eval `
+  --dataset evaluation/datasets/rag_eval.jsonl `
+  --output evaluation/results/baseline.json `
+  --base-url http://127.0.0.1:8080 `
+  --data-dir demo/data
+```
+
+扩展集：
+
+```powershell
+python -m evaluation.run_eval `
+  --dataset evaluation/datasets/rag_eval_large.jsonl `
+  --output evaluation/results/extended.json `
+  --base-url http://127.0.0.1:8080 `
+  --data-dir demo/data
+```
+
+数据集使用逻辑知识库名称，不存固定数据库 ID。评测程序从 `demo/data/runtime_manifest.json` 读取本次生成的知识库和索引 ID，再从当前索引解析参考 Chunk。若有答案样本的 `reference_contexts` 无法匹配当前 Chunk，评测会报错，不会静默跳过该样本。报告包含路由、引用验证、检索召回、有效召回样本数、Run ID 和索引版本。
+
+本地自定义指标不需要 RAGAS、Ollama 或远程 LLM。要额外运行模型评测，先安装可选依赖并配置 evaluator：
+
+```powershell
+uv sync --extra evaluation
+# 或传统 pip 方式
+python -m pip install -e ".[evaluation]"
+python -m evaluation.run_eval --with-ragas --data-dir demo/data
+```
+
+## 作为 MCP Server 使用
+
+项目内置 stdio MCP Server，可被 ReAct Agent 或其他 MCP 客户端直接调用：
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path "src").Path
+$env:RAG_DATA_DIR = (Resolve-Path "demo/data").Path
+$env:RAG_KB_ALIASES = "financial_report=财务报告,contract=合同条款"
+$env:RAG_DEFAULT_KB = "financial_report"
+python -m evidence_reflective_rag.mcp_server
+```
+
+stdout 仅承载 MCP 协议消息，日志与诊断走 stderr。启动时会先校验配置并预热容器，配置错误在握手阶段就会暴露。
+
+暴露的工具：
+
+| 工具 | 用途 | 入参 |
+| --- | --- | --- |
+| `knowledge_search` | **面向 Agent 的主工具**，按知识库别名/名称/ID 作答并返回稳定契约 | `question`, `knowledge_base?` |
+| `rag_health` | 报告数据目录与各知识库就绪状态 | 无 |
+| `rag_query` | 低级问答，需传 `knowledge_base_id` | `knowledge_base_id`, `question` |
+| `rag_retrieve` | 只检索不生成，用于调试与评测 | `knowledge_base_id`, `query`, `top_k?` |
+| `rag_run_detail` | 返回完整 Run、Trace 与 failure report | `run_id` |
+
+`knowledge_search` 的返回契约（`status` 只有 `success` 会携带 `answer` 与 `citations`）：
+
+```json
+{
+  "status": "success | clarify | abstain | verification_failed | error",
+  "knowledge_base": "contract",
+  "knowledge_base_id": "kb_...",
+  "answer": "任一方提前终止合同，应按照合同约定承担违约责任。 [S1]",
+  "citations": ["S1"],
+  "route": "success",
+  "run_id": "run_...",
+  "failure_type": null,
+  "evidence": [
+    {"citation_id": "S1", "chunk_id": "chunk_...", "score": 0.376, "preview": "任一方提前终止合同，应…"}
+  ],
+  "message": null
+}
+```
+
+知识库解析优先级：`kb_` 前缀 ID → 精确名称 → `RAG_KB_ALIASES` 别名 → `RAG_DEFAULT_KB`。都匹配不到时抛错并列出可用知识库及其就绪状态；知识库存在但没有活跃索引时返回 `status=error`，不会静默拒答。
+
+## 测试
+
+```powershell
+python -m pytest -q     # 132 项
+ruff check .            # 零告警（配置见 pyproject.toml）
+```
+
+`tests/test_demo.py` 会校验 `demo/cases.json` 里每条 `expected_answer` 去掉引用标记后
+能在对应源文档中原样找到——文档改了却忘了改用例，测试会直接失败。
+
+## 设计范围和限制
+
+- `DeterministicEmbeddingClient` 使用带符号字符 n-gram 哈希，支持相同数据和配置下稳定复现，也能利用字符重合检索本 Demo 的短文本。它不是语义模型，无法可靠处理真正的语义改写。
+- 年份和季度会在 Evidence Gate 检查；时间证据不匹配时重试并最终拒答。这个 Demo 故意用 2027 年查询匹配只有 2025 年内容的财务文档，展示时间约束检查，不把拒答计作无答案检索质量的唯一证据。
+- 默认答案生成器是抽取式生成器，从命中的 Chunk 取首句并添加 `[S1]` 等引用。
+- Verifier 使用引用、词组覆盖、数字和时间规则检查，不等于 NLI 或人工事实审核。
+- 默认 RAGAS 评估关闭；它需要额外模型和 embedding 配置，不能作为无网络的默认验收步骤。

@@ -1,0 +1,51 @@
+# ---- 密钥与本地环境配置（.env 永不入库，仅提交模板）----
+.env
+.env.*
+!.env.example
+
+# ---- Python 字节码与测试/工具缓存 ----
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# ---- 虚拟环境与构建产物（uv workspace 的 .venv 位于仓库根）----
+.venv/
+venv/
+env/
+build/
+dist/
+*.egg-info/
+
+# ---- 运行时数据（SQLite / 索引 / 对象存储）与工作区 ----
+data/
+workspace/
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+
+# ---- 演示数据的持久化产物（文档与用例定义本身入库）----
+packages/rag/demo/data/
+packages/rag/demo/runtime_manifest.json
+
+# ---- 评测输出 ----
+packages/*/evaluation/results/*
+!packages/*/evaluation/results/.gitkeep
+packages/*/evaluation/*report*.json
+
+# ---- 本地备份 / 临时目录（ACL 可能受限，避免 git status 扫描）----
+.backup/
+.test-tmp/
+.pytest-db-final/
+.pytest-run-*/
+
+# ---- IDE 与系统文件 ----
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

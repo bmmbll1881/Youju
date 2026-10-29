@@ -1,0 +1,253 @@
+"""Evidence-reflective RAG 的 LangGraph 工作流。"""
+
+from typing import Any, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from .schemas import (
+    EvidenceDecisionType,
+    RetrievalResult,
+    Route,
+    VerificationStatus,
+)
+
+
+class RagGraphState(TypedDict, total=False):
+    """显式 RAG 节点之间传递的 Graph State。"""
+
+    knowledge_base_id: str
+    question: str
+    run_id: str
+    route: str | None
+    answer: str | None
+    round: int
+    retrieval_rounds: int
+    reflection_rounds: int
+    queries: list[str]
+    retrieval_results: list[Any]
+    evidence: Any
+    gate_decision: Any
+    failure_report: Any
+    reflection_plan: Any
+    verification_report: Any
+
+
+def _trace(repository, run_id, stage, payload):
+    repository.append_trace(run_id, stage, payload)
+
+
+def build_rag_graph(components, checkpointer=None):
+    """构建并编译由显式 RAG 节点组成的 Graph。"""
+    repository = components.repository
+    settings = components.settings
+    max_retrieval_rounds = getattr(settings, "max_retrieval_rounds", 2)
+    max_reflection_rounds = getattr(settings, "max_reflection_rounds", 1)
+
+    def initialize(state):
+        run = repository.create_run(state["knowledge_base_id"], state["question"])
+        _trace(repository, run.id, "query_received", dict(state))
+        return {
+            "run_id": run.id,
+            "round": 0,
+            "retrieval_rounds": 0,
+            "reflection_rounds": 0,
+            "queries": [state["question"]],
+            "retrieval_results": [],
+        }
+
+    async def retrieve(state):
+        round_number = state["round"] + 1
+        queries = state.get("queries") or [state["question"]]
+        results = await components.retriever.retrieve_many(state["knowledge_base_id"], queries)
+        all_results = [*state.get("retrieval_results", []), *results]
+        result = components.retriever.fuse_round_results(
+            all_results,
+            top_k=getattr(settings, "retrieve_top_k", None),
+        )
+        _trace(
+            repository,
+            state["run_id"],
+            "retrieval",
+            {
+                "round": round_number,
+                "queries": queries,
+                "index_version_id": result.index_version_id,
+                "query": result.query,
+                "hit_count": len(result.hits),
+                "hits": [
+                    {"chunk_id": hit.chunk_id, "rank": hit.rank, "dense_score": hit.dense_score}
+                    for hit in result.hits
+                ],
+            },
+        )
+        return {
+            "round": round_number,
+            "retrieval_rounds": round_number,
+            "retrieval_results": all_results,
+            "evidence": components.evidence_builder.build(result),
+        }
+
+    def evidence_gate(state):
+        decision = components.gate.evaluate(state["evidence"], question=state["question"])
+        _trace(
+            repository,
+            state["run_id"],
+            "evidence_gate",
+            {
+                "round": state["round"],
+                "decision": decision.decision.value,
+                "reason": decision.reason,
+                "missing_facts": decision.missing_facts,
+                "confidence": decision.confidence,
+                "selected_chunk_ids": state["evidence"].selected_chunk_ids,
+            },
+        )
+        return {"gate_decision": decision}
+
+    async def reflection(state):
+        report = components.failure_attributor.attribute_abstention(
+            state["run_id"],
+            state["retrieval_results"][-1]
+            if state["retrieval_results"]
+            else RetrievalResult(query=state["question"]),
+            state["gate_decision"],
+        )
+        plan = components.reflection_planner.plan(report)
+        plan = await components.reflection_executor.execute(state["question"], plan)
+        count = state.get("reflection_rounds", 0) + 1
+        _trace(
+            repository,
+            state["run_id"],
+            "reflection",
+            {
+                "round": state["round"],
+                "reflection_round": count,
+                "strategy": plan.strategy.value,
+                "reason": plan.reason,
+                "rewritten_queries": plan.rewritten_queries,
+            },
+        )
+        return {
+            "failure_report": report,
+            "reflection_plan": plan,
+            "reflection_rounds": count,
+            "queries": plan.rewritten_queries,
+        }
+
+    async def generation(state):
+        answer = await components.generator.generate(state["question"], state["evidence"])
+        _trace(
+            repository,
+            state["run_id"],
+            "answer_generation",
+            {
+                "round": state["round"],
+                "answer": answer,
+                "evidence_chunk_ids": state["evidence"].selected_chunk_ids,
+            },
+        )
+        return {"answer": answer}
+
+    def verification(state):
+        report = components.verifier.verify(state["answer"], state["evidence"])
+        _trace(
+            repository,
+            state["run_id"],
+            "answer_verification",
+            {
+                "round": state["round"],
+                "status": report.status.value,
+                "claim_count": len(report.claims),
+                "issues": [issue.model_dump(mode="json") for issue in report.issues],
+                "verified_citation_ids": report.verified_citation_ids,
+            },
+        )
+        return {"verification_report": report}
+
+    def finalize(state):
+        report = state.get("verification_report")
+        if report and report.status is VerificationStatus.PASS:
+            route = Route.SUCCESS
+            repository.complete_run(state["run_id"], route, state.get("answer"))
+        elif report:
+            failure = components.failure_attributor.attribute_verifier_failure(
+                state["run_id"], report
+            )
+            repository.save_failure_and_complete_run(
+                state["run_id"], failure, Route.VERIFICATION_FAILED
+            )
+            route = Route.VERIFICATION_FAILED
+        elif state.get("gate_decision"):
+            failure = components.failure_attributor.attribute_abstention(
+                state["run_id"],
+                state["retrieval_results"][-1]
+                if state["retrieval_results"]
+                else RetrievalResult(query=state["question"]),
+                state["gate_decision"],
+            )
+            route = (
+                Route.CLARIFY
+                if state["gate_decision"].decision is EvidenceDecisionType.CLARIFY
+                else Route.ABSTAIN
+            )
+            repository.save_failure_and_complete_run(state["run_id"], failure, route)
+        else:
+            route = Route.ABSTAIN
+            repository.complete_run(state["run_id"], route)
+        return {"route": route.value}
+
+    def gate_route(state):
+        if state["gate_decision"].decision is EvidenceDecisionType.ANSWER:
+            return "generation"
+        if not state["evidence"].index_version_id:
+            return "finalize"
+        if (
+            getattr(settings, "enable_reflection", True)
+            and state["round"] < max_retrieval_rounds
+            and state.get("reflection_rounds", 0) < max_reflection_rounds
+        ):
+            return "reflection"
+        return "finalize"
+
+    def verification_route(state):
+        return "finalize"
+
+    def reflection_route(state):
+        plan = state.get("reflection_plan")
+        return "retrieve" if plan and plan.rewritten_queries else "finalize"
+
+    graph = StateGraph(RagGraphState)
+    graph.add_node("initialize", initialize)
+    graph.add_node("retrieve", retrieve)
+    graph.add_node("evidence_gate", evidence_gate)
+    graph.add_node("reflection", reflection)
+    graph.add_node("generation", generation)
+    graph.add_node("verification", verification)
+    graph.add_node("finalize", finalize)
+    graph.add_edge(START, "initialize")
+    graph.add_edge("initialize", "retrieve")
+    graph.add_edge("retrieve", "evidence_gate")
+    graph.add_conditional_edges("evidence_gate", gate_route)
+    graph.add_conditional_edges("reflection", reflection_route)
+    graph.add_edge("generation", "verification")
+    graph.add_conditional_edges("verification", verification_route)
+    graph.add_edge("finalize", END)
+    return graph.compile(checkpointer=checkpointer)
+
+
+class RagGraphService:
+    """已编译的 RAG Graph 外观层，对外保持原 query() 服务契约。"""
+
+    def __init__(self, components, checkpointer=None):
+        self.graph = build_rag_graph(components, checkpointer=checkpointer)
+        self.repository = components.repository
+
+    async def query(self, knowledge_base_id: str, question: str):
+        """执行已编译的 Graph，并返回持久化的 Run 实体。"""
+        state = await self.graph.ainvoke(
+            {
+                "knowledge_base_id": knowledge_base_id,
+                "question": question,
+            }
+        )
+        return self.repository.get_run(state["run_id"])

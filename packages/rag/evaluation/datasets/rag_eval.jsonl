@@ -1,0 +1,6 @@
+{"id":"finance_answer_001","knowledge_base":"financial_report","question":"2025年第三季度营业收入和净利润是多少？","ground_truth":"2025年第三季度营业收入为100万元，净利润为20万元。","reference_contexts":["2025年第三季度营业收入为100万元，净利润为20万元。"],"expected_route":"success"}
+{"id":"finance_temporal_abstain_001","knowledge_base":"financial_report","question":"2027年第一季度营业收入是多少？","ground_truth":"","reference_contexts":[],"expected_route":"abstain"}
+{"id":"contract_liability_001","knowledge_base":"contract","question":"合同是否约定提前终止时需要承担违约责任？","ground_truth":"任一方提前终止合同，应按照合同约定承担违约责任。","reference_contexts":["任一方提前终止合同，应按照合同约定承担违约责任。"],"expected_route":"success"}
+{"id":"contract_amount_001","knowledge_base":"contract","question":"合同是否约定提前终止后的具体赔偿金额？","ground_truth":"合同未约定提前终止后的具体赔偿金额。","reference_contexts":["合同未约定提前终止后的具体赔偿金额。"],"expected_route":"success"}
+{"id":"contract_renewal_001","knowledge_base":"contract","question":"合同是否规定自动续约期限？","ground_truth":"合同未约定自动续约期限。","reference_contexts":["合同未约定自动续约期限。"],"expected_route":"success"}
+{"id":"contract_address_abstain_001","knowledge_base":"contract","question":"合同约定的通知送达地址是什么？","ground_truth":"","reference_contexts":[],"expected_route":"abstain"}

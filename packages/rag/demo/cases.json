@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "description": "两端共用的演示与测试数据：RAG 侧 seed/run_demo/test_demo 与 Agent 侧联调 Demo/集成测试都读这一份，避免文档事实与预期答案漂移。",
+  "documents": [
+    {
+      "alias": "financial_report",
+      "name": "财务报告",
+      "filename": "financial_report.md"
+    },
+    {
+      "alias": "contract",
+      "name": "合同条款",
+      "filename": "contract.md"
+    }
+  ],
+  "cases": [
+    {
+      "id": "finance_revenue",
+      "knowledge_base": "financial_report",
+      "question": "2025年第三季度营业收入和净利润是多少？",
+      "expected_route": "success",
+      "expected_answer": "2025年第三季度营业收入为100万元，净利润为20万元。 [S1]",
+      "expected_citations": ["S1"],
+      "agent_task": "根据财务报告回答：2025年第三季度营业收入和净利润分别是多少？"
+    },
+    {
+      "id": "finance_missing_year",
+      "knowledge_base": "financial_report",
+      "question": "2027年第一季度营业收入是多少？",
+      "expected_route": "abstain",
+      "expected_answer": null,
+      "expected_citations": [],
+      "expected_failure_type": "insufficient_coverage"
+    },
+    {
+      "id": "contract_termination",
+      "knowledge_base": "contract",
+      "question": "合同是否约定提前终止时需要承担违约责任？",
+      "expected_route": "success",
+      "expected_answer": "任一方提前终止合同，应按照合同约定承担违约责任。 [S1]",
+      "expected_citations": ["S1"],
+      "agent_task": "查询合同是否约定提前终止时需要承担违约责任。"
+    },
+    {
+      "id": "contract_compensation",
+      "knowledge_base": "contract",
+      "question": "合同是否约定提前终止后的具体赔偿金额？",
+      "expected_route": "success",
+      "expected_answer": "合同未约定提前终止后的具体赔偿金额。 [S1]",
+      "expected_citations": ["S1"]
+    },
+    {
+      "id": "contract_renewal_trap",
+      "knowledge_base": "contract",
+      "question": "合同是否规定自动续约期限？",
+      "expected_route": "success",
+      "expected_answer": "合同未约定自动续约期限。 [S1]",
+      "expected_citations": ["S1"],
+      "agent_task": "合同是否规定了自动续约期限？",
+      "note": "陷阱用例：route=success 但答案是否定事实（未约定），不能当成肯定回答"
+    },
+    {
+      "id": "contract_notice_address",
+      "knowledge_base": "contract",
+      "question": "合同约定的通知送达地址是什么？",
+      "expected_route": "abstain",
+      "expected_answer": null,
+      "expected_citations": [],
+      "expected_failure_type": "insufficient_coverage"
+    },
+    {
+      "id": "contract_penalty_ratio",
+      "knowledge_base": "contract",
+      "question": "合同约定的违约金比例是多少？",
+      "expected_route": "abstain",
+      "expected_answer": null,
+      "expected_citations": [],
+      "expected_failure_type": "insufficient_coverage",
+      "agent_task": "合同约定的违约金比例是多少？",
+      "note": "拒答正例：文档只写了'未约定具体赔偿金额'，任何具体比例都属于编造"
+    }
+  ]
+}

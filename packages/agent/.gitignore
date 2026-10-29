@@ -1,0 +1,40 @@
+# Secrets and local environment configuration
+.env
+.env.*
+!.env.example
+
+# Python bytecode and test/tool caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments and packaging output
+.venv/
+venv/
+env/
+ENV/
+build/
+dist/
+*.egg-info/
+
+# Local workspace and generated evaluation output
+workspace/
+evaluation/eval_report.json
+
+# Local source backups created before risky refactors
+.backup/
+
+# 测试与演示的本地临时目录（ACL 可能受限，避免每次 git status 扫描）
+.test-tmp/
+
+# IDE and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+evaluation/*report*.json

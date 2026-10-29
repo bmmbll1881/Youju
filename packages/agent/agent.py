@@ -284,9 +284,8 @@ def _validate_max_steps(max_steps: int | None) -> int:
 def _resolve_max_steps(max_steps: int | None, budget: StepBudget | None) -> int:
     """解析最终步数上限，已有 budget 优先 / Resolve the limit, preferring an existing budget."""
     if budget is not None:
-        budget_steps = _validate_max_steps(budget.max_steps)
-        # budget 是权威限制，冲突的调用参数将被忽略 / Budget is authoritative; conflicting call values are ignored.
-        return budget_steps
+        # budget 是权威限制，冲突的调用参数将被忽略 / Budget is authoritative.
+        return _validate_max_steps(budget.max_steps)
     return _validate_max_steps(max_steps)
 
 

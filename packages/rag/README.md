@@ -19,10 +19,11 @@ python -m pip install -e .
 
 ## 一键本地 Demo
 
-从仓库根目录执行：
+从本包目录（`packages/rag`）执行——`demo` 是本包内的模块，不在仓库根：
 
 ```powershell
-python -m demo.run_demo
+cd packages/rag
+uv run python -m demo.run_demo
 ```
 
 命令会在临时数据目录中创建 SQLite 数据库、导入两份 Markdown 文档、构建索引并运行 `demo/cases.json` 中的全部用例（当前 7 条）。输出包含答案、路由、Run ID、Trace 和失败报告。临时数据会在命令结束时清理。
@@ -86,25 +87,26 @@ python -m evaluation.run_eval `
 
 数据集使用逻辑知识库名称，不存固定数据库 ID。评测程序从 `demo/data/runtime_manifest.json` 读取本次生成的知识库和索引 ID，再从当前索引解析参考 Chunk。若有答案样本的 `reference_contexts` 无法匹配当前 Chunk，评测会报错，不会静默跳过该样本。报告包含路由、引用验证、检索召回、有效召回样本数、Run ID 和索引版本。
 
-本地自定义指标不需要 RAGAS、Ollama 或远程 LLM。要额外运行模型评测，先安装可选依赖并配置 evaluator：
+本地自定义指标不需要 RAGAS、Ollama 或远程 LLM。要额外运行模型评测，先在**仓库根**执行
+`uv sync`（RAGAS 等评测依赖已在工作区根 dev 组里，无需单独装 extra），再配置 evaluator：
 
 ```powershell
-uv sync --extra evaluation
-# 或传统 pip 方式
-python -m pip install -e ".[evaluation]"
-python -m evaluation.run_eval --with-ragas --data-dir demo/data
+uv sync                                  # 仓库根，dev 组已含 ragas / datasets / pandas
+uv run python -m evaluation.run_eval --with-ragas --data-dir demo/data
 ```
+
+单独使用本包（不通过工作区）时才需要：`python -m pip install -e ".[evaluation]"`。
 
 ## 作为 MCP Server 使用
 
-项目内置 stdio MCP Server，可被 ReAct Agent 或其他 MCP 客户端直接调用：
+项目内置 stdio MCP Server，可被 ReAct Agent 或其他 MCP 客户端直接调用。
+包已在工作区装进共享 venv，直接用 `uv run` 即可（无需手动设 `PYTHONPATH`）：
 
 ```powershell
-$env:PYTHONPATH = (Resolve-Path "src").Path
 $env:RAG_DATA_DIR = (Resolve-Path "demo/data").Path
 $env:RAG_KB_ALIASES = "financial_report=财务报告,contract=合同条款"
 $env:RAG_DEFAULT_KB = "financial_report"
-python -m evidence_reflective_rag.mcp_server
+uv run python -m evidence_reflective_rag.mcp_server
 ```
 
 stdout 仅承载 MCP 协议消息，日志与诊断走 stderr。启动时会先校验配置并预热容器，配置错误在握手阶段就会暴露。
@@ -143,8 +145,9 @@ stdout 仅承载 MCP 协议消息，日志与诊断走 stderr。启动时会先�
 ## 测试
 
 ```powershell
-python -m pytest -q     # 132 项
-ruff check .            # 零告警（配置见 pyproject.toml）
+cd packages/rag
+uv run pytest -q        # 144 项
+uv run ruff check .     # 零告警（配置见 pyproject.toml）
 ```
 
 `tests/test_demo.py` 会校验 `demo/cases.json` 里每条 `expected_answer` 去掉引用标记后

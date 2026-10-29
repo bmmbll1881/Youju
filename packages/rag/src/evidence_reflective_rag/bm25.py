@@ -66,7 +66,7 @@ class BM25Index:
             return [0.0] * self._count
 
         scores: list[float] = []
-        for freq, length in zip(self._term_freqs, self._lengths):
+        for freq, length in zip(self._term_freqs, self._lengths, strict=True):
             total = 0.0
             normalization = self.k1 * (1.0 - self.b + self.b * length / self._avg_length)
             for term in terms:

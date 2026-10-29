@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import hashlib
 import os
 import subprocess
@@ -23,10 +24,8 @@ import sys
 from pathlib import Path
 
 # Windows 控制台中文输出兜底；不支持时静默跳过。
-try:
+with contextlib.suppress(AttributeError, ValueError):
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
-except (AttributeError, ValueError):
-    pass
 
 #: 个人使用默认的知识库别名映射，与 .env.example 保持一致。
 _DEFAULT_KB_ALIASES = "financial_report=财务报告,contract=合同条款"

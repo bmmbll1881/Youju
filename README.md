@@ -32,7 +32,7 @@ react-rag-agent/
     ├── agent/                # Text ReAct Agent（扁平模块，py-modules 打包）
     │   ├── react_agent_cli.py    # react-agent 命令：serve / ask / ingest / doctor
     │   ├── config.py             # 配置 + 路径自动推导 + 会话后端选择
-    │   ├── budget.py             # 会话预算：memory（默认）/ redis
+    │   ├── budget.py             # 会话预算/历史/锁：memory（默认）/ sqlite / redis
     │   ├── api.py / agent.py / tools.py / mcp_client.py ...
     │   ├── demo/  docs/  evaluation/  tests/
     │   └── README.md
@@ -168,8 +168,11 @@ uv run pytest -q               # 建议分别在 packages/agent 与 packages/rag
 cd packages/agent; $env:RAG_INTEGRATION='1'; uv run pytest tests/test_mcp_bridge.py -k integration
 ```
 
-两条会话后端都有单测覆盖：`test_budget.py` / `test_lock.py` 测 Redis 路径，
-`test_memory_budget.py` 测内存路径。
+当前基线：`packages/agent` **112 passed / 1 skipped**（跳过的是需要 `RAG_INTEGRATION=1` 的真集成用例，
+不打开开关不执行），`packages/rag` **144 passed**。
+
+三种会话后端都有单测覆盖：`test_budget.py` / `test_lock.py` 覆盖 Redis 路径，
+`test_memory_budget.py` 覆盖内存路径，`test_sqlite_budget.py` 覆盖 SQLite 路径（跨实例持久化）。
 
 ## 架构与更多细节
 
@@ -207,5 +210,7 @@ SESSION_BACKEND=sqlite
 
 已验证跨进程保留（新进程仍能读回上一个进程的对话历史）。
 
-> 已知边界（P2 待办）：尚无成本/延迟面板与 Web UI；真实语义嵌入未默认启用；
+> 已知边界（P2 待办）：没有成本/延迟面板（`usage` 的 token 目前恒为 0，需把
+> `llm_token_usage` 回流到事件回调）；真实语义嵌入未默认启用（确定性 n-gram 只适合复现流程）；
+> 抽取式生成器对**每个命中片段各抽一句话**，`RAG_RETRIEVE_TOP_K>1` 时答案会变长、引用变多；
 > sqlite 后端的锁仅进程内有效（多实例请用 `redis`）。

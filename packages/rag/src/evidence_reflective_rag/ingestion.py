@@ -210,7 +210,7 @@ class IngestionService:
                 "source": p.source,
                 "embedding": e,
             }
-            for p, e in zip(drafts, embeddings)
+            for p, e in zip(drafts, embeddings, strict=True)
         ]
 
         try:

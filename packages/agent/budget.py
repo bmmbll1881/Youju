@@ -4,6 +4,7 @@
 可切回 Redis，用于多进程 / 多实例共享会话预算与历史。
 """
 
+import contextlib
 import json
 import os
 import threading
@@ -76,11 +77,9 @@ class _MemoryLock:
         return self._lock.acquire(blocking=blocking, timeout=timeout)
 
     def release(self) -> None:
-        try:
+        # 锁已释放或从未持有：清理路径应为幂等，避免掩盖原始异常。
+        with contextlib.suppress(RuntimeError):
             self._lock.release()
-        except RuntimeError:
-            # 锁已释放或从未持有：清理路径应为幂等，避免掩盖原始异常。
-            pass
 
 
 class MemoryStore:
@@ -154,9 +153,7 @@ class SqliteStore:
         self._locks: dict[str, threading.Lock] = {}
         self._guard = threading.Lock()
         # 进程内缓存，避免每次读都走磁盘；启动时预热一次。
-        self._values: dict[str, Any] = {
-            key: value for key, value in self._conn.execute("SELECT key, value FROM sessions")
-        }
+        self._values: dict[str, Any] = dict(self._conn.execute("SELECT key, value FROM sessions"))
 
     @property
     def path(self) -> Path:

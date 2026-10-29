@@ -18,7 +18,7 @@ def _cosine(first: list[float], second: list[float]) -> float:
     """计算两个向量的余弦相似度；零范数返回 0.0"""
     if len(first) != len(second):
         raise ValueError("query embedding dimension does not match chunk embedding dimension")
-    dot = sum(a * b for a, b in zip(first, second))
+    dot = sum(a * b for a, b in zip(first, second, strict=True))
     norm_a = math.sqrt(sum(a * a for a in first))
     norm_b = math.sqrt(sum(b * b for b in second))
     if math.isclose(norm_a, 0.0, rel_tol=1e-09, abs_tol=1e-09) or math.isclose(

@@ -1,5 +1,5 @@
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -9,45 +9,45 @@ from .ids import new_id
 # 1. 枚举类型
 
 
-class DocumentStatus(str, Enum):
+class DocumentStatus(StrEnum):
     PENDING = "pending"
     READY = "ready"
     FAILED = "failed"
 
 
-class IndexStatus(str, Enum):
+class IndexStatus(StrEnum):
     BUILDING = "building"
     ACTIVE = "active"
     INACTIVE = "inactive"
     FAILED = "failed"
 
 
-class EvidenceDecisionType(str, Enum):
+class EvidenceDecisionType(StrEnum):
     ANSWER = "answer"
     RETRY = "retry"
     CLARIFY = "clarify"
 
 
-class Route(str, Enum):
+class Route(StrEnum):
     SUCCESS = "success"
     CLARIFY = "clarify"
     ABSTAIN = "abstain"
     VERIFICATION_FAILED = "verification_failed"
 
 
-class VerificationStatus(str, Enum):
+class VerificationStatus(StrEnum):
     PASS = "pass"
     FAIL = "fail"
 
 
-class VerificationIssueType(str, Enum):
+class VerificationIssueType(StrEnum):
     INVALID_CITATION = "invalid_citation"
     UNSUPPORTED_CLAIM = "unsupported_claim"
     NUMERIC_MISMATCH = "numeric_mismatch"
     TEMPORAL_MISMATCH = "temporal_mismatch"
 
 
-class FailureType(str, Enum):
+class FailureType(StrEnum):
     AMBIGUOUS_QUESTION = "ambiguous_question"
     CITATION_MISMATCH = "citation_mismatch"
     UNSUPPORTED_CLAIM = "unsupported_claim"
@@ -58,7 +58,7 @@ class FailureType(str, Enum):
     TEMPORAL_MISMATCH = "temporal_mismatch"
 
 
-class ReflectionStrategy(str, Enum):
+class ReflectionStrategy(StrEnum):
     DECOMPOSE_MISSING_FACTS = "DECOMPOSE_MISSING_FACTS"
     SEARCH_BY_TIME_CONSTRAINT = "SEARCH_BY_TIME_CONSTRAINT"
     EXPAND_LEXICAL_TERMS = "EXPAND_LEXICAL_TERMS"

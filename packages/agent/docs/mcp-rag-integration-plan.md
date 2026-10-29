@@ -1,5 +1,10 @@
 # MCP 增强型证据约束 ReAct Agent —— 修订版实施方案（v2）
 
+> **迁移说明（2026-10-30）**：本文写于两端还是独立仓库时，文中 `E:\PycharmProjects\...`
+> 仅标识当时的两个来源仓库。两者现已合并为单仓库 `react-rag-agent`
+> （`packages/agent` + `packages/rag`，单一 uv workspace），实际命令、路径与配置
+> 以[仓库根 README](../../../README.md) 为准；本文保留为方案与决策记录。
+
 > 适用范围：`E:\PycharmProjects\text-ReAct-agent`（下称 Agent 侧）+ `E:\PycharmProjects\evidence-reflective-trace-rag`（下称 RAG 侧）
 > 修订依据：对两侧代码的实际核对 + 对现有 MCP stdio server 的实测（2026-10-28）
 

@@ -17,10 +17,14 @@
 ├── mcp_client.py            # RAG MCP stdio 客户端（会话复用）
 ├── prompts.py               # 由注册表生成的系统提示词
 ├── parser.py                # ReAct 文本协议解析
-├── budget.py                # 本地与 Redis 会话预算、历史和锁
+├── budget.py                # 会话预算、历史与锁（memory / sqlite / redis 三种后端）
 ├── api.py                   # FastAPI、SSE 接口与 MCP 生命周期
+├── openai_compat.py         # OpenAI 兼容接口（/v1/models、/v1/chat/completions）与内置 /ui
+├── react_agent_cli.py       # react-agent 命令：serve / ask / ingest / doctor
+├── errors.py                # 统一错误分类（HTTP 状态码 + 可操作提示）
 ├── config.py                # 环境变量配置
 ├── context.py               # 会话上下文压缩
+├── logger.py                # 结构化事件日志
 ├── demo/                    # 离线演示、MCP 联调 Demo、内存预算
 ├── docs/                    # 方案与阶段汇报
 ├── evaluation/              # 评测器和评测任务
@@ -36,8 +40,8 @@
 
 - `RAG_MCP_PYTHON` / `RAG_MCP_PROJECT` / `RAG_MCP_DATA_DIR` / `WORKSPACE` 全部按仓库结构
   **自动推导**，无需填写绝对路径；仅对接外部 RAG 时才显式覆盖。
-- `SESSION_BACKEND=memory`（默认）→ 在线 API 也**无需 Redis**；多进程/多实例时改成
-  `redis` 并配置 `REDIS_URL`。
+- `SESSION_BACKEND` 三选一：`memory`（默认，在线 API 也**无需 Redis**）／`sqlite`
+  （落 `<仓库根>/data/agent_sessions.sqlite3`，重启仍能接着聊）／`redis`（多进程、多实例）。
 - `RAG_MCP_ENABLED=true` 启用知识库后端；置 `false` 时只加载本地文件工具（单独调试）。
 - 在线问答需要有效的 `DEEPSEEK_API_KEY` 与 `CHAT_URL`；离线 Demo 与确定性评测不需要外部 LLM，
   也不需要 Redis。
@@ -62,10 +66,12 @@ Demo 使用 `ScriptedLLM` 和内存预算，仍经过 Agent 的 ReAct 解析及�
 
 ## API
 
-在线服务需要配置 LLM 和 Redis，然后启动：
+在线服务只需配置 LLM（Redis 已不再是前置，默认走内存后端）。推荐一键启动：
 
 ```powershell
-uvicorn api:app --reload
+uv run react-agent serve        # 自动 seed 演示库 + 起服务（单 worker）
+# 或手动等价启动
+uvicorn api:app --workers 1
 ```
 
 调用普通接口或 SSE 流接口：
@@ -204,13 +210,16 @@ The local load test uses scripted replies and an in-memory budget; it does not m
 
 ## 测试与质量检查
 
+在 `packages/agent` 下执行（venv 由仓库根的 `uv sync` 统一创建）：
+
 ```powershell
-python -m pytest -q                      # 单元测试（真集成用例默认跳过）
-$env:RAG_INTEGRATION=1; python -m pytest -q -k real_mcp   # 启动真实 MCP 子进程
-python -m pytest --cov=. --cov-report=term-missing --cov-fail-under=80
-python -m compileall -q .
-ruff check .                             # 零告警
+uv run pytest -q                                          # 112 passed / 1 skipped
+$env:RAG_INTEGRATION='1'; uv run pytest -q -k real_mcp    # 真实 MCP 子进程（不跳过的完整跑法）
+uv run pytest --cov=. --cov-report=term-missing --cov-fail-under=80
+uv run ruff check .                                       # 零告警
+uv run ruff format --check .
 ```
 
-真实集成用例需要 `RAG_MCP_*` 指向可用的 RAG 仓库与 `demo/data`，
-并读取共享用例 `demo/cases.json`；缺文件时会 `skip` 而不是失败。
+默认跳过的那 1 条是 `tests/test_mcp_bridge.py::test_real_mcp_matches_shared_case_file`，
+需要 `RAG_INTEGRATION=1` 才会真正拉起 RAG 子进程；它要求 `RAG_MCP_*` 指向可用的 RAG
+项目与数据目录，并读取两端共享的 `demo/cases.json`，缺文件时 `skip` 而不是失败。

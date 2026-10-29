@@ -7,7 +7,7 @@ import json
 import sys
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -64,10 +64,8 @@ def workspace_override(workspace: Path) -> Iterator[None]:
         yield
     finally:
         if previous is _MISSING:
-            try:
+            with suppress(AttributeError):
                 delattr(tools, "WORK_SPACE")
-            except AttributeError:
-                pass
         else:
             tools.WORK_SPACE = previous
 
@@ -77,10 +75,8 @@ def _ensure_utf8_stdout() -> None:
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is None:
             continue
-        try:
+        with suppress(ValueError, OSError):
             reconfigure(encoding="utf-8")
-        except (ValueError, OSError):
-            pass
 
 
 def _seed_workspace(workspace: Path) -> None:

@@ -108,16 +108,17 @@ tool_output(JSON) ──> status == success ? ──是──> 答案保留 [S1]
 python -m demo.seed_demo --data-dir demo/data
 ```
 
-配置 `.env`（完整清单见 `.env.example`）：
+配置（完整清单见仓库根 `.env.example`）。单仓库里路径**全部自动推导**，无需手填任何绝对路径：
 
 ```env
 RAG_MCP_ENABLED=true
-RAG_MCP_PYTHON=...\evidence-reflective-trace-rag\.venv\Scripts\python.exe
-RAG_MCP_PROJECT=...\evidence-reflective-trace-rag
-RAG_MCP_DATA_DIR=...\evidence-reflective-trace-rag\demo\data
+# RAG_MCP_PYTHON / RAG_MCP_PROJECT / RAG_MCP_DATA_DIR 留空即可：
+# 默认分别取当前 venv 的 sys.executable、packages/rag、<仓库根>/data/rag
 RAG_MCP_DEFAULT_KB=financial_report
 RAG_MCP_KB_ALIASES=financial_report=财务报告,contract=合同条款
 ```
+
+仅当对接**外部**（非本仓库 `packages/rag` 的）RAG 服务时，才显式覆盖这三个路径项。
 
 联调（A 段不依赖 LLM，B 段需要 `DEEPSEEK_API_KEY`）：
 

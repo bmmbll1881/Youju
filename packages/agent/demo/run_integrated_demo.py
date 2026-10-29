@@ -32,14 +32,15 @@ from pathlib import Path
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_RAG_ROOT = PROJECT_ROOT.parent / "evidence-reflective-trace-rag"
+# 单仓库工作区里 RAG 位于同级 packages/rag（迁移前名为 evidence-reflective-trace-rag）。
+DEFAULT_RAG_ROOT = PROJECT_ROOT.parent / "rag"
 RAG_ROOT = Path(os.environ.get("RAG_MCP_PROJECT") or DEFAULT_RAG_ROOT)
 
-# 必须在 import config 之前注入，配置在导入期完成校验
+# 必须在 import config 之前注入，配置在导入期完成校验。
+# RAG_MCP_PYTHON / PROJECT / DATA_DIR 由 config 按仓库结构自动推导（共用 workspace venv 的
+# sys.executable、packages/rag、<根>/data/rag），这里不再写死绝对路径，避免换机器失效。
 os.environ.setdefault("RAG_MCP_ENABLED", "true")
-os.environ.setdefault("RAG_MCP_PYTHON", str(RAG_ROOT / ".venv" / "Scripts" / "python.exe"))
 os.environ.setdefault("RAG_MCP_PROJECT", str(RAG_ROOT))
-os.environ.setdefault("RAG_MCP_DATA_DIR", str(RAG_ROOT / "demo" / "data"))
 os.environ.setdefault("RAG_MCP_DEFAULT_KB", "financial_report")
 os.environ.setdefault("RAG_MCP_KB_ALIASES", "financial_report=财务报告,contract=合同条款")
 

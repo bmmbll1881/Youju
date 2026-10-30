@@ -18,6 +18,7 @@ import argparse
 import asyncio
 import contextlib
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -232,6 +233,162 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
     return 0
 
 
+def _local_json(url: str, timeout: float = 2.0):
+    """GET 一个本机 HTTP 接口并解析 JSON；本机地址绕过系统代理（否则常见 502）。"""
+    from urllib.request import ProxyHandler, build_opener
+
+    with build_opener(ProxyHandler({})).open(url, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def _active_index_embedding(data_dir: Path | None) -> list[tuple[str, str, int]]:
+    """读取现有活跃索引记录的向量空间，用于发现"改了配置但没重建索引"。"""
+    import sqlite3
+
+    if data_dir is None:
+        return []
+    db_path = data_dir / "evidence_reflective_rag.sqlite3"
+    if not db_path.exists():
+        return []
+    try:
+        connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            rows = connection.execute(
+                "SELECT config_json FROM index_versions WHERE status='active'"
+            ).fetchall()
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        return []
+
+    spaces: list[tuple[str, str, int]] = []
+    for (raw,) in rows:
+        try:
+            config = json.loads(raw)
+            space = (
+                str(config.get("embedding_backend", "?")),
+                str(config.get("embedding_model", "?")),
+                int(config.get("embedding_dimensions", 0)),
+            )
+        except (ValueError, TypeError):
+            continue
+        if space not in spaces:
+            spaces.append(space)
+    return spaces
+
+
+def _embedding_section(line, data_dir: Path | None) -> None:
+    """打印嵌入后端、服务可达性与"配置/索引是否一致"。"""
+    print("- 嵌入后端（决定检索质量与建库耗时）")
+    try:
+        from evidence_reflective_rag.config import Settings as RagSettings
+
+        rag = RagSettings()
+    except Exception as exc:  # 自检需把失败原因如实呈现
+        line(False, "读取 RAG 嵌入配置", str(exc))
+        return
+
+    provider = rag.embedding_provider
+    line(True, "EMBEDDING", f"{provider} / {rag.embedding_model} / {rag.embedding_dimensions} 维")
+
+    if provider == "ollama":
+        base_url = rag.embedding_base_url.rstrip("/")
+        try:
+            payload = _local_json(f"{base_url}/api/tags")
+            names = [item.get("name", "") for item in payload.get("models", [])]
+            line(True, f"Ollama 可达 {base_url}", f"{len(names)} 个模型")
+            wanted = rag.embedding_model
+            hit = [
+                name for name in names if name == wanted or name.startswith(wanted.split(":")[0])
+            ]
+            if hit:
+                line(True, f"模型可用 {wanted}", ", ".join(hit[:3]))
+            else:
+                line(False, f"模型可用 {wanted}", f"未在 {base_url} 找到，先 ollama pull {wanted}")
+        except Exception as exc:  # 自检需把失败原因如实呈现
+            line(
+                False,
+                f"Ollama 可达 {base_url}",
+                f"{exc}（未启动？先跑：$env:OLLAMA_MODELS='E:/Models'; ollama serve）",
+            )
+    elif provider == "openai-compatible":
+        line(
+            bool(rag.embedding_api_key),
+            "EMBEDDING_API_KEY",
+            "未设置时会降级为确定性向量（语义检索能力下降）"
+            if not rag.embedding_api_key
+            else "已设置",
+        )
+        line(True, "EMBEDDING_BASE_URL", rag.embedding_base_url)
+    else:
+        print(
+            f"  [INFO] 离线确定性嵌入（{provider}，{rag.embedding_dimensions} 维）："
+            "无需外部服务，但只擅长字面重合（适合 demo/测试）"
+        )
+
+    spaces = _active_index_embedding(data_dir)
+    if not spaces:
+        print("  [INFO] 现有索引：尚未建立（serve 首跑会自动建）")
+        return
+
+    current = (provider, rag.embedding_model, rag.embedding_dimensions)
+    mismatched = [space for space in spaces if space != current and space[0] != "?"]
+    if not mismatched:
+        print(f"  [INFO] 现有索引：与配置一致（{current[0]} / {current[1]} / {current[2]} 维）")
+        return
+
+    for backend, model, dim in mismatched:
+        print(
+            f"  [WARN] 现有索引使用 {backend} / {model} / {dim} 维，"
+            f"与当前配置不一致；检索会沿用索引自身的向量空间。"
+        )
+    print("  [WARN] 想让新配置生效需重建索引：uv run react-agent reindex")
+
+
+def _cmd_reindex(args: argparse.Namespace) -> int:
+    """用当前嵌入配置重建所有（或指定）知识库的索引。"""
+    _bootstrap_env()
+    from config import config
+
+    data_dir = config.rag_mcp_data_dir
+    if data_dir is None:
+        print("[react-agent] 未启用 RAG 或数据目录未推导出来，无法重建索引")
+        return 2
+
+    from evidence_reflective_rag.config import Settings as RagSettings
+    from evidence_reflective_rag.container import Container
+
+    settings = RagSettings(data_dir=data_dir)
+    print(
+        f"[react-agent] 重建索引：{settings.embedding_provider} / "
+        f"{settings.embedding_model} / {settings.embedding_dimensions} 维"
+    )
+    container = Container(settings)
+    container.initialize()
+
+    targets = container.repository.list_knowledge_bases()
+    if args.kb:
+        wanted = _resolve_kb_name(args.kb)
+        targets = [kb for kb in targets if kb.name == wanted or kb.id == wanted]
+        if not targets:
+            print(f"[react-agent] 未找到知识库：{args.kb}")
+            return 2
+
+    rebuilt = 0
+    for kb in targets:
+        documents = container.repository.get_ready_documents(kb.id)
+        if not documents:
+            print(f"  [skip] {kb.name}：没有可用文档")
+            continue
+        version_id = asyncio.run(container.ingestion.build_index(kb.id, activate=True))
+        version = container.repository.get_index_version(version_id)
+        print(f"  [ok  ] {kb.name}：{version.chunk_count} 个片段，索引 {version_id}")
+        rebuilt += 1
+
+    print(f"[react-agent] 完成，重建 {rebuilt} 个知识库索引")
+    return 0
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     """逐项自检，输出可操作的修复建议。"""
     _bootstrap_env()
@@ -301,6 +458,8 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             "运行 react-agent serve 会自动 seed" if not manifest.exists() else str(manifest),
         )
 
+    _embedding_section(line, data_dir)
+
     if args.full and config.rag_mcp_enabled and project and data_dir:
         print("- MCP 子进程实测")
 
@@ -352,6 +511,10 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--kb", default=None, help="知识库别名或名称（默认取 RAG_MCP_DEFAULT_KB）")
     ingest.add_argument("--rebuild", action="store_true", help="无新增文档时也强制重建索引")
     ingest.set_defaults(func=_cmd_ingest)
+
+    reindex = sub.add_parser("reindex", help="用当前嵌入配置重建索引（换模型后必做）")
+    reindex.add_argument("--kb", default=None, help="只重建指定知识库（别名或名称）")
+    reindex.set_defaults(func=_cmd_reindex)
 
     doctor = sub.add_parser("doctor", help="自检配置与依赖")
     doctor.add_argument("--full", action="store_true", help="额外实测拉起 MCP 子进程")

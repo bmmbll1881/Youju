@@ -151,6 +151,8 @@ class RetrievalHit(BaseModel):
     bm25_score: float = 0.0
     #: RRF 融合分（仅用于排序；0.0 表示未参与融合）
     fused_score: float = 0.0
+    #: rerank 后的多信号组合分（仅用于排序；0.0 表示未参与重排）
+    rerank_score: float = 0.0
 
 
 class RetrievalResult(BaseModel):

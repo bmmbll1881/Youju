@@ -75,7 +75,7 @@ def test_extractive_answer_drops_markdown_heading_from_chunk():
         ],
     )
 
-    answer = asyncio.run(ExtractiveAnswerClient.generate("revenue?", evidence))
+    answer = asyncio.run(ExtractiveAnswerClient().generate("revenue?", evidence))
     assert answer == "Revenue was 100 million yuan. [S1]"
 
 
@@ -112,7 +112,7 @@ def test_build_factory_can_select_offline_character_ngram_backend():
 
 
 def test_remote_index_client_never_falls_back_to_a_different_vector_space(monkeypatch):
-    settings = Settings(embedding_api_key="configured")
+    settings = Settings(embedding_api_key="configured", enable_embedding_cache=False)
     client = embedding_client_for_index(
         settings,
         {

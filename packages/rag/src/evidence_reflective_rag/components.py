@@ -17,3 +17,5 @@ class RagComponents:
     reflection_planner: object
     reflection_executor: object
     settings: object
+    #: 可选：RRF 融合后的多信号重排；None 表示不重排
+    reranker: object | None = None

@@ -545,3 +545,116 @@ Agent pytest                            112 passed, 1 skipped
 真实 MCP 集成 (RAG_INTEGRATION=1)        PASSED（答案事实与引用仍与 cases.json 一致）
 ruff format/check                       All checks passed
 ```
+
+---
+
+### 2026-10-30 · A11 答案生成重做 / rerank / 真实语义嵌入 / 向量缓存
+
+**1. 答案生成：句子级选择（`answer.py`）**
+
+旧实现「每个命中片段取首句拼接」在 `top_k>1` 时会把无关片段也写进答案。改为：
+
+- 片段切句（去 Markdown 标题、列表标记、表格行）；
+- 三类可解释信号打分：问题词元覆盖率、候选句子集合内 BM25、时间约束命中；
+- 追加句子必须带来 **≥2 个新的问题词元**（边际覆盖），避免把同义重复句拼进来；
+  `_MIN_MARGINAL_TOKENS=2` 是因为中文 bigram 会跨词造出"定提"（约定|提前）这类假重合；
+- 输出仍是**原文整句 + [Sx]**，否定表述（"未约定…"）天然保留，Verifier 无需改动。
+
+实测（7 条用例）：`top_k=1/3/6` 答案全部 7/7 命中，改造前 `top_k=6` 只有 1/4。
+
+**2. rerank（`rerank.py`）**
+
+RRF 之后按 dense / BM25 / 问题词覆盖 / 时间约束四路信号线性重排（默认只重排前 20 条）。
+不引入 cross-encoder（torch 数百 MB）与 LLM 打分（每次查询多一次网络往返），
+权重可解释、结果可复现；`dense_score` 仍是真实余弦，不参与改写。
+
+**3. 真实语义嵌入（Ollama qwen3-embedding:0.6b）**
+
+用本机 Ollama 实测（8 片段，3 条改写查询）：
+
+| 嵌入 | 命中 | 说明 |
+|---|---|---|
+| 确定性字符 n-gram | **1/3** | "甲方提前解约要不要担责"检索不到"违约责任"段 |
+| qwen3-embedding:0.6b | **3/3** | dense 0.59–0.74，远高于门控阈值 0.20 |
+
+同批修复的工程问题：
+
+- `Settings.env_file` 原来只写 `".env"`（相对 CWD），从 `packages/rag` 运行时读不到仓库根
+  配置 → 改为 `(仓库根 .env, 当前目录 .env)`，否则会静默落回默认 provider。
+- Ollama 客户端超时 30s 硬编码，而首次载入模型约 85s → 改为可配置（≥60s，默认 120）。
+- 访问本机地址时 `urlopen` 会走 `HTTP_PROXY` → 502 Bad Gateway；本机请求改为绕过代理。
+- 远端嵌入失败时的确定性降级现在会**打印告警**，不再静默换掉向量空间。
+
+**4. 向量缓存（替代向量数据库）**
+
+实测瓶颈不是"没有向量索引"：1k/5k/20k 片段的首查耗时 0.5s/2.7s/9.8s，其中 **读表 + JSON
+解析 embedding 占 90%+**，余弦本身只有 0.045s/1k。因此按索引版本缓存 float32 矩阵 + 预建
+BM25 索引（LRU，默认 2 个版本、上限 5 万片段）：
+
+| 片段数 | 改造前 | 缓存后（热） | 提升 |
+|---|---|---|---|
+| 1k | 521ms | 27ms | 19× |
+| 5k | 3122ms | 55ms | 57× |
+| 20k | 11876ms | 127ms | 94× |
+
+结论：当前规模（万级片段、单进程）**不需要 Chroma**；引入它会多一份数据源、需要与
+index_version 生命周期同步，而瓶颈已被 30 行缓存解决。触发条件（>10 万片段需要 ANN、
+多进程并发写、或需要元数据过滤）再考虑。
+
+**5. 可切换性（本轮的配置化）**
+
+- 四种嵌入预设：`ollama`(0.6b 1024 / 4b 2560)、`openai-compatible`、`deterministic`(384)；
+  代码默认 `deterministic`（离线可跑），工程默认由 `.env` 指定为 Ollama 0.6b。
+- 新增 `react-agent reindex [--kb N]`：换模型后按当前配置重建索引。
+- `doctor` 增加嵌入自检：显示 provider/model/维度、探测 Ollama 可达与模型是否存在、
+  并对比"当前配置 vs 活跃索引"，不一致时 `[WARN]` 提示跑 `reindex`。
+- 查询期始终按索引 provenance 建客户端，维度不符直接报错并提示改哪个变量。
+
+**待统一测试**：Ollama 相关端到端（冷启动、`reindex` 到 1024 维、MCP 集成）本轮未执行，
+代码已就绪；`data/rag` 现有索引仍是确定性 384 维，`doctor` 会给出 `[WARN]`，需在服务
+可用时跑一次 `react-agent reindex`。
+
+#### A11 补记 · 统一测试（真实 Ollama 语义链路）
+
+**测试结果**
+
+```
+RAG    pytest                 184 passed（新增 answer/rerank/cache/embedding presets 等）
+Agent  pytest                 117 passed, 1 skipped
+真实 MCP 集成 (RAG_INTEGRATION=1)   PASSED（3.2s，模型已热）
+doctor                        全部就绪；现有索引 = ollama / qwen3-embedding:0.6b / 1024 维
+ruff format/check             All checks passed
+```
+
+**测试暴露并修掉的两个真问题**
+
+1. **`.env` 污染单测**：工程默认切到 Ollama 后，`conftest` 里的 `Settings(...)` 也读到 Ollama，
+   9 个用例因连不上服务而失败。修法：`tests/conftest.py` 增加 autouse fixture，清掉 `RAG_*`
+   环境变量并钉住 `deterministic/384`——环境变量优先级高于 `.env`，测试与工程配置就此解耦；
+   需要验证其它后端的用例显式传参即可。
+
+2. **语义嵌入让"主题相关≠答到了"漏过门控**：真实向量下 cosine 普遍在 0.4–0.9，
+   原先针对字面重合标定的 0.20 阈值不再有区分度，两条本该拒答的用例
+   （`contract_notice_address`、`contract_penalty_ratio`）变成了 success，且答案引用了
+   不相关的"违约责任"句。数据：
+
+   | 用例 | 期望 | top dense | 最佳句分 | 问题词覆盖 |
+   |---|---|---|---|---|
+   | finance_revenue | success | 0.894 | 0.859 | 0.688 |
+   | contract_termination | success | 0.909 | 0.700 | 0.556 |
+   | contract_notice_address | abstain | 0.393 | 0.554 | 0.231 |
+   | contract_penalty_ratio | abstain | 0.673 | 0.600 | 0.333 |
+
+   两条修法：
+   - **值型问题必须有值**：问题形如"…比例是多少/地址是什么"时，证据里必须出现数字、
+     带量词的中文数字、地址要素或百分号，否则 RETRY→拒答。语义分只能说明相关，
+     不能说明答到了。
+   - **是非问句豁免**："是否约定…金额/期限"问的是"有没有"，"未约定…"本身就是正确答案，
+     若不豁免会被误判为缺值（这正是加规则后第一版出现的过拟合，已修正）。
+   - 同时把**片段语义分纳入句子选择打分**（权重 0.35/0.25/0.15/0.25 = 覆盖/BM25/约束/语义），
+     避免抽样把"字面重叠但语义更弱"的句子当成答案。
+
+   修正后真实语义链路 **7/7**（路由与答案全对），改写查询也通过 MCP 与 CLI 端到端验证：
+   `甲方提前解约要不要担责？` → `任一方提前终止合同… [S1]`。
+
+**换模型后的操作**：`uv run react-agent reindex`（本次已把 `data/rag` 三个知识库重建为 1024 维）。

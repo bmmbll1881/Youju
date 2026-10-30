@@ -1,6 +1,10 @@
 import asyncio
 import math
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass
 
+import numpy as np
 from pydantic import BaseModel
 
 from .bm25 import BM25Index
@@ -28,6 +32,15 @@ def _cosine(first: list[float], second: list[float]) -> float:
     return dot / (norm_a * norm_b)
 
 
+@dataclass
+class _VectorSnapshot:
+    """某索引版本的 chunk 列表、**行已归一化**的 float32 矩阵，以及预建的 BM25 索引。"""
+
+    chunks: list
+    matrix: "np.ndarray"
+    bm25: "BM25Index"
+
+
 class DenseRetriever:
     """
     Dense 检索器。
@@ -40,6 +53,11 @@ class DenseRetriever:
         self.repository = repository
         self.settings = settings
         self.embedding_client_factory = embedding_client_factory or embedding_client_for_index
+        # 索引版本 -> 向量矩阵的内存快照（LRU）。
+        # 动机：每次查询都从 SQLite 读全表并解析 JSON embedding 是检索的主要开销，
+        # 实测 1k 条 0.5s、5k 条 2.1s，而真正的余弦计算只要 0.045s/1k。
+        self._snapshots: OrderedDict[str, _VectorSnapshot] = OrderedDict()
+        self._snapshot_lock = threading.Lock()
 
     def _resolve_index(self, knowledge_base_id: str, index_version_id: str | None):
         """
@@ -83,14 +101,7 @@ class DenseRetriever:
             raise ValueError("query embedding is empty")
         query_vector = query_vectors[0]
 
-        chunks = self.repository.load_dense_chunks(index_id)
-        # 稳定排序：dense_score 降序，同分时保持 ordinal 顺序（load_dense_chunks 已按 ordinal）
-        scored = sorted(
-            ((-_cosine(query_vector, chunk.embedding), chunk) for chunk in chunks),
-            key=lambda item: item[0],
-        )
-        ordered_chunks = [chunk for _, chunk in scored]
-        dense_scores = [-neg_score for neg_score, _ in scored]
+        ordered_chunks, dense_scores = self._score_chunks(index_id, query_vector)
 
         if top_k is None and options is not None:
             top_k = options.top_k
@@ -100,13 +111,106 @@ class DenseRetriever:
             raise ValueError("top_k must be at least 1")
 
         if self.settings.enable_hybrid_search:
-            hits = self._hybrid_hits(ordered_chunks, dense_scores, query, top_k)
+            hits = self._hybrid_hits(index_id, ordered_chunks, dense_scores, query, top_k)
         else:
             hits = [
                 self._make_hit(chunk, dense_scores[index], rank, bm25_score=0.0, fused_score=0.0)
                 for rank, (index, chunk) in enumerate(enumerate(ordered_chunks[:top_k]), start=1)
             ]
         return RetrievalResult(index_version_id=index_id, hits=hits, query=query)
+
+    def _score_chunks(self, index_id: str, query_vector: list[float]):
+        """返回 (按分数降序的 chunks, 对应的 dense 分数)。
+
+        命中缓存时直接用矩阵点积；未命中时**只读一次表**，能缓存就顺手建快照，
+        语料过大或缓存关闭时退回逐条余弦计算（与改造前行为一致）。
+        """
+        snapshot = self._cached_snapshot(index_id)
+        if snapshot is not None:
+            return self._score_with_matrix(snapshot, query_vector)
+
+        chunks = self.repository.load_dense_chunks(index_id)
+        snapshot = self._store_snapshot(index_id, chunks)
+        if snapshot is not None:
+            return self._score_with_matrix(snapshot, query_vector)
+
+        # 稳定排序：dense_score 降序，同分时保持 ordinal 顺序
+        scored = sorted(
+            ((-_cosine(query_vector, chunk.embedding), chunk) for chunk in chunks),
+            key=lambda item: item[0],
+        )
+        return [chunk for _, chunk in scored], [-neg for neg, _ in scored]
+
+    @staticmethod
+    def _score_with_matrix(snapshot, query_vector: list[float]):
+        query = np.asarray(query_vector, dtype=np.float32)
+        norm = float(np.linalg.norm(query)) or 1.0
+        scores = snapshot.matrix @ (query / norm)
+        # 与列表版排序等价：分数降序，同分保持 ordinal 顺序（stable）
+        order = np.argsort(-scores, kind="stable")
+        return [snapshot.chunks[i] for i in order], [float(scores[i]) for i in order]
+
+    def _keyword_scores(self, index_id: str, ordered_chunks: list, query: str) -> list[float]:
+        """计算 BM25 分数；命中快照则复用预建索引，避免每次查询重建词表。
+
+        快照按 ordinal 顺序保存 chunks，而这里需要的是**按语义分排序**的顺序，
+        因此用 chunk_id 做一次位置映射（O(n)），避免重复分词与词表构建。
+        """
+        snapshot = self._cached_snapshot(index_id)
+        if snapshot is not None and snapshot.bm25 is not None:
+            raw = snapshot.bm25.scores(query)
+            if len(raw) == len(snapshot.chunks) == len(ordered_chunks):
+                position = {chunk.id: index for index, chunk in enumerate(snapshot.chunks)}
+                if all(chunk.id in position for chunk in ordered_chunks):
+                    return [raw[position[chunk.id]] for chunk in ordered_chunks]
+        return BM25Index(
+            [chunk.text for chunk in ordered_chunks],
+            k1=self.settings.bm25_k1,
+            b=self.settings.bm25_b,
+        ).scores(query)
+
+    def _cached_snapshot(self, index_id: str) -> _VectorSnapshot | None:
+        if not getattr(self.settings, "enable_vector_cache", True):
+            return None
+        with self._snapshot_lock:
+            cached = self._snapshots.get(index_id)
+            if cached is not None:
+                self._snapshots.move_to_end(index_id)
+            return cached
+
+    def _store_snapshot(self, index_id: str, chunks: list) -> _VectorSnapshot | None:
+        if not getattr(self.settings, "enable_vector_cache", True):
+            return None
+        max_chunks = getattr(self.settings, "vector_cache_max_chunks", 50_000)
+        if not chunks or len(chunks) > max_chunks:
+            # 语料过大时不缓存，避免常驻内存失控
+            return None
+
+        matrix = np.asarray([chunk.embedding for chunk in chunks], dtype=np.float32)
+        norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+        matrix = matrix / np.maximum(norms, 1e-12)
+        bm25 = BM25Index(
+            [chunk.text for chunk in chunks],
+            k1=self.settings.bm25_k1,
+            b=self.settings.bm25_b,
+        )
+        snapshot = _VectorSnapshot(chunks=chunks, matrix=matrix, bm25=bm25)
+
+        entries = max(1, int(getattr(self.settings, "vector_cache_entries", 2)))
+        with self._snapshot_lock:
+            self._snapshots[index_id] = snapshot
+            self._snapshots.move_to_end(index_id)
+            while len(self._snapshots) > entries:
+                self._snapshots.popitem(last=False)
+        return snapshot
+
+    def invalidate_cache(self, index_version_id: str | None = None) -> None:
+        """清空向量缓存（不传参数则全清）；重建索引后测试或长驻进程可主动调用。"""
+        with self._snapshot_lock:
+            if index_version_id is None:
+                self._snapshots.clear()
+            else:
+                self._snapshots.pop(index_version_id, None)
 
     @staticmethod
     def _make_hit(
@@ -129,6 +233,7 @@ class DenseRetriever:
 
     def _hybrid_hits(
         self,
+        index_id: str,
         ordered_chunks: list,
         dense_scores: list[float],
         query: str,
@@ -139,11 +244,7 @@ class DenseRetriever:
         RRF 只决定**顺序**：``dense_score`` 始终保存真实余弦值，供证据门控与
         置信度使用（RRF 分数约 1/(k+rank)，量纲不可与阈值 0.20 比较）。
         """
-        keyword_scores = BM25Index(
-            [chunk.text for chunk in ordered_chunks],
-            k1=self.settings.bm25_k1,
-            b=self.settings.bm25_b,
-        ).scores(query)
+        keyword_scores = self._keyword_scores(index_id, ordered_chunks, query)
         keyword_hits = [index for index, score in enumerate(keyword_scores) if score > 0.0]
 
         if not keyword_hits:

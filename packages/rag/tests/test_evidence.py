@@ -108,3 +108,45 @@ def test_gate_still_retries_when_all_hits_are_weak():
     decision = EvidenceGate(min_score=0.5).evaluate(_evidence(hits))
     assert decision.decision is EvidenceDecisionType.RETRY
     assert "below threshold" in decision.reason
+
+
+def test_gate_retries_when_value_question_has_no_value_in_evidence():
+    """值型问题（比例/地址）必须有值，否则语义相关≠答到了。"""
+    hit = _hit("chk_contract", 0.85, 1).model_copy(
+        update={"text": "合同未约定提前终止后的具体赔偿金额。"}
+    )
+    decision = EvidenceGate().evaluate(_evidence([hit]), question="合同约定的违约金比例是多少？")
+
+    assert decision.decision is EvidenceDecisionType.RETRY
+    assert "specific value" in decision.reason
+
+
+def test_gate_skips_value_check_for_yes_no_questions():
+    """是非问句问的是"有没有约定"，"未约定…"本身就是正确答案。"""
+    hit = _hit("chk_contract", 0.85, 1).model_copy(
+        update={"text": "合同未约定提前终止后的具体赔偿金额。"}
+    )
+    decision = EvidenceGate().evaluate(
+        _evidence([hit]), question="合同是否约定提前终止后的具体赔偿金额？"
+    )
+
+    assert decision.decision is EvidenceDecisionType.ANSWER
+
+
+def test_gate_accepts_value_question_when_evidence_has_a_value():
+    hit = _hit("chk_finance", 0.85, 1).model_copy(
+        update={"text": "2025年第三季度营业收入为100万元，净利润为20万元。"}
+    )
+    decision = EvidenceGate().evaluate(_evidence([hit]), question="2025年第三季度营业收入是多少？")
+
+    assert decision.decision is EvidenceDecisionType.ANSWER
+
+
+def test_gate_value_check_can_be_disabled():
+    hit = _hit("chk_contract", 0.85, 1).model_copy(
+        update={"text": "合同未约定提前终止后的具体赔偿金额。"}
+    )
+    gate = EvidenceGate(enable_value_check=False)
+    decision = gate.evaluate(_evidence([hit]), question="合同约定的违约金比例是多少？")
+
+    assert decision.decision is EvidenceDecisionType.ANSWER

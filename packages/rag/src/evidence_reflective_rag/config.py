@@ -3,6 +3,12 @@ from pathlib import Path
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+#: 本文件位于 <仓库根>/packages/rag/src/evidence_reflective_rag/config.py
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+#: 配置来源优先级（后者覆盖前者）：仓库根 .env -> 当前工作目录 .env
+#: 只写 ".env" 会按 CWD 解析，从 packages/rag 下运行时就读不到仓库根配置。
+_ENV_FILES = (str(_REPO_ROOT / ".env"), ".env")
+
 
 class Settings(BaseSettings):
     """RAG 系统配置。
@@ -13,7 +19,7 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(
         env_prefix="RAG_",
-        env_file=".env",
+        env_file=_ENV_FILES,
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -23,12 +29,22 @@ class Settings(BaseSettings):
     port: int = Field(default=8080, ge=1, le=65535)
 
     # 检索配置
-    embedding_provider: str = "openai-compatible"
+    # 代码默认 = 零依赖的确定性嵌入（离线可跑、毫秒级建库，方便测试与 CI）；
+    # 工程实际默认值由仓库根 .env 决定（当前为 Ollama qwen3-embedding:0.6b）。
+    # 三种后端：deterministic(384) / ollama(1024 或 2560) / openai-compatible。
+    embedding_provider: str = "deterministic"
     embedding_dimensions: int = Field(default=384, ge=1)
     embedding_api_key: str | None = None
     embedding_model: str = "text-embedding-3-small"
     embedding_base_url: str = "https://api.openai.com/v1"
     embedding_timeout_seconds: float = Field(default=15.0, gt=0)
+    # 是否在请求里带 dimensions：OpenAI 原生支持，部分兼容网关会因此报错，默认关闭
+    embedding_send_dimensions: bool = False
+    # 单次请求最大条数，避免超长文档触发接口上限
+    embedding_batch_size: int = Field(default=64, ge=1, le=2048)
+    # 向量缓存：同一文本不重复计费（键含后端与模型，切换模型不会命中旧向量）
+    enable_embedding_cache: bool = True
+    embedding_cache_size: int = Field(default=1024, ge=0)
     retrieve_top_k: int = Field(default=6, ge=1)
     rrf_k: int = Field(default=60, ge=1)
     # 混合检索：Dense 向量 + BM25 关键词两路召回，用 RRF 融合。
@@ -38,6 +54,17 @@ class Settings(BaseSettings):
     bm25_k1: float = Field(default=1.5, gt=0)
     bm25_b: float = Field(default=0.75, ge=0, le=1)
     evidence_min_score: float = Field(default=0.20, ge=0.0, le=1.0)
+    # 重排：在 RRF 融合后按 dense/keyword/coverage/temporal 四路信号再排一次
+    enable_rerank: bool = True
+    rerank_top_n: int = Field(default=20, ge=1)
+    # 向量缓存：同一索引版本只在首次查询时从 SQLite 载入并解析 embedding，
+    # 之后复用内存中的 float32 矩阵（这是大语料下检索延迟的主要来源）。
+    enable_vector_cache: bool = True
+    vector_cache_entries: int = Field(default=2, ge=1, le=8)
+    vector_cache_max_chunks: int = Field(default=50_000, ge=0)
+    answer_max_sentences: int = Field(default=2, ge=1, le=5)
+    answer_min_score: float = Field(default=0.25, ge=0.0, le=1.0)
+    answer_score_ratio: float = Field(default=0.55, ge=0.0, le=1.0)
 
     # Reflection LLM 配置，API Key 通过 .env 或 RAG_LLM_API_KEY 注入
     llm_model: str = "deepseek-v4-flash"

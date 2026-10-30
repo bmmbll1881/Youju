@@ -6,24 +6,24 @@ from .schemas import (
     EvidenceSet,
     RetrievalResult,
 )
+from .textutil import normalize_temporal_text as _normalize_temporal_text
+from .textutil import temporal_constraints as _temporal_constraints
 
-_YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
-_QUARTER = re.compile(r"(?:第([一二三四1234])季度|[Qq]([1-4]))")
-_QUARTER_NUMBER = {"一": "1", "二": "2", "三": "3", "四": "4"}
-
-
-def _temporal_constraints(text: str) -> list[str]:
-    constraints = _YEAR.findall(text)
-    for match in _QUARTER.finditer(text):
-        quarter = match.group(1) or match.group(2)
-        constraints.append(f"Q{_QUARTER_NUMBER.get(quarter, quarter)}")
-    return list(dict.fromkeys(constraints))
-
-
-def _normalize_temporal_text(text: str) -> str:
-    for chinese, digit in _QUARTER_NUMBER.items():
-        text = text.replace(f"第{chinese}季度", f"Q{digit}")
-    return re.sub(r"[Qq]([1-4])", lambda match: f"Q{match.group(1)}", text)
+#: 是非问句（"是否约定…金额"）。它们问的是"有没有"，不是"具体是多少"，
+#: 因此不适用下面的值型检查——否则「未约定…」这种正确否定答案会被误判成缺值。
+_YES_NO = re.compile(r"是否|有无|是不是|有没有|能否|可否|需不需要")
+#: 追问"具体值"的问题形态（比例/金额/地址/期限……）。这类问题必须有值才算答到，
+#: 否则语义相似度会把"主题相关但没给答案"的片段也判成可用证据。
+_VALUE_SEEKING = re.compile(
+    r"多少|几|比例|百分比|百分率|利率|税率|金额|总价|单价|报价"
+    r"|地址|地点|电话|邮箱|编号|账号|日期|期限|多久|多长时间"
+)
+#: 证据里"值"的形态：阿拉伯数字、带量词的中文数字、地址要素、百分号
+_VALUE_TOKEN = re.compile(
+    r"\d"
+    r"|[一二三四五六七八九十百千万亿两]+(?:年|月|日|元|万元|亿元|个|条|款|项|人|次|天|份)"
+    r"|省|市|区|县|路|街|号|室|楼|栋|%|％"
+)
 
 
 class EvidenceSetBuilder:
@@ -45,13 +45,19 @@ class EvidenceGate:
     Gate 审核的 EvidenceSet 即 Generation 使用、Verifier 检查的同一实例。
     """
 
-    def __init__(self, min_score: float = 0.20, min_hits: int = 1):
+    def __init__(
+        self,
+        min_score: float = 0.20,
+        min_hits: int = 1,
+        enable_value_check: bool = True,
+    ):
         if not 0.0 <= min_score <= 1.0:
             raise ValueError("min_score must be within [0, 1]")
         if min_hits < 1:
             raise ValueError("min_hits must be at least 1")
         self.min_score = min_score
         self.min_hits = min_hits
+        self.enable_value_check = enable_value_check
 
     def evaluate(
         self,
@@ -92,6 +98,24 @@ class EvidenceGate:
                     missing_facts=[
                         f"evidence for {token} was not retrieved" for token in missing_times
                     ],
+                    confidence=confidence,
+                )
+
+            # 值型问题（"比例是多少""地址是什么"）必须有值：语义相似度只能说明"主题相关"，
+            # 不能说明"答到了"。缺值时交给反思/拒答，而不是拿一句相关但不对题的话充答案。
+            if (
+                self.enable_value_check
+                and not _YES_NO.search(question)
+                and _VALUE_SEEKING.search(question)
+                and not _VALUE_TOKEN.search(evidence_text)
+            ):
+                return EvidenceDecision(
+                    decision=EvidenceDecisionType.RETRY,
+                    reason=(
+                        "the question asks for a specific value, but the retrieved "
+                        "evidence contains none"
+                    ),
+                    missing_facts=["the requested value was not found in the evidence"],
                     confidence=confidence,
                 )
 

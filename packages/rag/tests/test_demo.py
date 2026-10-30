@@ -43,21 +43,26 @@ def test_expected_answers_come_from_the_documents(case):
     assert case["expected_citations"], f"case {case['id']} 缺少 expected_citations"
 
 
+def _deterministic_settings(data_dir):
+    """离线用例固定用确定性嵌入：不依赖 Ollama/网络，且建库是毫秒级。"""
+    return Settings(
+        data_dir=data_dir,
+        embedding_provider="deterministic",
+        retrieve_top_k=1,
+        llm_api_key=None,
+    )
+
+
 def test_demo_seed_is_reusable_and_follows_case_routes(tmp_path):
-    manifest = seed_demo(tmp_path / "scenario-data")
-    repeated_manifest = seed_demo(tmp_path / "scenario-data")
+    data_dir = tmp_path / "scenario-data"
+    settings = _deterministic_settings(data_dir)
+    manifest = seed_demo(data_dir, settings=settings)
+    repeated_manifest = seed_demo(data_dir, settings=settings)
 
     assert repeated_manifest == manifest
     assert set(manifest["knowledge_bases"]) == EXPECTED_ALIASES
 
-    container = Container(
-        Settings(
-            data_dir=tmp_path / "scenario-data",
-            embedding_provider="deterministic",
-            retrieve_top_k=1,
-            llm_api_key=None,
-        )
-    )
+    container = Container(settings)
     container.initialize()
 
     for case in cases():

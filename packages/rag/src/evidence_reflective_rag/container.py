@@ -8,6 +8,7 @@ from .ingestion import IngestionService, ObjectStore
 from .models import ExtractiveAnswerClient
 from .reflection import LLMReflectionExecutor, ReflectionExecutor, ReflectionPlanner
 from .repositories import Repository
+from .rerank import Reranker
 from .retrieval import DenseRetriever
 from .verifier import VerificationService
 
@@ -31,9 +32,14 @@ class Container:  # 方便集中导入
 
         # 6. 检索与问答服务层
         self.retriever = DenseRetriever(self.repository, self.settings)
+        self.reranker = Reranker(top_n=self.settings.rerank_top_n)
         self.evidence_builder = EvidenceSetBuilder()
         self.evidence_gate = EvidenceGate(min_score=self.settings.evidence_min_score)
-        self.answer_generator = ExtractiveAnswerClient()
+        self.answer_generator = ExtractiveAnswerClient(
+            max_sentences=self.settings.answer_max_sentences,
+            min_score=self.settings.answer_min_score,
+            score_ratio=self.settings.answer_score_ratio,
+        )
         self.verifier = VerificationService()
         self.failure_attributor = FailureAttributor()
         self.reflection_planner = ReflectionPlanner()
@@ -66,6 +72,7 @@ class Container:  # 方便集中导入
             reflection_planner=self.reflection_planner,
             reflection_executor=self.reflection_executor,
             settings=self.settings,
+            reranker=self.reranker if self.settings.enable_rerank else None,
         )
         self.agent = RagGraphService(self.components)
 

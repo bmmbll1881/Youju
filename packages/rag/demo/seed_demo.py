@@ -28,18 +28,30 @@ def _write_manifest(path: Path, manifest: dict[str, Any]) -> None:
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def seed_demo(data_dir: str | Path, rebuild: bool = False) -> dict[str, Any]:
+def seed_demo(
+    data_dir: str | Path,
+    rebuild: bool = False,
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    """初始化演示知识库。
+
+    ``settings`` 为空时**跟随环境配置**（``RAG_EMBEDDING_*``，默认 Ollama 语义嵌入），
+    这与 ``react-agent serve`` 首跑建库的行为一致；离线 Demo 会显式传入确定性嵌入的
+    Settings，以保证零外部依赖、毫秒级建库。
+    """
     data_dir = Path(data_dir).resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = data_dir / "runtime_manifest.json"
     # 注意：建索引过程不做检索，因此这里**不设置** retrieve_top_k——
     # 检索条数由消费方决定（run_demo 显式传 1，服务侧用 RAG_RETRIEVE_TOP_K，默认 6）。
-    settings = Settings(
-        data_dir=data_dir,
-        embedding_provider="deterministic",
-        llm_api_key=None,
-        enable_reflection=True,
-    )
+    if settings is None:
+        settings = Settings(
+            data_dir=data_dir,
+            llm_api_key=None,
+            enable_reflection=True,
+        )
+    else:
+        settings = settings.model_copy(update={"data_dir": data_dir})
     container = Container(settings)
     container.initialize()
 

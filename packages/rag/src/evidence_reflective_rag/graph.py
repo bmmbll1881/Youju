@@ -64,6 +64,10 @@ def build_rag_graph(components, checkpointer=None):
             all_results,
             top_k=getattr(settings, "retrieve_top_k", None),
         )
+        reranked = False
+        if getattr(components, "reranker", None) is not None:
+            result = components.reranker.rerank(state["question"], result)
+            reranked = True
         _trace(
             repository,
             state["run_id"],
@@ -74,8 +78,15 @@ def build_rag_graph(components, checkpointer=None):
                 "index_version_id": result.index_version_id,
                 "query": result.query,
                 "hit_count": len(result.hits),
+                "reranked": reranked,
                 "hits": [
-                    {"chunk_id": hit.chunk_id, "rank": hit.rank, "dense_score": hit.dense_score}
+                    {
+                        "chunk_id": hit.chunk_id,
+                        "rank": hit.rank,
+                        "dense_score": hit.dense_score,
+                        "bm25_score": hit.bm25_score,
+                        "rerank_score": hit.rerank_score,
+                    }
                     for hit in result.hits
                 ],
             },

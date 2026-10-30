@@ -117,8 +117,8 @@ uv run react-agent serve                       # 导入后重启服务加载新�
 ```
 
 - 支持 `.md` / `.markdown` / `.txt`；重复导入（文件名 + 内容哈希相同）自动跳过。
-- 默认使用确定性字符 n-gram 嵌入，无需 Embedding API Key；要真实语义检索，把
-  `.env` 的 `RAG_EMBEDDING_PROVIDER` 改为 `openai-compatible` 并配置 Key/地址（P2 增强）。
+- 导入时会按**当前嵌入配置**（默认 Ollama qwen3-embedding:0.6b）建向量；换模型后记得
+  `react-agent reindex`，否则新文档与旧索引不在同一向量空间。
 
 ## 检索策略（Dense + BM25 + RRF）
 
@@ -134,10 +134,42 @@ uv run react-agent serve                       # 导入后重启服务加载新�
   不会因为 RRF 量纲（约 1/61）而失效。
 - 证据门控改为取**全部命中中的最高语义分**，避免"关键词命中但语义很弱"的片段排在第一位时误判拒答。
 - 关键词一路没有命中时自动退化为纯 Dense 排序，行为与改造前一致。
+- **值型问题必须有值**：问"比例是多少／地址是什么"时，证据里必须出现数字、地址要素或百分号，
+  否则直接拒答（语义相似只能说明"主题相关"，不能说明"答到了"）；"是否约定…金额"这类是非问句
+  不套用该规则。
 - 关闭方式：`RAG_ENABLE_HYBRID_SEARCH=false`（回退纯 Dense）。
 
 > `RAG_RETRIEVE_TOP_K` 默认 6。注意抽取式生成器会**对每个命中片段各抽一句话拼接**，
 > 所以 top_k 越大答案越长、引用越多（Demo 用例因此固定用 1 保证单引用答案可比）。
+
+## 嵌入模型（可切换，默认本机 Ollama）
+
+检索质量主要由嵌入模型决定。四种后端都能选，改 `.env` 后执行一次 `reindex` 即可：
+
+| 预设 | `RAG_EMBEDDING_PROVIDER` | 模型 | 维度 | 特点 |
+|---|---|---|---|---|
+| **默认** | `ollama` | `qwen3-embedding:0.6b` | **1024** | 真实语义、全离线；CPU 单次查询约 1.5–4.6s，首次加载约 85s |
+| 高精度 | `ollama` | `qwen3-embedding:4b` | **2560** | 精度更高，显存/内存占用与延迟更大 |
+| 云端 | `openai-compatible` | 任意（如 `text-embedding-3-small`） | 按模型（1536 等） | 速度快、按量计费；需 `RAG_EMBEDDING_API_KEY` |
+| 离线兜底 | `deterministic` | 字符 n-gram | **384** | 零依赖、毫秒级，但只认字面重合，适合 demo/测试 |
+
+切换步骤（**换模型必须重建索引**，向量空间不同不能混用）：
+
+```powershell
+# 1) 改 .env 里的 PROVIDER / MODEL / DIMENSIONS 三行（见 .env.example 的注释块）
+# 2) 重建索引
+uv run react-agent reindex              # 全部知识库
+uv run react-agent reindex --kb mykb    # 只重建某个
+# 3) 确认配置与索引一致
+uv run react-agent doctor
+```
+
+两个安全设计：
+
+- **查询期永远按索引记录的 provenance 建客户端**，不会用当前 `.env` 的模型去查另一个向量空间；
+  维度对不上会直接报错并提示改哪个变量，而不是静默降级。
+- `doctor` 会对比「当前配置」与「活跃索引」，不一致时打 `[WARN]` 并提示跑 `reindex`。
+- 走 Ollama 时必须让它看到模型目录：`$env:OLLAMA_MODELS = "E:\Models"` 后再启动 `ollama serve`。
 
 ## 配置要点
 
@@ -157,6 +189,11 @@ uv run react-agent serve                       # 导入后重启服务加载新�
 | `RAG_ENABLE_HYBRID_SEARCH` | `true` | 关掉则回退纯 Dense 检索 |
 | `RAG_RETRIEVE_TOP_K` | `6` | 最终证据条数；越大答案越长、引用越多 |
 | `RAG_RRF_K` | `60` | RRF 融合常数，越小越偏向头部名次 |
+| `RAG_EMBEDDING_PROVIDER` | `ollama`（工程默认，代码默认 `deterministic`） | 四选一，见上一节 |
+| `RAG_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | 换模型后必须 `reindex` |
+| `RAG_EMBEDDING_DIMENSIONS` | `1024` | 必须与模型一致（0.6b=1024、4b=2560、n-gram=384） |
+| `RAG_EMBEDDING_TIMEOUT_SECONDS` | `120` | Ollama 首次加载模型约 85s |
+| `RAG_ENABLE_VECTOR_CACHE` | `true` | 按索引版本缓存向量矩阵，避免每次查询重读全表 |
 
 ## 测试与静态检查
 

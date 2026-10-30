@@ -5,7 +5,7 @@
 > dev 组、`react-agent serve` 首跑会自动调用本包的 `demo.seed_demo` 初始化数据。
 > 本文件保留 RAG 侧的模块、建库与评测细节。
 
-面向财务报告和合同条款的可追溯问答 Demo。系统会从 Markdown 文档建索引，通过 LangGraph 完成检索、证据门控、反思重检索、抽取式回答、引用验证和失败归因。Demo 使用项目内的确定性字符 n-gram 特征，不需要 Embedding 或反思模型 API Key；它适合复现代码流程，不代表生产级语义检索效果。
+面向财务报告和合同条款的可追溯问答 Demo。系统会从 Markdown 文档建索引，通过 LangGraph 完成检索、证据门控、反思重检索、抽取式回答、引用验证和失败归因。检索默认走真实语义嵌入（Ollama `qwen3-embedding:0.6b`，见仓库根 README）；离线 Demo 使用项目内的确定性字符 n-gram 特征，不需要任何外部服务。
 
 ## 安装
 
@@ -165,7 +165,9 @@ RRF（`score = Σ 1/(rrf_k + rank)`，默认 `rrf_k=60`）融合排序。
 
 ## 设计范围和限制
 
-- `DeterministicEmbeddingClient` 使用带符号字符 n-gram 哈希，支持相同数据和配置下稳定复现，也能利用字符重合检索本 Demo 的短文本。它不是语义模型，无法可靠处理真正的语义改写。
+- 嵌入后端四选一：`ollama`（默认，qwen3-embedding:0.6b/4b）、`openai-compatible`、`deterministic`、以及通过 Ollama 暴露的本地模型。换模型必须重建索引（`react-agent reindex`），向量空间不同不可混用。
+- `DeterministicEmbeddingClient` 使用带符号字符 n-gram 哈希，支持相同数据和配置下稳定复现，也能利用字符重合检索本 Demo 的短文本。它不是语义模型，无法可靠处理真正的语义改写（实测改写查询命中率 1/3，qwen 为 3/3）。
+- 检索按索引版本缓存向量矩阵与 BM25 索引：20k 片段实测 9.8s（每次重读全表）降到 127ms。
 - 年份和季度会在 Evidence Gate 检查；时间证据不匹配时重试并最终拒答。这个 Demo 故意用 2027 年查询匹配只有 2025 年内容的财务文档，展示时间约束检查，不把拒答计作无答案检索质量的唯一证据。
 - 默认答案生成器是抽取式生成器，从命中的 Chunk 取首句并添加 `[S1]` 等引用。
 - Verifier 使用引用、词组覆盖、数字和时间规则检查，不等于 NLI 或人工事实审核。

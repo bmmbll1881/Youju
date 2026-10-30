@@ -19,6 +19,8 @@ dependencies = [
     "langchain-core",
     "langchain-openai",
     "mcp>=1.0,<2.0",
+    # 向量矩阵运算（检索路径的点积与排序）
+    "numpy>=1.26",
 ]
 [project.optional-dependencies]
 evaluation = [

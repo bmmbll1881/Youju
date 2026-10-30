@@ -40,20 +40,20 @@ def print_run(container: Container, key: str, question: str, kb_id: str) -> None
 
 def run_demo(data_dir: str | Path, rebuild: bool = False) -> None:
     data_dir = Path(data_dir).resolve()
-    manifest = seed_demo(data_dir, rebuild=rebuild)
-
-    container = Container(
-        Settings(
-            data_dir=data_dir,
-            embedding_provider="deterministic",
-            # Demo 用例的 expected_answer 都是**单条引用**答案，而抽取式生成器会对
-            # 每个命中片段各抽一句话拼接（top_k=6 会得到 3 句 + [S1][S2][S3]）。
-            # 因此 Demo 固定 1：让输出与用例断言可比。服务侧默认 6，见 RAG_RETRIEVE_TOP_K。
-            retrieve_top_k=1,
-            llm_api_key=None,
-            enable_reflection=True,
-        )
+    # Demo 固定使用确定性嵌入：零外部依赖、毫秒级建库，且与用例断言稳定可比。
+    # 真实语义嵌入（Ollama / OpenAI 兼容）走服务侧，配置见仓库根 .env。
+    settings = Settings(
+        data_dir=data_dir,
+        embedding_provider="deterministic",
+        # Demo 用例的 expected_answer 都是**单条引用**答案，抽取式生成器会为每个命中片段
+        # 各抽一句话；固定 1 保证输出与用例断言可比。服务侧默认 6，见 RAG_RETRIEVE_TOP_K。
+        retrieve_top_k=1,
+        llm_api_key=None,
+        enable_reflection=True,
     )
+    manifest = seed_demo(data_dir, rebuild=rebuild, settings=settings)
+
+    container = Container(settings)
     container.initialize()
     for key, question in QUESTIONS:
         print_run(container, key, question, manifest["knowledge_bases"][key]["knowledge_base_id"])

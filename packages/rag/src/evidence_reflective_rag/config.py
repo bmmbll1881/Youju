@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     # 跨片段比较（"哪个季度毛利率最高"）：需要在更多候选里找同名属性的多个取值
     enable_comparison: bool = True
     comparison_top_k: int = Field(default=12, ge=2)
+    # 区间比较（"第三季度比第二季度增长多少"）：算差值与百分比，派生结论从引用片段重算校验
+    enable_delta: bool = True
     # 两跳（"毛利率最高的季度，营业收入是多少"）：第一跳比较定实体，第二跳取该实体另一属性。
     # 关掉后这类问题会退回普通单跳生成（通常答成"最相关的一句"，可能答错实体）。
     enable_multihop: bool = True

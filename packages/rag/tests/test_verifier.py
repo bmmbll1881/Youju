@@ -186,3 +186,52 @@ def test_wrong_chinese_numeral_is_caught():
     assert any(
         issue.issue_type is VerificationIssueType.NUMERIC_MISMATCH for issue in report.issues
     )
+
+
+# ---------------------------------------------------------------- 派生结论（区间比较）
+DELTA_EVIDENCE_TEXT = "2025年第三季度营业收入为100万元。2025年第二季度营业收入为90万元。"
+
+
+def _delta_evidence():
+    hits = [_hit("chk_d", DELTA_EVIDENCE_TEXT, 0.9, 1)]
+    return EvidenceSet(index_version_id="idx_d", selected_chunk_ids=["chk_d"], hits=hits)
+
+
+def _verify_delta(answer, derived):
+    return VerificationService().verify(answer, _delta_evidence(), derived=derived)
+
+
+def test_derived_delta_line_passes_when_it_recomputes():
+    """差值与百分比不在原文里：从引用片段重算对得上就通过。"""
+    line = "第三季度营业收入较第二季度增长10万元，增幅11.11%。"
+    answer = (
+        "2025年第三季度营业收入为100万元。 [S1]\n"
+        "2025年第二季度营业收入为90万元。 [S1]\n"
+        f"{line} [S1]"
+    )
+    report = _verify_delta(answer, [line])
+    assert report.status is VerificationStatus.PASS, [issue.reason for issue in report.issues]
+
+
+def test_derived_delta_line_fails_when_the_numbers_do_not_recompute():
+    """生成端算错、或有人改了答案里的数：重算对不上必须判失败。"""
+    wrong = "第三季度营业收入较第二季度增长30万元，增幅33.33%。"
+    answer = (
+        "2025年第三季度营业收入为100万元。 [S1]\n"
+        "2025年第二季度营业收入为90万元。 [S1]\n"
+        f"{wrong} [S1]"
+    )
+    report = _verify_delta(answer, [wrong])
+    assert report.status is VerificationStatus.FAIL
+    assert any(
+        issue.issue_type is VerificationIssueType.NUMERIC_MISMATCH for issue in report.issues
+    )
+
+
+def test_derived_line_is_not_checked_by_plain_numeric_matching():
+    """派生行必须走重算，而不是"数字必须在引用里逐字出现"——
+    后者会把正确的差值判成错误（证据里根本没有 10 万这个数）。"""
+    line = "第三季度营业收入较第二季度增长10万元，增幅11.11%。"
+    answer = f"{line} [S1]"
+    report = _verify_delta(answer, [line])
+    assert report.status is VerificationStatus.PASS

@@ -27,7 +27,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from . import comparison
+from . import comparison, entities
 from .comparison import ComparedItem, ComparisonResult
 from .factcheck import extract_facts
 
@@ -82,45 +82,26 @@ class MultiHopResult:
 
 
 def entity_tokens(text: str) -> list[str]:
-    """抽取并规范化实体 token（季度 ``Q3``、年份 ``2025``），按出现位置排序。
+    """时间实体的规范形式（季度 ``Q3``、年份 ``2025``），按出现位置排序。
 
-    别名必须归一：同一个季度在文档里可能写成 "第三季度"、"Q3"、"3季度"，
-    逐字匹配会在第二跳漏掉正确片段。
+    别名必须归一：同一个季度在文档里可能写成 "第三季度"、"Q3"、"3季度"。
+    完整实体识别（含公司/产品）在 :mod:`entities`，这里只是它的时间子集，
+    保留给"第二跳时间冲突"这类只看时间的判断。
     """
-    if not text:
-        return []
-    found: list[tuple[int, str]] = []
-    for match in _QUARTER_TOKEN.finditer(text):
-        number = match.group(1) or _CN_DIGIT.get(match.group(2) or "", match.group(2) or "")
-        if number:
-            found.append((match.start(), f"Q{number}"))
-    for match in _YEAR_TOKEN.finditer(text):
-        found.append((match.start(), match.group(1)))
-    found.sort(key=lambda item: item[0])
-    return [token for _, token in found]
+    return entities.tokens(text)
 
 
-def _primary_entity(winner: ComparedItem) -> tuple[str, str] | None:
-    """胜出实体的匹配键：``("Q", "Q3")`` / ``("Y", "2025")`` / ``("L", 标签字面)``。
+def _primary_entity(winner: ComparedItem) -> entities.Entity | None:
+    """胜出实体的匹配键（季度 > 产品 > 机构 > 年份，见 :mod:`entities`）。
 
-    季度优先于年份——同一个片段里既有年份又有季度时，季度才是"哪个季度"的答案。
+    比字符串更宽松：``星辰 X200`` 与 ``X200``、``华兴科技`` 与 ``华兴科技有限公司``
+    会被认成同一个实体，第二跳才不会因为写法差异取不到值。
     """
-    tokens = entity_tokens(winner.sentence) or entity_tokens(winner.label)
-    for token in tokens:
-        if token.startswith("Q"):
-            return ("Q", token)
-    if tokens:
-        return ("Y", tokens[0])
-    if winner.label:
-        return ("L", winner.label)
-    return None
+    return entities.primary(winner.sentence, fallback=winner.label)
 
 
-def _matches_entity(text: str, key: tuple[str, str]) -> bool:
-    kind, token = key
-    if kind == "L":
-        return token in (text or "")
-    return token in entity_tokens(text)
+def _matches_entity(text: str, key: entities.Entity) -> bool:
+    return entities.matches(key, text)
 
 
 def _candidates(text: str):
@@ -305,7 +286,7 @@ def resolve(plan: MultiHopPlan, hits: list) -> MultiHopResult | None:
 def _find_value(
     attribute: str,
     pool: list[tuple[int, object]],
-    key: tuple[str, str] | None,
+    key: entities.Entity | None,
     winner: ComparedItem,
 ) -> ComparedItem | None:
     """在片段池里找"同一实体 + 同一属性"的那句原句。"""

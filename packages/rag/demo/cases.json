@@ -16,6 +16,11 @@
       "alias": "quarterly",
       "name": "季度经营数据",
       "filename": "quarterly_metrics.md"
+    },
+    {
+      "alias": "products",
+      "name": "产品线数据",
+      "filename": "product_lines.md"
     }
   ],
   "cases": [
@@ -501,6 +506,76 @@
       "min_top_k": 4,
       "agent_task": "根据文档回答：毛利率最高、净利润最低的那个季度，营业收入是多少？",
       "note": "一句挑两个极值没有唯一答案：明确拒答，不让生成器挑一句冒充结论"
+    },
+    {
+      "id": "product_highest_margin",
+      "knowledge_base": "products",
+      "question": "哪个产品毛利率最高？",
+      "expected_route": "success",
+      "expected_answer": "星辰 X200 毛利率为26%。 [S1]\n比较明细（毛利率，从高到低）：星辰 X200 26%，星辰 X300 22%，星辰 X100 18%。 [S2][S1][S3]",
+      "expected_citations": [
+        "S1",
+        "S2",
+        "S3"
+      ],
+      "min_top_k": 3,
+      "agent_task": "根据产品线数据回答：哪个产品毛利率最高？",
+      "note": "非时间实体比较：明细行必须用产品名当标签，否则只剩一串百分比"
+    },
+    {
+      "id": "product_two_hop_revenue",
+      "knowledge_base": "products",
+      "question": "毛利率最高的产品，营业收入是多少？",
+      "expected_route": "success",
+      "expected_answer": "星辰 X200 毛利率为26%。 [S1]\n星辰 X200 营业收入为600万元。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "min_top_k": 3,
+      "agent_task": "根据产品线数据回答：毛利率最高的产品，营业收入是多少？",
+      "note": "两跳的实体是产品而不是季度：第二跳要按产品名锁定片段"
+    },
+    {
+      "id": "product_delta_growth",
+      "knowledge_base": "products",
+      "question": "星辰 X200 比星辰 X100 的营业收入增长多少？",
+      "expected_route": "success",
+      "expected_answer": "星辰 X200 营业收入为600万元。 [S1]\n星辰 X100 营业收入为400万元。 [S2]\n星辰 X200营业收入较星辰 X100增长200万元，增幅50.00%。 [S1][S2]",
+      "expected_citations": [
+        "S1",
+        "S2"
+      ],
+      "min_top_k": 3,
+      "agent_task": "根据产品线数据回答：星辰 X200 比星辰 X100 的营业收入增长多少？",
+      "note": "区间比较：差值来自两条原句，百分比以基期（X100）为分母"
+    },
+    {
+      "id": "product_delta_alias",
+      "knowledge_base": "products",
+      "question": "X300 比 X100 的营业收入增长多少？",
+      "expected_route": "success",
+      "expected_answer": "星辰 X300 营业收入为300万元。 [S1]\n星辰 X100 营业收入为400万元。 [S2]\n星辰 X300营业收入较星辰 X100下降100万元，降幅25.00%。 [S1][S2]",
+      "expected_citations": [
+        "S1",
+        "S2"
+      ],
+      "min_top_k": 3,
+      "agent_task": "根据产品线数据回答：X300 比 X100 的营业收入增长多少？",
+      "note": "实体粒度匹配：提问只写型号 X300/X100，文档里是 星辰 X300；数据是下降，按事实回答"
+    },
+    {
+      "id": "product_delta_margin_points",
+      "knowledge_base": "products",
+      "question": "星辰 X300 比星辰 X100 的毛利率高多少？",
+      "expected_route": "success",
+      "expected_answer": "星辰 X300 毛利率为22%。 [S1]\n星辰 X100 毛利率为18%。 [S2]\n星辰 X300毛利率较星辰 X100增长4个百分点，相对增幅22.22%。 [S1][S2]",
+      "expected_citations": [
+        "S1",
+        "S2"
+      ],
+      "min_top_k": 3,
+      "agent_task": "根据产品线数据回答：星辰 X300 比星辰 X100 的毛利率高多少？",
+      "note": "百分比指标的差值是「个百分点」，相对增幅另行给出"
     }
   ]
 }

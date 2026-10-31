@@ -17,19 +17,14 @@ from .verifier import VerificationService
 _DEFAULT_MIN_SCORE = {"deterministic": 0.12, "ollama": 0.20, "openai-compatible": 0.20}
 #: Top-1 与其余候选的平均分差下限。实测：库外问题 0.02–0.12，正常问题 0.08（n-gram）/0.16（语义）以上。
 _DEFAULT_MIN_MARGIN = {"deterministic": 0.06, "ollama": 0.14, "openai-compatible": 0.14}
-#: 比较类问题的分数门槛（比普通阈值低）：问题里是"哪个/最高"，与具体句子重合天然低。
-#: 放宽是安全的——比较器凑不齐两个可比取值就不会作答，不会把库外问题蒙过去。
+#: 比较/两跳/区间比较的分数门槛：**0**，即这类问题不做余弦门槛。
+#: 它们的相关性由确定性比较器判定（凑不齐两个可比取值就不会作答），比余弦阈值可靠；
+#: 硬套阈值只会误杀——实测「哪个产品毛利率最高」在 n-gram 下 top1 仅 0.028–0.047，
+#: 而它确实能从三条产品数据里比较出答案。
 _DEFAULT_COMPARISON_MIN_SCORE = {
-    "deterministic": 0.08,
-    "ollama": 0.15,
-    "openai-compatible": 0.15,
-}
-#: 比较类问题的分数门槛（比普通阈值低）：问题里是"哪个/最高"，与具体句子重合天然低。
-#: 放宽是安全的——比较器凑不齐两个可比取值就不会作答，不会把库外问题蒙过去。
-_DEFAULT_COMPARISON_MIN_SCORE = {
-    "deterministic": 0.08,
-    "ollama": 0.15,
-    "openai-compatible": 0.15,
+    "deterministic": 0.0,
+    "ollama": 0.0,
+    "openai-compatible": 0.0,
 }
 
 
@@ -72,7 +67,7 @@ class Container:  # 方便集中导入
             min_score=_resolve_min_score(self.settings),
             min_margin=_resolve_min_margin(self.settings),
             comparison_min_score=_DEFAULT_COMPARISON_MIN_SCORE.get(
-                self.settings.embedding_provider, 0.15
+                self.settings.embedding_provider, 0.0
             ),
         )
         # 阈值必须跟着**实际使用的向量空间**走（索引 provenance 优先于当前配置）：

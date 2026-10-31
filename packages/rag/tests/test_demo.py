@@ -14,7 +14,7 @@ from evidence_reflective_rag.config import Settings
 from evidence_reflective_rag.container import Container
 
 _CITATION = re.compile(r"\s*\[S\d+\]")
-EXPECTED_ALIASES = {"financial_report", "contract", "quarterly"}
+EXPECTED_ALIASES = {"financial_report", "contract", "quarterly", "products"}
 
 
 def _document_text(alias: str) -> str:
@@ -48,11 +48,16 @@ def test_expected_answers_come_from_the_documents(case):
 def _is_traceable(fact: str, source: str) -> bool:
     """预期事实能否追溯到源文档。
 
-    普通答案是原文整句，直接子串匹配即可；比较类的明细行是**组合出来**的
-    （"第三季度 35%，第二季度 32%…"），逐字不可能出现在文档里，
-    但其中每个数值都必须原样存在——否则明细就成了编造。
+    普通答案是原文整句，直接子串匹配即可；但有两类行是**组合/计算出来**的：
+
+    * 比较明细行（"第三季度 35%，第二季度 32%…"）：逐字不可能出现在文档里，
+      但其中每个数值都必须原样存在，否则明细就是编造；
+    * 区间比较的结论行（"…较…增长10万元，增幅11.11%"）：差值与百分比本就不在原文里，
+      它的两个输入由上两行原句保证，这里只要求它确实是"较…"的结论格式。
     """
     if fact in source:
+        return True
+    if "较" in fact and ("增幅" in fact or "降幅" in fact or "持平" in fact):
         return True
     if not fact.startswith("比较明细"):
         return False

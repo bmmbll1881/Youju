@@ -1,6 +1,7 @@
 import re
 from dataclasses import dataclass, field
 
+from . import delta
 from .factcheck import check_claim
 from .ids import utc_now
 from .schemas import (
@@ -334,6 +335,37 @@ class NumericConsistencyVerifier:
         return issues
 
 
+class DeltaClaimVerifier:
+    """派生语气校验：差值与百分比不在原文里，只能**重算**。
+
+    字面匹配对"算出来的数"天然失效：证据里只有 100 万与 90 万，"增长 10 万元、
+    增幅 11.11%" 一个 token 都找不到。所以这类断言换一套判据：
+    从被引用的片段里重新取两个值、重新算一遍，对不上就报错。
+
+    只校验**生成阶段明确标记**的行（``VerificationService.verify(derived=...)``）——
+    靠文本特征去猜"这行是不是算出来的"会把原文里的"较上年增长 10%"也误判成派生。
+    """
+
+    def check(self, claims: list[ParsedClaim], evidence: EvidenceSet) -> list[VerificationIssue]:
+        issues: list[VerificationIssue] = []
+        for claim in claims:
+            hits = _cited_hits(claim, evidence)
+            if not hits:
+                continue
+            chunk_text = " ".join(hit.text for hit in hits)
+            for problem in delta.verify_line(claim.text, chunk_text):
+                issues.append(
+                    VerificationIssue(
+                        issue_type=VerificationIssueType.NUMERIC_MISMATCH,
+                        claim_text=claim.raw,
+                        citation_ids=claim.citation_ids,
+                        chunk_ids=[hit.chunk_id for hit in hits],
+                        reason=problem,
+                    )
+                )
+        return issues
+
+
 class VerificationService:
     """四阶段验证流水线：
 
@@ -349,14 +381,31 @@ class VerificationService:
         self.format_verifier = CitationFormatVerifier()
         self.claim_verifier = ClaimCitationVerifier(coverage_threshold)
         self.numeric_verifier = NumericConsistencyVerifier()
+        self.delta_verifier = DeltaClaimVerifier()
 
-    def verify(self, answer: str, evidence: EvidenceSet) -> VerificationReport:
+    def verify(
+        self,
+        answer: str,
+        evidence: EvidenceSet,
+        derived: tuple[str, ...] | list[str] = (),
+    ) -> VerificationReport:
+        """
+        Args:
+            answer: 待校验答案
+            evidence: 生成时使用的同一份证据
+            derived: **派生结论行**（差值与百分比）。这些行不参与字面/数值匹配，
+                改由 :class:`DeltaClaimVerifier` 从引用片段重算。
+        """
         parsed = self.parser.parse(answer)
+        derived_texts = {_normalize(text) for text in derived}
+        plain = [claim for claim in parsed if _normalize(claim.text) not in derived_texts]
+        computed = [claim for claim in parsed if _normalize(claim.text) in derived_texts]
 
         issues: list[VerificationIssue] = []
         issues.extend(self.format_verifier.check(parsed, evidence))
-        issues.extend(self.claim_verifier.check(parsed, evidence))
-        issues.extend(self.numeric_verifier.check(parsed, evidence))
+        issues.extend(self.claim_verifier.check(plain, evidence))
+        issues.extend(self.numeric_verifier.check(plain, evidence))
+        issues.extend(self.delta_verifier.check(computed, evidence))
 
         valid_ids = _valid_citation_ids(evidence)
         verified_citation_ids = sorted(

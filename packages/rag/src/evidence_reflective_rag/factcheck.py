@@ -52,8 +52,10 @@ _CN_MEASURE = (
 _CN_NUMBER_WITH_MEASURE = re.compile(rf"({_CN_NUMBER.pattern})(?=[{_CN_MEASURE}])")
 
 #: 数值 + 单位（长单位优先）。与 verifier 的 token 口径保持一致，便于对照。
+#: 允许负号（亏损、净流出）：负号只在**前面不是数字/小数点**时才算数，
+#: 否则 "3-5万" 这类区间会被读成 -5万。
 _NUMBER_UNIT = re.compile(
-    r"(\d+(?:\.\d+)?)"
+    r"((?<![\d.])-?\d+(?:\.\d+)?)"
     r"(万亿美元|亿美元|万亿元|亿元|万美元|万元|万亿|亿|万|美元|元|%|％)?"
 )
 #: 纯粹的年份/季度在这里被排除，它们是时间约束而不是事实数值
@@ -150,9 +152,9 @@ def normalize_numbers(text: str) -> str:
 
 
 def _canonical(token: str) -> str:
-    """规范数值 token：``100万元`` 与 ``100万`` 视为同一个值。"""
+    """规范数值 token：``100万元`` 与 ``100万`` 视为同一个值（保留负号）。"""
     compact = token.replace(" ", "")
-    match = re.fullmatch(r"(\d+(?:\.\d+)?)(万亿|万|亿)(?:元)?", compact)
+    match = re.fullmatch(r"(-?\d+(?:\.\d+)?)(万亿|万|亿)(?:元)?", compact)
     if match:
         return f"{match.group(1)}{match.group(2)}"
     if compact.endswith("%"):

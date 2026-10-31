@@ -4,7 +4,7 @@ from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from . import comparison, multihop
+from . import comparison, delta, multihop
 from .schemas import (
     EvidenceDecision,
     EvidenceDecisionType,
@@ -34,6 +34,8 @@ class RagGraphState(TypedDict, total=False):
     failure_report: Any
     reflection_plan: Any
     verification_report: Any
+    #: 派生结论行（差值与百分比）：校验时改走"从引用片段重算"
+    derived_claims: list[str]
 
 
 def retrieval_top_k(question: str, settings) -> int | None:
@@ -43,6 +45,8 @@ def retrieval_top_k(question: str, settings) -> int | None:
     """
     base = getattr(settings, "retrieve_top_k", None)
     deep = comparison.detect(question) is not None
+    if not deep and getattr(settings, "enable_delta", True):
+        deep = delta.detect(question) is not None
     if not deep and getattr(settings, "enable_multihop", True):
         deep = multihop.detect(question) is not None
     if not deep or not getattr(settings, "enable_comparison", True):
@@ -183,8 +187,37 @@ def build_rag_graph(components, checkpointer=None):
         # 只有两跳都拿到原文整句才算成功；缺任何一半都拒答——只答前半句等于没回答问题。
         hits = state["evidence"].hits
         answer = None
-        hop_failure = None
-        if getattr(settings, "enable_multihop", True):
+        short_circuit_reason = None
+        derived_claims: list[str] = []
+
+        # 区间比较（"第三季度比第二季度增长多少"）：这是算术，不是检索。
+        # 两条原句各自带引用，差值/百分比作为**派生结论**单独一行——
+        # 它不在任何原文里，因此校验改走"从引用片段重算"（见 DeltaClaimVerifier）。
+        if getattr(settings, "enable_delta", True):
+            delta_plan = delta.detect(state["question"])
+            if delta_plan is not None:
+                outcome = delta.compute(delta_plan, hits)
+                _trace(
+                    repository,
+                    state["run_id"],
+                    "delta",
+                    {
+                        "round": state["round"],
+                        "left": delta_plan.left.text,
+                        "right": delta_plan.right.text,
+                        "answer": outcome.answer,
+                        "derived": outcome.derived_lines(),
+                        "failure": outcome.reason or None,
+                    },
+                )
+                if outcome.answer:
+                    answer = outcome.answer
+                    derived_claims = outcome.derived_lines()
+                else:
+                    answer = "证据不足。"
+                    short_circuit_reason = outcome.reason or "the delta cannot be computed"
+
+        if answer is None and getattr(settings, "enable_multihop", True):
             plan = multihop.detect(state["question"])
             if plan is not None:
                 hop_result = multihop.resolve(plan, hits)
@@ -217,7 +250,7 @@ def build_rag_graph(components, checkpointer=None):
                     answer = hop_result.answer
                 else:
                     answer = "证据不足。"
-                    hop_failure = (
+                    short_circuit_reason = (
                         hop_result.reason
                         if hop_result is not None and hop_result.reason
                         else "the evidence does not support the first hop of a multi-hop question"
@@ -235,7 +268,7 @@ def build_rag_graph(components, checkpointer=None):
                     {"round": state["round"], "skipped": ambiguity},
                 )
                 answer = "证据不足。"
-                hop_failure = ambiguity
+                short_circuit_reason = ambiguity
 
         # 跨片段比较（"哪个季度毛利率最高"）：抽取式生成器只会挑最相关的一句，
         # 不会比较数值。这里先用确定性比较器试一次，成功就用它的原句 + 引用。
@@ -289,22 +322,27 @@ def build_rag_graph(components, checkpointer=None):
             # "没有句子能回答问题"，排查时得把 trace 逐条翻回来。
             decision = EvidenceDecision(
                 decision=EvidenceDecisionType.RETRY,
-                reason=hop_failure or "no retrieved sentence answers the question",
+                reason=short_circuit_reason or "no retrieved sentence answers the question",
                 missing_facts=(
-                    [hop_failure]
-                    if hop_failure
+                    [short_circuit_reason]
+                    if short_circuit_reason
                     else ["the evidence does not contain a sentence that answers the question"]
                 ),
                 confidence=state["gate_decision"].confidence if state.get("gate_decision") else 0.0,
             )
             return {"answer": None, "gate_decision": decision}
-        return {"answer": answer}
+        return {"answer": answer, "derived_claims": derived_claims}
 
     def generation_route(state):
         return "verification" if state.get("answer") else "finalize"
 
     def verification(state):
-        report = components.verifier.verify(state["answer"], state["evidence"])
+        derived = state.get("derived_claims") or []
+        report = (
+            components.verifier.verify(state["answer"], state["evidence"], derived=derived)
+            if derived
+            else components.verifier.verify(state["answer"], state["evidence"])
+        )
         _trace(
             repository,
             state["run_id"],

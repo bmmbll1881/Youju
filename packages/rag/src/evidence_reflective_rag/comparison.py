@@ -22,6 +22,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .entities import label_for as _entity_label_for
 from .factcheck import extract_facts
 
 #: 触发词：出现这些词才认为用户在要求比较
@@ -31,19 +32,11 @@ _EXTREMUM = re.compile(r"最高|最低|最大|最小|最多|最少|最贵|最便
 _MIN_WORDS = re.compile(r"最低|最小|最少|最便宜|最弱")
 #: 数值单位 -> （基准, 倍率）。百分号单独成一类，不与金额/计数混比。
 _UNIT_SCALE = {"万": 1e4, "亿": 1e8, "%": 1.0, "": 1.0}
-_UNIT_PATTERN = re.compile(r"^(\d+(?:\.\d+)?)(万亿|万|亿|%)?$")
+#: 允许负号：亏损/净流出的差值也要能比较
+_UNIT_PATTERN = re.compile(r"^(-?\d+(?:\.\d+)?)(万亿|万|亿|%)?$")
 
 #: 句子切分（与 factcheck 保持一致的粗粒度）
 _SENTENCE_SPLIT = re.compile(r"(?<=[。！？；])|\n")
-
-#: 实体标签：明细行靠它区分"哪个候选"。按特异性从高到低尝试。
-_LABEL_PATTERNS = (
-    re.compile(r"第[一二三四1234]季度"),
-    re.compile(r"[Qq][1-4]"),
-    re.compile(r"(?:19|20)\d{2}年度?"),
-    re.compile(r"\d+月份?"),
-    re.compile(r"\d+年"),
-)
 
 
 @dataclass(frozen=True)
@@ -161,12 +154,13 @@ def sentence_containing(sentences: list[str], display: str) -> str | None:
 
 
 def label_for(sentence: str) -> str:
-    """抽取实体标签（季度/年份/月份），用于明细行区分候选。抽不到返回空串。"""
-    for pattern in _LABEL_PATTERNS:
-        match = pattern.search(sentence)
-        if match:
-            return match.group(0)
-    return ""
+    """抽取实体标签（季度/产品/机构/年份），用于明细行区分候选。抽不到返回空串。
+
+    具体优先级在 :mod:`entities` 里：季度 > 产品 > 机构 > 年份。
+    产品/机构标签是"比较多个公司、多个型号"这类问题的可读性前提——
+    只有年份标签时，明细行会变成一串重复的 "2025年"。
+    """
+    return _entity_label_for(sentence)
 
 
 def _render_item(item: ComparedItem) -> str:

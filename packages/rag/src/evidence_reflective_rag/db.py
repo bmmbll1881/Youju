@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS failure_reports (
     run_id TEXT NOT NULL UNIQUE REFERENCES runs(id) ON DELETE CASCADE,
     failure_type TEXT NOT NULL CHECK (failure_type IN ('ambiguous_question','evidence_absent','insufficient_coverage','retrieval_miss','citation_mismatch','unsupported_claim','numeric_mismatch','temporal_mismatch')),
     root_cause TEXT NOT NULL,
+    detail TEXT,
     evidence_chunk_ids_json TEXT NOT NULL,
     verifier_issue_ids_json TEXT NOT NULL,
     suggested_strategy TEXT,
@@ -85,6 +86,7 @@ CREATE TABLE IF NOT EXISTS failure_report_history (
     run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     failure_type TEXT NOT NULL,
     root_cause TEXT NOT NULL,
+    detail TEXT,
     evidence_chunk_ids_json TEXT NOT NULL,
     verifier_issue_ids_json TEXT NOT NULL,
     suggested_strategy TEXT,
@@ -115,6 +117,27 @@ class _ClosingConnection(sqlite3.Connection):
             self.close()
 
 
+#: 轻量迁移：给**已存在**的库补齐后加的列。
+#: SQLite 的 ``CREATE TABLE IF NOT EXISTS`` 不会改动已有表，
+#: 所以新列必须显式补一次——否则旧库读出的 FailureReport 少一个字段。
+_COLUMN_MIGRATIONS: tuple[tuple[str, str], ...] = (
+    ("failure_reports", "detail TEXT"),
+    ("failure_report_history", "detail TEXT"),
+)
+
+
+def _apply_migrations(connection: sqlite3.Connection) -> None:
+    """给已建好但缺列的表补列（幂等）。"""
+    for table, column in _COLUMN_MIGRATIONS:
+        info = connection.execute(f"PRAGMA table_info({table})").fetchall()
+        if not info:
+            # 表还不存在（首次初始化）：SCHEMA 里已经带上新列
+            continue
+        names = {row["name"] for row in info}
+        if column.split()[0] not in names:
+            connection.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+
+
 class Database:
     def __init__(self, data_dir: Path):
         self.data_dir = Path(data_dir)
@@ -142,6 +165,7 @@ class Database:
             self.data_dir.mkdir(parents=True, exist_ok=True)
             with self.connect() as connection:
                 connection.executescript(SCHEMA)
+                _apply_migrations(connection)
             self._initialized = True
 
     def execute(self, sql: str, params: Iterable[Any] = ()) -> None:

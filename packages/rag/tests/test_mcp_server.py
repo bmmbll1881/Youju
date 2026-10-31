@@ -133,6 +133,14 @@ def test_knowledge_search_abstains_without_evidence(mcp_kb):
     assert result["failure_type"] == "insufficient_coverage"
     assert result["message"] == "当前知识库没有足够证据支持该问题"
     assert result["run_id"]
+    # 具体原因必须透出：调用方要能说清"缺的是 2024 年的证据"，
+    # 而不是只能复述一句"证据不足"
+    assert result["reason"]
+    assert "2024" in result["reason"] or "2024" in result["reason"].lower()
+    # 具体原因必须透出：调用方要能说清"缺的是 2024 年的证据"，
+    # 而不是只能复述一句"证据不足"
+    assert result["reason"]
+    assert "2024" in result["reason"] or "2024" in result["reason"].lower()
 
 
 def test_abstain_run_detail_is_still_reachable(mcp_kb):

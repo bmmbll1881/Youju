@@ -12,6 +12,7 @@ from .schemas import (
 from .textutil import normalize_temporal_text as _normalize_temporal_text
 from .textutil import split_aspects
 from .textutil import temporal_constraints as _temporal_constraints
+from .textutil import temporal_phrases as _temporal_phrases
 
 #: 是非问句（"是否约定…金额"）。它们问的是"有没有"，不是"具体是多少"，
 #: 因此不适用下面的值型检查——否则「未约定…」这种正确否定答案会被误判成缺值。
@@ -115,11 +116,21 @@ class EvidenceGate:
                 token for token in _temporal_constraints(question) if token not in evidence_text
             ]
             if missing_times:
+                # 原因里带上问句的**原写法**："缺 2024年第一季度的证据"
+                # 比"缺 Q1 的证据"有用得多——用户看的正是自己写的那句话
+                phrases = [
+                    phrase
+                    for phrase in _temporal_phrases(question)
+                    if any(token in _normalize_temporal_text(phrase) for token in missing_times)
+                ]
+                detail = ", ".join(missing_times)
+                if phrases:
+                    detail = f"{detail}（问句中的{'、'.join(phrases)}）"
                 return EvidenceDecision(
                     decision=EvidenceDecisionType.RETRY,
                     reason=(
                         "requested time constraints are missing from the "
-                        f"retrieved evidence: {', '.join(missing_times)}"
+                        f"retrieved evidence: {detail}"
                     ),
                     missing_facts=[
                         f"evidence for {token} was not retrieved" for token in missing_times

@@ -77,6 +77,9 @@ def test_gate_retries_when_requested_year_is_missing_from_evidence():
     assert decision.decision is EvidenceDecisionType.RETRY
     assert "2027" in decision.reason
     assert "Q1" in decision.reason
+    # 原因里要保留问句的原写法：用户看到的是"2027年第一季度"，
+    # 不是内部的归一 token "Q1"
+    assert "2027年第一季度" in decision.reason
 
 
 def test_gate_accepts_matching_year_and_quarter_in_chinese():

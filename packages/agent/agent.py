@@ -429,6 +429,9 @@ async def _execute_action(
                 "run_id": raw_output.get("run_id"),
                 "citations": raw_output.get("citations") or [],
                 "failure_type": raw_output.get("failure_type"),
+                # 服务端给出的具体原因（缺哪条证据、哪个时间对不上）：
+                # 拒答时用户要看到的是"到底缺什么"，不是笼统的"证据不足"
+                "reason": raw_output.get("reason"),
             },
         )
     return observation

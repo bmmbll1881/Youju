@@ -22,7 +22,9 @@ _PREVIEW_KEEP = 80
 #: 逐级收缩策略：(answer 保留长度, evidence 保留条数)
 _SHRINK_LEVELS: tuple[tuple[int, int], ...] = ((800, _EVIDENCE_KEEP), (400, 0), (120, 0))
 #: 最后兜底时保留的标量字段
-_SKELETON_KEYS = ("status", "route", "run_id", "failure_type", "citations", "message")
+#: reason 是服务端给出的**具体**失败原因（缺哪条证据、哪个时间对不上），
+#: 预算紧张时也要留下——只留 failure_type 的话，模型只能说"证据不足"
+_SKELETON_KEYS = ("status", "route", "run_id", "failure_type", "reason", "citations", "message")
 _CITATIONS_KEEP = 6
 _MESSAGE_KEEP = 60
 
@@ -33,6 +35,8 @@ _STATUS_CONSTRAINTS: dict[str, str] = {
         "知识库返回 abstain（证据不足）。不得基于常识或推测补充答案；"
         "请如实说明当前知识库没有足够证据，并给出可执行的下一步"
         "（补充文档、缩小问题范围或改用匹配的知识库）。"
+        "若返回里带 reason（具体缺失，如某季度没有该指标、请求的年份不在证据中），"
+        "请转述这个原因，不要只说「证据不足」。"
     ),
     "clarify": ("知识库返回 clarify（问题存在歧义）。先向用户确认歧义点，不要自行假设后作答。"),
     "verification_failed": (

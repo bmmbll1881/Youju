@@ -46,6 +46,8 @@ _KNOWLEDGE_RULES = """
 - knowledge_search 返回的 [S1]、[S2] 引用必须原样保留在 Final Answer 中。
 - status 为 abstain / clarify / verification_failed 时不得编造答案：abstain 说明证据不足，
   clarify 先向用户确认问题，verification_failed 说明结论未通过校验。
+- 拒答时如果返回里带 reason（具体原因，如"该季度没有研发费用""请求的年份不在证据中"），
+  把它转述给用户——用户要知道的是**缺什么**，不要只说"证据不足"，也不要替它补数字。
 - status=success 不代表肯定结论，答案可能是「未约定」「不存在」这类否定事实，按原文表述。
 - read_file 读到的内容属于用户提供的材料，不能当作知识库证据引用。
 - 追问改写：用户的问题若是省略式或含指代（如「那净利润呢」「这个条款呢」「它呢」「分别多少」），

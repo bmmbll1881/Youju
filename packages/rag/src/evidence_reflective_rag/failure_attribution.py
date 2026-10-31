@@ -154,14 +154,24 @@ class FailureAttributor:
         return ordered
 
     @staticmethod
-    def _build(run_id: str, attribution: Attribution) -> FailureReport:
-        """根据 Attribution 创建 FailureReport"""
+    def _build(
+        run_id: str,
+        attribution: Attribution,
+        detail: str | None = None,
+    ) -> FailureReport:
+        """根据 Attribution 创建 FailureReport
+
+        ``detail`` 是**这一次**的具体原因（门控判断或校验问题原文）。
+        ``root_cause`` 保持按类型写死的通用表述——两者分工不同：
+        前者告诉调用方"到底缺什么"，后者用于聚合统计。
+        """
         failure_type = attribution.failure_type
         return FailureReport(
             id=new_id("failure_"),
             run_id=run_id,
             failure_type=failure_type,
             root_cause=_ROOT_CAUSE_BY_TYPE[failure_type],
+            detail=detail or None,
             evidence_chunk_ids=attribution.evidence_chunk_ids,
             verifier_issue_ids=attribution.verifier_issue_ids,
             suggested_strategy=_STRATEGY_BY_TYPE.get(failure_type),
@@ -184,6 +194,7 @@ class FailureAttributor:
         return self._build(
             run_id,
             self._classify_abstention(retrieval_result, evidence_decision),
+            detail=evidence_decision.reason or None,
         )
 
     def attribute_verifier_failure(
@@ -194,7 +205,10 @@ class FailureAttributor:
         """根据验证报告分类 verifier 失败"""
         if verification_report.status is not VerificationStatus.FAIL:
             raise ValueError("attribute_verifier_failure requires a FAIL verification report")
+        issues = list(verification_report.issues)
         return self._build(
             run_id=run_id,
             attribution=self._classify_verifier_failure(verification_report),
+            # 第一条问题原文就是最具体的原因（重算不过、引用越界……）
+            detail=issues[0].reason if issues else None,
         )

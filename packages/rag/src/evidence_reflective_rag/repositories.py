@@ -449,13 +449,14 @@ class Repository:
         now = utc_now().isoformat()
         _FAILURE_REPORT_UPSERT = """
             INSERT INTO failure_reports (
-                id, run_id, failure_type, root_cause,
+                id, run_id, failure_type, root_cause, detail,
                 evidence_chunk_ids_json, verifier_issue_ids_json,
                 suggested_strategy, confidence, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(run_id) DO UPDATE SET
                 failure_type             = excluded.failure_type,
                 root_cause               = excluded.root_cause,
+                detail                   = excluded.detail,
                 evidence_chunk_ids_json  = excluded.evidence_chunk_ids_json,
                 verifier_issue_ids_json  = excluded.verifier_issue_ids_json,
                 suggested_strategy       = excluded.suggested_strategy,
@@ -469,6 +470,7 @@ class Repository:
                     run_id,
                     report.failure_type.value,
                     report.root_cause,
+                    report.detail,
                     self.db.dumps(report.evidence_chunk_ids),
                     self.db.dumps(report.verifier_issue_ids),
                     report.suggested_strategy,
@@ -480,16 +482,17 @@ class Repository:
             connection.execute(
                 """
                 INSERT INTO failure_report_history (
-                    id, run_id, failure_type, root_cause,
+                    id, run_id, failure_type, root_cause, detail,
                     evidence_chunk_ids_json, verifier_issue_ids_json,
                     suggested_strategy, confidence, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     report.id,
                     run_id,
                     report.failure_type.value,
                     report.root_cause,
+                    report.detail,
                     self.db.dumps(report.evidence_chunk_ids),
                     self.db.dumps(report.verifier_issue_ids),
                     report.suggested_strategy,
@@ -512,6 +515,7 @@ class Repository:
                             "failure_report_id": report.id,
                             "failure_type": report.failure_type.value,
                             "root_cause": report.root_cause,
+                            "detail": report.detail,
                             "suggested_strategy": report.suggested_strategy,
                             "confidence": report.confidence,
                             "evidence_chunk_ids": report.evidence_chunk_ids,
@@ -539,6 +543,7 @@ class Repository:
                 run_id=row["run_id"],
                 failure_type=FailureType(row["failure_type"]),
                 root_cause=row["root_cause"],
+                detail=row["detail"],
                 evidence_chunk_ids=self.db.loads(row["evidence_chunk_ids_json"]) or [],
                 verifier_issue_ids=self.db.loads(row["verifier_issue_ids_json"]) or [],
                 suggested_strategy=row["suggested_strategy"],
@@ -560,6 +565,7 @@ class Repository:
             run_id=row["run_id"],
             failure_type=FailureType(row["failure_type"]),
             root_cause=row["root_cause"],
+            detail=row["detail"],
             evidence_chunk_ids=self.db.loads(row["evidence_chunk_ids_json"]) or [],
             verifier_issue_ids=self.db.loads(row["verifier_issue_ids_json"]) or [],
             suggested_strategy=row["suggested_strategy"],

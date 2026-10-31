@@ -26,10 +26,42 @@
 
 ### 阶段进度
 
-- [x] 阶段一：建立进度记录文件（本文），把审计结论固化成可追踪的表
-- [ ] 阶段二：失败原因贯通（#1）——`FailureReport` 携带具体原因 → MCP `reason` → Agent 事件与拒答说明
-- [ ] 阶段三：回归护栏与清理（#2 #3 #4）——用例可断言具体原因、删死配置、修正陈旧文档
+- [x] 阶段一：建立进度记录文件（本文），把审计结论固化成可追踪的表 —— 提交 `d77fb14`
+- [x] 阶段二：失败原因贯通（#1）—— 见下节
+- [ ] 阶段三：回归护栏与清理（#2 #3）——用例可断言具体原因、删死配置
 - [ ] 阶段四：收口验证（全量测试 + 评测 + 端到端），补齐本文与 README
+
+### 阶段二：失败原因贯通（#1）
+
+**问题**：门控 / 两跳 / 区间比较算出来的具体原因（"缺第三季度的研发费用"、
+"第二跳问的是 2024 年，与胜出实体 2025 Q3 冲突"）在 `FailureAttributor` 里被压成
+按失败类型写死的通用 `root_cause`，MCP 与 Agent 侧只能看到"证据不足"——
+用户拿到的是一句废话，而原因其实早就算出来了。
+
+**做法**（贯通一条链，每一环都保留原文）：
+
+```text
+EvidenceDecision.reason（含问句原写法的时间短语）
+  → FailureReport.detail（新增字段，root_cause 保持通用表述用于聚合统计）
+  → 落库（failure_reports / failure_report_history 新增 detail 列 + 轻量迁移）
+  → MCP knowledge_search 契约新增 reason
+  → Agent knowledge_result 事件新增 reason（预算紧张时的骨架也保留它）
+  → 提示词与运行时约束：拒答时转述这个原因，不要只说「证据不足」
+```
+
+**涉及文件**：`schemas.py`、`failure_attribution.py`、`db.py`（新增 `_apply_migrations`
+轻量迁移：SQLite 的 `CREATE TABLE IF NOT EXISTS` 不会给已有表加列）、
+`repositories.py`、`mcp_server.py`、`textutil.py`（新增 `temporal_phrases`）、
+`evidence.py`（原因里带"2027年第一季度"而不是内部 token "Q1"）、
+`agent.py`、`prompts.py`、`tool_dispatch.py`。
+
+**为什么 detail 与 root_cause 分开**：前者回答"这一次到底缺什么"（给人看），
+后者回答"这类失败意味着什么"（给聚合统计看）。混在一起，两边都变差。
+
+**验证**：新增用例覆盖「报告携带具体原因」「校验失败携带第一条问题原文」
+「MCP 契约含 reason」「Agent 事件含 reason」「时间原因带问句原写法」。
+
+**遗留**：`/metrics` 仍未统计 RAG 侧路由分布与拒答原因（见 #5，下一阶段评估）。
 
 ---
 

@@ -155,7 +155,19 @@ async def test_knowledge_result_event_carries_trace_fields():
         "run_id": "run_ok",
         "citations": ["S1"],
         "failure_type": None,
+        "reason": None,
     }
+
+
+@pytest.mark.asyncio
+async def test_knowledge_result_event_carries_the_failure_reason():
+    """拒答时事件要带**具体原因**：用户要知道缺什么，而不是"证据不足"。"""
+    payload = dict(ABSTAIN_PAYLOAD)
+    payload["reason"] = "no evidence for 研发费用 on 第三季度"
+    _, _, events = await _run_with_backend(StubKnowledgeBackend(payload))
+
+    data = next(item for event, item in events if event == "knowledge_result")
+    assert data["reason"] == "no evidence for 研发费用 on 第三季度"
 
 
 @pytest.mark.asyncio

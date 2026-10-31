@@ -11,6 +11,12 @@ import re
 
 _YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 _QUARTER = re.compile(r"(?:第([一二三四1234])季度|[Qq]([1-4]))")
+#: 时间短语（保留原写法）：用于失败原因告诉用户"缺的是哪一段时间"
+_TIME_PHRASE = re.compile(
+    r"(?:19|20)\d{2}\s*年\s*第?[一二三四1234]季度"  # 2024年第一季度
+    r"|第?[一二三四1234]季度"  # 第一季度
+    r"|(?:19|20)\d{2}\s*年(?:度)?"  # 2024年
+)
 _QUARTER_NUMBER = {"一": "1", "二": "2", "三": "3", "四": "4"}
 
 #: 表示"并列多个诉求"的连接词（营业收入和净利润 / 毛利率与研发费用 / A、B）
@@ -26,6 +32,15 @@ def temporal_constraints(text: str) -> list[str]:
         quarter = match.group(1) or match.group(2)
         constraints.append(f"Q{_QUARTER_NUMBER.get(quarter, quarter)}")
     return list(dict.fromkeys(constraints))
+
+
+def temporal_phrases(text: str) -> list[str]:
+    """抽取时间短语的**原写法**（"2024年第一季度"、"第一季度"、"2024年"）。
+
+    :func:`temporal_constraints` 给的是归一后的 token（``2024``、``Q1``），
+    拿它去和用户说"缺 Q1 的证据"并不直观——这里保留原文，供失败原因使用。
+    """
+    return list(dict.fromkeys(match.group(0).strip() for match in _TIME_PHRASE.finditer(text)))
 
 
 def normalize_temporal_text(text: str) -> str:

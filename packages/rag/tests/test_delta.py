@@ -260,3 +260,48 @@ def test_parse_line_roundtrips_the_rendered_text():
     assert parsed.right_text == "第二季度"
     assert parsed.diff == pytest.approx(100000)
     assert parsed.pct == pytest.approx(11.11, abs=0.01)
+
+
+# ---------------------------------------------------------------- 排名区间比较（第一名 vs 第二名）
+
+
+def test_detect_rank_needs_second_place_wording():
+    assert delta.detect_rank("毛利率最高的季度比第二名高多少？") is not None
+    assert delta.detect_rank("哪个季度净利润最高，比第二名高多少？") is not None
+    # 点名了具体实体：不是排名比较，交给普通区间比较/各自拒答
+    assert delta.detect_rank("第三季度毛利率比第二名高多少？") is None
+    assert delta.detect_rank("毛利率最高的季度是多少？") is None
+    assert delta.detect_rank("第三季度比第二季度营业收入增长多少？") is None
+
+
+def test_compute_ranked_answers_first_vs_second():
+    plan = delta.detect_rank("毛利率最高的季度比第二名高多少？")
+    assert plan is not None
+    result = delta.compute_ranked(plan, _hits()).result
+    assert result is not None
+    assert result.left.label == "第三季度"
+    assert result.right.label == "第二季度"
+    assert result.diff_text == "3个百分点"
+    assert result.pct_text == "相对增幅9.38%"
+
+
+def test_compute_ranked_refuses_with_fewer_than_two_values():
+    plan = delta.detect_rank("毛利率最高的季度比第二名高多少？")
+    assert plan is not None
+    outcome = delta.compute_ranked(plan, _hits(QUARTERS[:1]))
+    assert outcome.result is None
+    assert "two comparable values" in outcome.reason
+
+
+def test_resolve_routes_rank_first_and_pair_second():
+    ranked = delta.resolve("毛利率最高的季度比第二名高多少？", _hits())
+    assert ranked is not None and ranked[0] == "rank"
+    paired = delta.resolve("第三季度比第二季度营业收入增长多少？", _hits())
+    assert paired is not None and paired[0] == "pair"
+    assert delta.resolve("第三季度营业收入是多少？", _hits()) is None
+
+
+def test_is_interval_only_classifies():
+    assert delta.is_interval("毛利率最高的季度比第二名高多少？")
+    assert delta.is_interval("第三季度比第二季度营业收入增长多少？")
+    assert not delta.is_interval("第三季度营业收入是多少？")

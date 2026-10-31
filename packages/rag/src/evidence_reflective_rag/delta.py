@@ -259,6 +259,11 @@ def compute(plan: DeltaPlan, hits: list) -> DeltaOutcome:
     if missing:
         return DeltaOutcome(None, f"no evidence for {attribute} on {', '.join(missing)}")
 
+    return _outcome(left, right, attribute)
+
+
+def _outcome(left: ComparedItem, right: ComparedItem, attribute: str) -> DeltaOutcome:
+    """拿到的两个原句 -> 差值/方向/百分比（区间比较与排名比较共用）。"""
     left_value, left_bucket = comparison.parse_value(left.display) or (None, None)
     right_value, right_bucket = comparison.parse_value(right.display) or (None, None)
     if left_value is None or right_value is None:
@@ -298,6 +303,73 @@ def compute(plan: DeltaPlan, hits: list) -> DeltaOutcome:
             bucket=left_bucket or "currency",
         )
     )
+
+
+#: "比第二名/次高/第二高…"——比较对象是**排名**而不是一个写出来的实体
+_RANK_SECOND = re.compile(r"第二名|第二高|第二低|次高|次低|排名第二|第二位|亚军")
+
+
+@dataclass(frozen=True)
+class RankDeltaPlan:
+    """排名区间比较：第一名 vs 第二名（同一次比较的前两名）。"""
+
+    question: str
+    direction: str
+
+
+def detect_rank(question: str) -> RankDeltaPlan | None:
+    """识别「X 最高的那个实体比第二名高多少」这类排名比较。
+
+    只在问句**没有点名具体实体**时才认：如果"比"的左侧已经写明了实体
+    （"第三季度比第二名…"），那要么是普通区间比较，要么本身就有歧义，
+    交给确定性检测器各自判断，这里不抢。
+    """
+    text = (question or "").strip().rstrip("？?。！! ")
+    if not text:
+        return None
+    if not _RANK_SECOND.search(text) or not _COMPARATOR.search(text) or not _ASK.search(text):
+        return None
+    direction = comparison.detect_direction(text)
+    if direction is None:
+        return None
+    if any(
+        entity.kind in {entities.QUARTER, entities.YEAR, entities.PRODUCT, entities.ORG}
+        for entity in entities.extract(text)
+    ):
+        return None
+    return RankDeltaPlan(question=text, direction=direction)
+
+
+def compute_ranked(plan: RankDeltaPlan, hits: list) -> DeltaOutcome:
+    """第一名 vs 第二名：排序交给比较器，算术交给 :func:`_outcome`。"""
+    result = comparison.compare_with_direction(plan.question, plan.direction, hits)
+    if result is None or len(result.ranked) < 2:
+        return DeltaOutcome(
+            None,
+            "fewer than two comparable values were retrieved for the ranking",
+        )
+    return _outcome(result.ranked[0], result.ranked[1], result.attribute)
+
+
+def is_interval(question: str) -> bool:
+    """这句话是不是区间比较（含排名比较）。只做识别，不算数——给检索深度用。"""
+    return detect_rank(question) is not None or detect(question) is not None
+
+
+def resolve(question: str, hits: list) -> tuple[str, DeltaOutcome] | None:
+    """区间比较的统一入口：先试排名比较（更具体），再试普通区间比较。
+
+    Returns:
+        ``(kind, outcome)``；``kind`` 是 ``"rank"`` 或 ``"pair"``。
+        不是区间比较问句返回 ``None``。
+    """
+    rank_plan = detect_rank(question)
+    if rank_plan is not None:
+        return "rank", compute_ranked(rank_plan, hits)
+    plan = detect(question)
+    if plan is not None:
+        return "pair", compute(plan, hits)
+    return None
 
 
 @dataclass(frozen=True)
@@ -440,7 +512,9 @@ __all__ = [
     "DeltaPlan",
     "DeltaResult",
     "ParsedDelta",
+    "RankDeltaPlan",
     "compute",
+    "compute_ranked",
     "detect",
     "parse_line",
     "verify_line",

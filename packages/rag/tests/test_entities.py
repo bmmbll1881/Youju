@@ -54,8 +54,10 @@ def test_product_display_keeps_the_original_spelling():
     """展示用原文（带品牌与空格），比较用小写去空白形式。"""
     entity = entities.extract("星辰 X200 营业收入为600万元。")[0]
     assert entity.text == "星辰 X200"
-    # 比较只看型号：品牌写法经常省略（"X200" 与 "星辰 X200" 是同一个产品）
-    assert entity.canonical == "x200"
+    # 规范化带上品牌：只比型号会把"星辰 X200"和"月华 X200"混成一个
+    assert entity.canonical == "星辰/x200"
+    assert entity.brand == "星辰"
+    assert entity.model == "X200"
 
 
 def test_org_suffix_is_stripped_for_matching():
@@ -112,3 +114,37 @@ def test_primary_falls_back_to_the_given_label():
     assert entity is not None
     assert entity.kind == "literal"
     assert entities.matches(entity, "2025年第三季度的数据")
+
+
+def test_product_name_without_a_model_number_is_recognised():
+    """没有型号的产品名（"星辰 Air"）：中文品牌 + 英文名。"""
+    found = entities.extract("星辰 Air 营业收入为300万元。")
+    assert [(entity.kind, entity.text) for entity in found] == [(entities.PRODUCT, "星辰 Air")]
+    assert found[0].canonical == "星辰/air"
+
+
+@pytest.mark.parametrize("text", ["Air", "营业收入", "毛利率为 26%", "报告 Report 的附录"])
+def test_bare_words_are_not_products(text):
+    assert all(entity.kind != entities.PRODUCT for entity in entities.extract(text))
+
+
+def test_same_model_different_brand_are_different_products():
+    """同型号不同品牌是两个产品：只比型号会把它们混成一个。"""
+    xing = entities.extract("星辰 X200 营业收入为600万元。")[0]
+    yue = entities.extract("月华 X200 营业收入为500万元。")[0]
+    assert xing.canonical != yue.canonical
+    assert not entities.matches(xing, "月华 X200 营业收入为500万元。")
+    assert not entities.matches(yue, "星辰 X200 营业收入为600万元。")
+
+
+def test_brand_can_be_omitted_when_asking():
+    """提问常省略品牌：只写型号时应能命中带品牌的那条。"""
+    xing = entities.extract("星辰 X200 营业收入为600万元。")[0]
+    assert entities.matches(xing, "X200 的营业收入为600万元。")
+
+
+def test_brand_prefix_time_word_is_stripped():
+    """句子里带时间词时，品牌不能把时间词吞进去。"""
+    found = entities.extract("2025年第三季度星辰 X200 营业收入为600万元。")
+    product = next(entity for entity in found if entity.kind == entities.PRODUCT)
+    assert product.text == "星辰 X200"

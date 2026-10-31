@@ -576,6 +576,32 @@
       "min_top_k": 3,
       "agent_task": "根据产品线数据回答：星辰 X300 比星辰 X100 的毛利率高多少？",
       "note": "百分比指标的差值是「个百分点」，相对增幅另行给出"
+    },
+    {
+      "id": "quarterly_rank_delta",
+      "knowledge_base": "quarterly",
+      "question": "毛利率最高的季度比第二名高多少？",
+      "expected_route": "success",
+      "expected_answer": "2025年第三季度毛利率为35%。 [S1]\n2025年第二季度毛利率为32%。 [S1]\n第三季度毛利率较第二季度增长3个百分点，相对增幅9.38%。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "min_top_k": 4,
+      "agent_task": "根据文档回答：毛利率最高的那个季度，比第二名高多少？",
+      "note": "复合问句：极值 + 排名区间。排序由比较器完成，算术与校验与普通区间比较共用"
+    },
+    {
+      "id": "product_rank_delta",
+      "knowledge_base": "products",
+      "question": "毛利率最高的产品比第二名高多少？",
+      "expected_route": "success",
+      "expected_answer": "星辰 X200 毛利率为26%。 [S1]\n星辰 X300 毛利率为22%。 [S1]\n星辰 X200毛利率较星辰 X300增长4个百分点，相对增幅18.18%。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "min_top_k": 3,
+      "agent_task": "根据产品线数据回答：毛利率最高的产品比第二名高多少？",
+      "note": "排名比较的实体是产品：前两名的标签都必须是产品名"
     }
   ]
 }

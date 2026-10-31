@@ -46,7 +46,7 @@ def retrieval_top_k(question: str, settings) -> int | None:
     base = getattr(settings, "retrieve_top_k", None)
     deep = comparison.detect(question) is not None
     if not deep and getattr(settings, "enable_delta", True):
-        deep = delta.detect(question) is not None
+        deep = delta.is_interval(question)
     if not deep and getattr(settings, "enable_multihop", True):
         deep = multihop.detect(question) is not None
     if not deep or not getattr(settings, "enable_comparison", True):
@@ -194,17 +194,16 @@ def build_rag_graph(components, checkpointer=None):
         # 两条原句各自带引用，差值/百分比作为**派生结论**单独一行——
         # 它不在任何原文里，因此校验改走"从引用片段重算"（见 DeltaClaimVerifier）。
         if getattr(settings, "enable_delta", True):
-            delta_plan = delta.detect(state["question"])
-            if delta_plan is not None:
-                outcome = delta.compute(delta_plan, hits)
+            delta_resolved = delta.resolve(state["question"], hits)
+            if delta_resolved is not None:
+                delta_kind, outcome = delta_resolved
                 _trace(
                     repository,
                     state["run_id"],
                     "delta",
                     {
                         "round": state["round"],
-                        "left": delta_plan.left.text,
-                        "right": delta_plan.right.text,
+                        "kind": delta_kind,
                         "answer": outcome.answer,
                         "derived": outcome.derived_lines(),
                         "failure": outcome.reason or None,

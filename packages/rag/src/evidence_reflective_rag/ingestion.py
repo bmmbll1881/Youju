@@ -11,7 +11,43 @@ from .documents import (
     safe_filename,
     validate_extension,
 )
-from .models import embedding_client_for_build
+from .models import DeterministicEmbeddingClient, embedding_client_for_build
+
+#: 增量索引复用的判定依据：向量空间一致才允许复用旧向量
+_PROVENANCE_KEYS = (
+    "embedding_backend",
+    "embedding_model",
+    "embedding_base_url",
+    "embedding_dimensions",
+    "embedding_algorithm",
+)
+
+
+def _chunk_key(text: str) -> str:
+    """以文本哈希作为"这段内容是否已经算过向量"的键。"""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _provenance(config: dict) -> tuple:
+    return tuple(config.get(key) for key in _PROVENANCE_KEYS)
+
+
+def _expected_provenance(settings) -> tuple:
+    """按当前配置推导"将要写入索引"的向量空间，用于判断旧向量能否复用。
+
+    只看配置而不是看实际调用结果：远端不可用时会降级，此时宁可重算也不复用，
+    避免把两套向量混进同一个索引。
+    """
+    backend = settings.embedding_provider
+    return (
+        backend,
+        settings.embedding_model,
+        settings.embedding_base_url.rstrip("/"),
+        settings.embedding_dimensions,
+        DeterministicEmbeddingClient.ALGORITHM if backend == "deterministic" else None,
+    )
+
+
 from .schemas import DocumentStatus
 
 
@@ -168,32 +204,74 @@ class IngestionService:
                 }
             )
 
-        # 获取嵌入维度等参数
+        # ---- 增量索引：能复用就复用，只为新增内容调用嵌入服务 ----
         dim = self.settings.embedding_dimensions
-        # 创建嵌入客户端并异步生成所有块的向量
-        embedding_client = embedding_client_for_build(self.settings)
-        embeddings = await embedding_client.embed([p.text for p in drafts])
-        if embedding_client.last_backend is None:
+        previous_id = self.repository.resolve_active_index(knowledge_base_id)
+        previous_config = None
+        cached_vectors: dict[str, list[float]] = {}
+        if previous_id:
+            previous_version = self.repository.get_index_version(previous_id)
+            # 只有向量空间与当前配置一致时才允许复用旧向量
+            has_backend = previous_version is not None and previous_version.config.get(
+                "embedding_backend"
+            )
+            if has_backend and _provenance(previous_version.config) == _expected_provenance(
+                self.settings
+            ):
+                previous_config = previous_version.config
+                for old_chunk in self.repository.load_dense_chunks(previous_id):
+                    cached_vectors[_chunk_key(old_chunk.text)] = old_chunk.embedding
+
+        reusable = {
+            _chunk_key(p.text): cached_vectors[_chunk_key(p.text)]
+            for p in drafts
+            if previous_config is not None and _chunk_key(p.text) in cached_vectors
+        }
+        missing = [p for p in drafts if _chunk_key(p.text) not in reusable]
+
+        fresh_vectors: dict[str, list[float]] = {}
+        provenance_config: dict = {}
+        if missing:
+            embedding_client = embedding_client_for_build(self.settings)
+            vectors = await embedding_client.embed([p.text for p in missing])
+            if embedding_client.last_backend is None:
+                raise ValueError("cannot build an index without embeddings")
+            for part, vector in zip(missing, vectors, strict=True):
+                fresh_vectors[_chunk_key(part.text)] = vector
+
+            effective_embedding_client = embedding_client
+            if embedding_client.last_backend.value != embedding_client.backend.value:
+                effective_embedding_client = getattr(embedding_client, "fallback", embedding_client)
+            provenance_config = {
+                "embedding_backend": embedding_client.last_backend.value,
+                "embedding_model": self.settings.embedding_model,
+                "embedding_base_url": self.settings.embedding_base_url.rstrip("/"),
+            }
+            if embedding_client.last_backend.value == "deterministic":
+                provenance_config["embedding_algorithm"] = getattr(
+                    effective_embedding_client,
+                    "algorithm",
+                    "sha256-hash-v1",
+                )
+        elif previous_config is not None:
+            # 全部复用：向量空间沿用旧索引的记录（不新建客户端，避免多余调用）
+            provenance_config = {key: previous_config.get(key) for key in _PROVENANCE_KEYS}
+        else:
             raise ValueError("cannot build an index without embeddings")
 
-        effective_embedding_client = embedding_client
-        if embedding_client.last_backend.value != embedding_client.backend.value:
-            effective_embedding_client = getattr(embedding_client, "fallback", embedding_client)
+        embeddings = [
+            reusable.get(_chunk_key(p.text)) or fresh_vectors[_chunk_key(p.text)] for p in drafts
+        ]
 
         index_config = {
             "target_chars": target_chars,
             "overlap_chars": overlap_chars,
             "embedding_dimensions": dim,
-            "embedding_backend": embedding_client.last_backend.value,
-            "embedding_model": self.settings.embedding_model,
-            "embedding_base_url": self.settings.embedding_base_url.rstrip("/"),
+            **provenance_config,
+            # 便于观察增量效果：复用了多少块、实际算向量多少块
+            "reused_chunks": len(reusable),
+            "embedded_chunks": len(fresh_vectors),
         }
-        if embedding_client.last_backend.value == "deterministic":
-            index_config["embedding_algorithm"] = getattr(
-                effective_embedding_client,
-                "algorithm",
-                "sha256-hash-v1",
-            )
 
         # 创建新的索引版本记录（包含配置和清单）
         version = self.repository.create_index_version(

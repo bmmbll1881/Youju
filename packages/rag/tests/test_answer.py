@@ -5,6 +5,7 @@ import pytest
 from evidence_reflective_rag.answer import (
     AnswerSelector,
     ExtractiveAnswerClient,
+    split_aspects,
     split_sentences,
 )
 from evidence_reflective_rag.schemas import EvidenceSet, RetrievalHit, SourceLocation
@@ -114,3 +115,39 @@ def test_selector_prefers_sentence_from_the_semantically_closer_chunk():
     selected = AnswerSelector().select("合同是否约定自动续约期限？", evidence)
     assert selected[0].sentence == "合同未约定自动续约期限。"
     assert selected[0].dense == 0.88
+
+
+def test_split_aspects_extracts_parallel_requests():
+    assert split_aspects("2025年第三季度营业收入和净利润是多少？") == [
+        "2025年第三季度营业收入",
+        "净利润",
+    ]
+    assert split_aspects("毛利率与研发费用分别是多少？") == ["毛利率", "研发费用"]
+    # 非并列问题不切分
+    assert split_aspects("合同是否约定提前终止时需要承担违约责任？") == []
+
+
+def test_multi_aspect_question_answers_each_aspect_with_its_own_citation():
+    """并列诉求要各取一句，且引用指向各自的片段，而不是两句都在讲同一件事。"""
+    evidence = _evidence(
+        _hit("c1", "2025年第三季度毛利率为35%。", 1),
+        _hit("c2", "2025年第三季度研发费用为8万元。", 2),
+    )
+    answer = asyncio.run(
+        ExtractiveAnswerClient().generate("2025年第三季度毛利率和研发费用分别是多少？", evidence)
+    )
+
+    lines = answer.splitlines()
+    assert len(lines) == 2
+    assert "毛利率" in lines[0] and lines[0].endswith("[S1]")
+    assert "研发费用" in lines[1] and lines[1].endswith("[S2]")
+
+
+def test_multi_aspect_question_with_both_facts_in_one_sentence_stays_single():
+    """两个诉求落在同一句时不应重复输出。"""
+    evidence = _evidence(_hit("c1", "2025年第三季度营业收入为100万元，净利润为20万元。", 1))
+    answer = asyncio.run(
+        ExtractiveAnswerClient().generate("2025年第三季度营业收入和净利润是多少？", evidence)
+    )
+    assert answer.count("[S1]") == 1
+    assert len(answer.splitlines()) == 1

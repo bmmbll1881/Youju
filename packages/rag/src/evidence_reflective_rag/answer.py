@@ -30,6 +30,11 @@ _SENTENCE_END = re.compile(r"[。！？]|(?<![A-Za-z]\.[A-Za-z])[.!?](?:\s+|$)")
 _RE_LIST_MARKER = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*|\|)")
 _RE_TABLE_RULE = re.compile(r"^[\s|:-]+$")
 
+#: 问题里表示"并列多个诉求"的连接词（营业收入和净利润 / 毛利率与研发费用 / A、B）
+_ASPECT_SEP = re.compile(r"以及|和|与|及|、")
+#: 切出来的要素里需要去掉的疑问尾巴
+_ASPECT_TAIL = re.compile(r"(分别是多少|分别是|各是多少|是多少|为多少|多少|是什么|吗|呢|？|\?)+$")
+
 #: 追加句子至少要比已选句子多覆盖这么多个问题词元。
 #: 取 2 而不是 1：中文 bigram 会跨词边界产生"定提"（约定|提前）这类假重合，
 #: 只多 1 个词元基本都是这种噪声，不足以证明该句在回答问题的另一个方面。
@@ -59,6 +64,30 @@ def split_sentences(text: str) -> list[str]:
         if tail:
             sentences.append(tail)
     return sentences
+
+
+def split_aspects(question: str) -> list[str]:
+    """把"并列多诉求"的问题拆成要素列表，例如"营收和净利润是多少" -> [营收, 净利润]。
+
+    只在连接词两侧都有实际内容（≥2 字）时切分，避免"参与""和尚"这类词内误切；
+    最多保留 3 个要素，超出部分不拆（真正复杂的问题应交给多轮/多跳方案）。
+    """
+    cleaned = question.strip().rstrip("？?。 ")
+    parts: list[str] = []
+    start = 0
+    for match in _ASPECT_SEP.finditer(cleaned):
+        left = cleaned[start : match.start()]
+        if len(left.strip()) >= 2 and len(cleaned) - match.end() >= 2:
+            parts.append(left.strip())
+            start = match.end()
+    parts.append(cleaned[start:].strip())
+
+    aspects: list[str] = []
+    for part in parts:
+        aspect = _ASPECT_TAIL.sub("", part).strip("，,、 ")
+        if len(aspect) >= 2:
+            aspects.append(aspect)
+    return aspects if 2 <= len(aspects) <= 3 else []
 
 
 @dataclass
@@ -130,8 +159,40 @@ class AnswerSelector:
         if not candidates:
             return []
 
-        self._score(question, candidates)
+        # 并列多诉求（"营收和净利润"）先逐要素取句，保证每个诉求都有答案而不是
+        # 两句都在讲同一件事；取不满两条或问题不并列时退回贪心选择。
+        aspects = split_aspects(question)
+        if aspects and len(candidates) > 1:
+            per_aspect = self._per_aspect(question, aspects, candidates)
+            if len(per_aspect) >= 2:
+                return per_aspect
+
+        self._score(question, question, candidates)
         return self._pick(question, candidates)
+
+    def _per_aspect(
+        self, question: str, aspects: list[str], candidates: list[SentenceCandidate]
+    ) -> list[SentenceCandidate]:
+        """按要素顺序各取一句最相关的整句；同一句只出现一次。"""
+        chosen: list[SentenceCandidate] = []
+        for aspect in aspects[: self.max_sentences]:
+            self._score(aspect, question, candidates)
+            ranked = sorted(
+                candidates, key=lambda item: (-item.score, item.hit_index, item.position)
+            )
+            if not ranked:
+                continue
+            floor = max(self.min_score, ranked[0].score * self.score_ratio)
+            for candidate in ranked:
+                if candidate.score < floor:
+                    break
+                if any(candidate is other for other in chosen):
+                    continue
+                if any(_is_near_duplicate(candidate.sentence, other.sentence) for other in chosen):
+                    continue
+                chosen.append(candidate)
+                break
+        return chosen
 
     @staticmethod
     def _apply_temporal_constraint(
@@ -148,12 +209,13 @@ class AnswerSelector:
         ]
         return kept or candidates
 
-    def _score(self, question: str, candidates: list[SentenceCandidate]) -> None:
-        question_tokens = set(tokenize(question))
-        constraints = temporal_constraints(question)
-        keyword_scores = BM25Index([candidate.sentence for candidate in candidates]).scores(
-            question
-        )
+    def _score(
+        self, query: str, constraints_text: str, candidates: list[SentenceCandidate]
+    ) -> None:
+        """按 ``query`` 词元打分；时间约束始终取自**原始问题** ``constraints_text``。"""
+        question_tokens = set(tokenize(query))
+        constraints = temporal_constraints(constraints_text)
+        keyword_scores = BM25Index([candidate.sentence for candidate in candidates]).scores(query)
         max_keyword = max(keyword_scores, default=0.0)
 
         for candidate, keyword in zip(candidates, keyword_scores, strict=True):

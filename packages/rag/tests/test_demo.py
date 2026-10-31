@@ -116,3 +116,27 @@ def test_rebuild_picks_up_edited_demo_documents(tmp_path, monkeypatch):
     after = len(rebuilt["knowledge_bases"]["contract"]["chunk_ids"])
 
     assert after > before, "rebuild 未同步磁盘上的新增章节"
+
+
+def test_multi_aspect_question_returns_both_facts(tmp_path):
+    """并列诉求在真实演示数据上应各取一句。
+
+    引用编号会随排序变化（确定性 [S2][S1]、语义 [S1][S2]），因此断言"两条事实都在、
+    各带一个引用"，不写死编号。
+    """
+    data_dir = tmp_path / "multi-aspect"
+    # 演示用例默认 top_k=1（保证单引用答案可比），多句合成需要更多候选
+    settings = _deterministic_settings(data_dir).model_copy(update={"retrieve_top_k": 6})
+    manifest = seed_demo(data_dir, settings=settings)
+    container = Container(settings)
+    container.initialize()
+
+    kb_id = manifest["knowledge_bases"]["financial_report"]["knowledge_base_id"]
+    run = asyncio.run(container.agent.query(kb_id, "2025年第三季度毛利率和研发费用分别是多少？"))
+
+    assert run.route.value == "success"
+    lines = [line for line in (run.answer or "").splitlines() if line.strip()]
+    assert len(lines) == 2
+    assert "毛利率为35%" in lines[0]
+    assert "研发费用为8万元" in lines[1]
+    assert all(line.rstrip().endswith(("[S1]", "[S2]", "[S3]")) for line in lines)

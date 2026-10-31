@@ -117,6 +117,8 @@ uv run react-agent serve                       # 导入后重启服务加载新�
 ```
 
 - 支持 `.md` / `.markdown` / `.txt`；重复导入（文件名 + 内容哈希相同）自动跳过。
+- **增量索引**：重建时按"文本哈希 + 向量空间一致"复用旧向量，只给新增/改动的块算 embedding；
+  `reindex` 在内容未变时是秒级（实测 22 个片段全部复用、0 次嵌入调用）。
 - 导入时会按**当前嵌入配置**（默认 Ollama qwen3-embedding:0.6b）建向量；换模型后记得
   `react-agent reindex`，否则新文档与旧索引不在同一向量空间。
 
@@ -143,8 +145,9 @@ uv run react-agent serve                       # 导入后重启服务加载新�
   本次检索标记 `degraded_embedding` 并写进 trace 与 MCP 返回；质量下降但服务不中断。
 - 关闭方式：`RAG_ENABLE_HYBRID_SEARCH=false`（回退纯 Dense）。
 
-> `RAG_RETRIEVE_TOP_K` 默认 6。注意抽取式生成器会**对每个命中片段各抽一句话拼接**，
-> 所以 top_k 越大答案越长、引用越多（Demo 用例因此固定用 1 保证单引用答案可比）。
+> `RAG_RETRIEVE_TOP_K` 默认 6。生成器只输出**回答问题所需的最少整句**：
+> 单诉求问题 1 句；"毛利率和研发费用分别是多少"这类并列诉求按要素各取 1 句（最多 2 句），
+> 每句各自带引用。Demo 用例固定 top_k=1 是为了让单引用答案可比。
 
 ## 嵌入模型（可切换，默认本机 Ollama）
 

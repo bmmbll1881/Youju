@@ -1,6 +1,7 @@
 import re
 from dataclasses import dataclass, field
 
+from .factcheck import check_claim
 from .ids import utc_now
 from .schemas import (
     Claim,
@@ -270,7 +271,19 @@ class ClaimCitationVerifier:
 
 
 class NumericConsistencyVerifier:
-    """检查断言中的每个年份、季度和数字（含单位）是否也出现在引用 Chunk 中。"""
+    """事实级数字校验：不只查"值在不在证据里"，还查"值是否属于这个属性"。
+
+    旧实现只做子串存在性检查，于是"张冠李戴"必然漏掉：
+
+        证据：2025年第三季度毛利率为35%。2025年第三季度研发费用为8万元。
+        答案：2025年第三季度毛利率为8万元。 [S1]      <- 判 PASS，实际是错的
+
+    现在按"属性 ↔ 数值"绑定校验（见 :mod:`factcheck`）：
+    先在引用片段里找含同一属性词的句子，再比对那句里的值；属性对不上或数值不同都报错。
+    中文数字（三年 / 三十日）会先归一化，所以"五年"对不上"三年"也能被抓到。
+
+    时间 token（年份、季度）仍单独校验——它们属于"时间约束"，不是事实数值。
+    """
 
     def check(
         self,
@@ -285,7 +298,8 @@ class NumericConsistencyVerifier:
             if not hits:
                 continue
 
-            normalized_chunk = _normalize(" ".join(hit.text for hit in hits))
+            chunk_text = " ".join(hit.text for hit in hits)
+            normalized_chunk = _normalize(chunk_text)
             chunk_ids = [hit.chunk_id for hit in hits]
 
             missing_temporal = [
@@ -293,12 +307,6 @@ class NumericConsistencyVerifier:
                 for token in claim.temporal_tokens
                 if not _token_in_text(token, normalized_chunk)
             ]
-            missing_numeric = [
-                token
-                for token in claim.numeric_tokens
-                if not _token_in_text(token, normalized_chunk)
-            ]
-
             if missing_temporal:
                 issues.append(
                     VerificationIssue(
@@ -312,16 +320,15 @@ class NumericConsistencyVerifier:
                         ),
                     )
                 )
-            if missing_numeric:
+
+            for inconsistency in check_claim(claim.text, chunk_text):
                 issues.append(
                     VerificationIssue(
                         issue_type=VerificationIssueType.NUMERIC_MISMATCH,
                         claim_text=claim.raw,
                         citation_ids=claim.citation_ids,
                         chunk_ids=chunk_ids,
-                        reason=(
-                            f"numeric mentions {missing_numeric} are not found in the cited chunks"
-                        ),
+                        reason=inconsistency.reason,
                     )
                 )
         return issues

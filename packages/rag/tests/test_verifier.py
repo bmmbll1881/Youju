@@ -132,3 +132,57 @@ def test_report_is_serializable_and_created_at_is_set():
     payload = report.model_dump(mode="json")
     assert payload["status"] == "pass"
     assert payload["created_at"]
+
+
+def test_number_attached_to_the_wrong_attribute_fails_verification():
+    """两个数字都在同一引用片段里，但配错了属性——旧实现（子串存在性）必然漏过。
+
+    证据：2025 年第三季度营收为 100 万元，成本为 60 万元。
+    答案：2025 年第三季度营收为 60 万元。 [S1]     <- 数字都在证据里，但是错的
+    """
+    text = "2025 年第三季度营收为 100 万元，成本为 60 万元。"
+    evidence = EvidenceSet(
+        index_version_id="idx_1",
+        selected_chunk_ids=["chk_1"],
+        hits=[_hit("chk_1", text, 0.9, 1)],
+    )
+
+    report = VerificationService().verify("2025 年第三季度营收为 60 万元。 [S1]", evidence)
+
+    assert report.status is VerificationStatus.FAIL
+    issue = next(
+        item for item in report.issues if item.issue_type is VerificationIssueType.NUMERIC_MISMATCH
+    )
+    assert "营收" in issue.reason
+    assert "100万" in issue.reason
+    assert "60万" in issue.reason
+
+
+def test_correct_numbers_still_pass_after_fact_check():
+    text = "2025 年第三季度营收为 100 万元，成本为 60 万元。"
+    evidence = EvidenceSet(
+        index_version_id="idx_1",
+        selected_chunk_ids=["chk_1"],
+        hits=[_hit("chk_1", text, 0.9, 1)],
+    )
+
+    report = VerificationService().verify("2025 年第三季度营收为 100 万元。 [S1]", evidence)
+
+    assert report.status is VerificationStatus.PASS
+
+
+def test_wrong_chinese_numeral_is_caught():
+    """中文数字（三年 / 五年）以前完全不在检查范围内。"""
+    text = "保密义务在合同终止后继续有效三年。"
+    evidence = EvidenceSet(
+        index_version_id="idx_1",
+        selected_chunk_ids=["chk_1"],
+        hits=[_hit("chk_1", text, 0.9, 1)],
+    )
+
+    report = VerificationService().verify("保密义务在合同终止后继续有效五年。 [S1]", evidence)
+
+    assert report.status is VerificationStatus.FAIL
+    assert any(
+        issue.issue_type is VerificationIssueType.NUMERIC_MISMATCH for issue in report.issues
+    )

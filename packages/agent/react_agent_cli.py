@@ -643,10 +643,15 @@ def _cmd_eval(args: argparse.Namespace) -> int:
 
     settings = RagSettings(data_dir=data_dir)
     if not args.json:
+        # 确定性后端没有"模型"，显示 qwen 的模型名会让人以为在用语义检索
+        model = (
+            settings.embedding_model
+            if settings.embedding_provider != "deterministic"
+            else "char-ngram"
+        )
         print(
             f"[react-agent] 评测 {len(cases)} 条 | 嵌入 {settings.embedding_provider} / "
-            f"{settings.embedding_model} / {settings.embedding_dimensions} 维 | "
-            f"top_k {settings.retrieve_top_k}"
+            f"{model} / {settings.embedding_dimensions} 维 | top_k {settings.retrieve_top_k}"
         )
 
     # 多句答案的用例声明了 min_top_k；按需建独立容器，避免把演示默认值当成通用前提
@@ -715,7 +720,11 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         "answerable": f"{answerable_ok}/{answerable_total}",
         "abstain": f"{abstain_ok}/{abstain_total}",
         "provider": settings.embedding_provider,
-        "model": settings.embedding_model,
+        "model": (
+            settings.embedding_model
+            if settings.embedding_provider != "deterministic"
+            else "char-ngram"
+        ),
         "dimensions": settings.embedding_dimensions,
     }
 

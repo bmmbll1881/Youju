@@ -148,6 +148,8 @@ def _cmd_ask(args: argparse.Namespace) -> int:
         return 2
     _ensure_seeded(config.rag_mcp_project, config.rag_mcp_data_dir)
 
+    usage: dict = {}
+
     async def _run() -> str:
         from agent import run_agent
         from knowledge_backend import McpKnowledgeBackend, set_backend
@@ -157,7 +159,9 @@ def _cmd_ask(args: argparse.Namespace) -> int:
         await client.start()
         set_backend(McpKnowledgeBackend(client))
         try:
-            return await run_agent(args.task, args.session_id, max_steps=args.max_steps)
+            return await run_agent(
+                args.task, args.session_id, max_steps=args.max_steps, usage_sink=usage
+            )
         finally:
             set_backend(None)
             await client.close()
@@ -165,9 +169,18 @@ def _cmd_ask(args: argparse.Namespace) -> int:
     try:
         answer = asyncio.run(_run())
     except Exception as exc:  # CLI 顶层需把失败原因如实呈现给用户
+        if usage.get("calls"):
+            print(
+                f"[react-agent] 本次已用 {usage['total_tokens']} tokens（{usage['cost_display']}）"
+            )
         print(f"[react-agent] 执行失败：{exc}")
         return 1
     print(answer)
+    if usage.get("calls"):
+        print(
+            f"[react-agent] 用量 {usage['prompt_tokens']} + {usage['completion_tokens']} = "
+            f"{usage['total_tokens']} tokens / {usage['calls']} 次调用 / {usage['cost_display']}"
+        )
     return 0
 
 
@@ -558,6 +571,16 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     )
     api_key = os.getenv("DEEPSEEK_API_KEY", "")
     line(bool(api_key), "DEEPSEEK_API_KEY", "未设置时在线问答不可用" if not api_key else "已设置")
+
+    print("- 用量与成本")
+    from usage import estimate_cost
+
+    prompt_price = os.getenv("LLM_PRICE_PROMPT_PER_MTOK", "").strip() or "2.0"
+    completion_price = os.getenv("LLM_PRICE_COMPLETION_PER_MTOK", "").strip() or "8.0"
+    print(f"  [INFO] 单价 {prompt_price} / {completion_price} 元每百万 tokens（输入/输出）")
+    # 一次典型问答约 2k 输入 + 300 输出，用它给个直观量级
+    print(f"  [INFO] 典型一问约 {estimate_cost(2000, 300):.6f} 元（按当前单价估算）")
+    print("  [INFO] 累计用量见 GET /metrics 的 usage 字段；单次问答见接口响应 usage")
 
     print("- 会话后端")
     line(True, "SESSION_BACKEND", config.session_backend)

@@ -27,6 +27,7 @@ from parser import parse_response
 from prompts import build_system_prompt
 from tool_dispatch import constraint_for, execute_tool_async, format_observation
 from tools import LOCAL_TOOL_REGISTRY, TOOL_REGISTRY
+from usage import UsageMeter, meter_run, record_usage
 
 EventCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
 LLMCallable = Callable[[list[dict[str, str]], str | None, str, int | None], Awaitable[str]]
@@ -89,15 +90,18 @@ def _extract_content(response: httpx.Response, session_id: str, step: int | None
         # 解析响应的 JSON 出现的格式错误， 不重试
         raise RuntimeError("DeepSeek 返回内容格式错误") from error
 
-    # 记录token使用(如果存在)
+    # 记录 token 使用：既写日志，也记到当前 run 的计量器（事件流与 API 响应要用）
     usage = payload.get("usage")
     if usage:
+        prompt_tokens = usage.get("prompt_tokens")
+        completion_tokens = usage.get("completion_tokens")
+        record_usage(prompt_tokens, completion_tokens)
         log_event(
             "llm_token_usage",
             session_id,
             step,
-            prompt_tokens=usage.get("prompt_tokens"),
-            completion_tokens=usage.get("completion_tokens"),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
         )
 
     return content
@@ -421,7 +425,7 @@ def _elapsed_ms(started_at: float) -> float:
     return round((time.perf_counter() - started_at) * 1000, 3)
 
 
-async def run_agent(
+async def _run_agent_inner(
     task: str,
     session_id: str,
     *,
@@ -430,8 +434,9 @@ async def run_agent(
     llm_call: LLMCallable = call_llm,
     tool_executor: ToolExecutor = execute_tool_async,
     budget: StepBudget | None = None,
+    meter: UsageMeter,
 ) -> str:
-    """执行一个 ReAct 任务；依赖可注入，便于测试和嵌入其他应用。"""
+    """ReAct 主循环；由 :func:`run_agent` 包一层用量计量后调用。"""
     max_steps = _resolve_max_steps(max_steps, budget)
     if budget is None:
         budget = StepBudget(session_id, max_steps)
@@ -468,8 +473,27 @@ async def run_agent(
                 # 在调用 llm_call 前，确保传入的消息不含 system 消息
                 llm_messages = [m for m in history if m.get("role") != "system"]
                 started_at = time.perf_counter()
+                step_prompt_tokens = meter.prompt_tokens
+                step_completion_tokens = meter.completion_tokens
                 response_text = await llm_call(llm_messages, None, session_id, current_step)
                 await emit("llm_complete", {"duration_ms": _elapsed_ms(started_at)})
+                # 本步用量：让前端/客户端能实时看到"这一问花了多少"，而不只是等最终汇总
+                delta_prompt, delta_completion = meter.delta_since(
+                    step_prompt_tokens, step_completion_tokens
+                )
+                if delta_prompt or delta_completion:
+                    await emit(
+                        "llm_token_usage",
+                        {
+                            "step": step,
+                            "prompt_tokens": delta_prompt,
+                            "completion_tokens": delta_completion,
+                            "total_tokens": delta_prompt + delta_completion,
+                            "prompt_tokens_total": meter.prompt_tokens,
+                            "completion_tokens_total": meter.completion_tokens,
+                            "cost_cny_total": meter.cost_cny,
+                        },
+                    )
             except Exception as error:
                 await emit("llm_error", {"error": str(error)})
                 history = await history_manager.append_many_and_save(  # type: ignore
@@ -507,6 +531,57 @@ async def run_agent(
 
     finally:
         await asyncio.to_thread(budget.release_lock)
+
+
+async def run_agent(
+    task: str,
+    session_id: str,
+    *,
+    max_steps: int | None = None,
+    on_event: EventCallback | None = None,
+    llm_call: LLMCallable = call_llm,
+    tool_executor: ToolExecutor = execute_tool_async,
+    budget: StepBudget | None = None,
+    usage_sink: dict[str, Any] | None = None,
+) -> str:
+    """执行一个 ReAct 任务；依赖可注入，便于测试和嵌入其他应用。
+
+    Args:
+        usage_sink: 可选的 dict，函数返回/抛出前会把本次 run 的 token 与成本写进去
+            （``prompt_tokens`` / ``completion_tokens`` / ``total_tokens`` / ``calls`` /
+            ``cost_cny``）。用"就地填充"而不是改返回值，避免破坏既有调用方。
+
+    用量通过 contextvar 归属当前 run，因此并发请求各自记账、互不影响；
+    即使中途失败也会在 ``finally`` 里汇总，失败请求的成本同样可见。
+    """
+    meter = UsageMeter()
+    started_at = time.perf_counter()
+    try:
+        with meter_run(meter):
+            return await _run_agent_inner(
+                task,
+                session_id,
+                max_steps=max_steps,
+                on_event=on_event,
+                llm_call=llm_call,
+                tool_executor=tool_executor,
+                budget=budget,
+                meter=meter,
+            )
+    finally:
+        snapshot = meter.snapshot()
+        snapshot["duration_ms"] = round((time.perf_counter() - started_at) * 1000, 1)
+        if usage_sink is not None:
+            usage_sink.update(snapshot)
+        if meter.calls:
+            log_event("usage_summary", session_id, **snapshot)
+            if on_event is not None:
+                try:
+                    await on_event("usage_summary", snapshot)
+                except Exception as error:  # 事件消费方异常不能影响主流程
+                    log_event(
+                        "event_callback_error", session_id, stage="usage_summary", error=str(error)
+                    )
 
 
 if __name__ == "__main__":

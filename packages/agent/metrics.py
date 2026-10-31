@@ -36,6 +36,11 @@ class Metrics:
         self._latencies: dict[str, deque[float]] = {}
         self._max_samples = max_samples
         self._in_flight = 0
+        # 进程级 token 与成本累计（每次 run 结束时由 API 层记账，含失败请求）
+        self._usage_runs = 0
+        self._prompt_tokens = 0
+        self._completion_tokens = 0
+        self._cost_cny = 0.0
 
     def begin(self) -> None:
         with self._lock:
@@ -51,6 +56,17 @@ class Metrics:
                 self._errors[error_kind] += 1
             samples = self._latencies.setdefault(route, deque(maxlen=self._max_samples))
             samples.append(duration_ms)
+
+    def note_usage(self, prompt_tokens: int, completion_tokens: int, cost_cny: float) -> None:
+        """累计一次 run 的 token 与成本。
+
+        故意**不**按请求成败区分：失败请求同样消耗了 token，排查成本异常时这部分最容易被忽略。
+        """
+        with self._lock:
+            self._usage_runs += 1
+            self._prompt_tokens += int(prompt_tokens or 0)
+            self._completion_tokens += int(completion_tokens or 0)
+            self._cost_cny = round(self._cost_cny + float(cost_cny or 0.0), 6)
 
     def note_error(self, kind: str) -> None:
         """记录一次错误分类结果（缺 Key / 鉴权失败 / 限流 / 网络……）。"""
@@ -70,6 +86,13 @@ class Metrics:
             total = sum(self._requests.values())
             errors = dict(self._errors)
             in_flight = self._in_flight
+            usage = {
+                "runs": self._usage_runs,
+                "prompt_tokens": self._prompt_tokens,
+                "completion_tokens": self._completion_tokens,
+                "total_tokens": self._prompt_tokens + self._completion_tokens,
+                "cost_cny": self._cost_cny,
+            }
         return {
             "uptime_seconds": round(time.time() - self._started_at, 1),
             "requests_total": total,
@@ -77,6 +100,7 @@ class Metrics:
             "requests": requests,
             "latency_ms": latencies,
             "error_kinds": errors,
+            "usage": usage,
         }
 
 

@@ -100,6 +100,17 @@ def _metric_route(path: str) -> str | None:
     return "other"
 
 
+def _note_usage(usage: dict[str, Any]) -> None:
+    """把一次 run 的 token 与成本记入进程指标（无用量时不记）。"""
+    if not usage or not usage.get("calls"):
+        return
+    METRICS.note_usage(
+        usage.get("prompt_tokens", 0),
+        usage.get("completion_tokens", 0),
+        usage.get("cost_cny", 0.0),
+    )
+
+
 def _error_kind(status: int, detail: str) -> str:
     """从分类结果里提炼一个稳定的错误种类，便于在 /metrics 里聚合。
 
@@ -143,10 +154,13 @@ async def metrics():
     },
 )
 async def invoke(task_request: TaskRequest):
+    # usage 用"就地填充"传回：run_agent 的返回类型保持不变，调用方与测试都不受影响
+    usage: dict[str, Any] = {}
     try:
         async with _global_semaphore:
-            result = await run_agent(task_request.task, task_request.session_id)
-        return {"session_id": task_request.session_id, "result": result}
+            result = await run_agent(task_request.task, task_request.session_id, usage_sink=usage)
+        _note_usage(usage)
+        return {"session_id": task_request.session_id, "result": result, "usage": usage}
     except Exception as exc:
         status, detail = classify_error(exc)
         METRICS.note_error(_error_kind(status, detail))
@@ -158,11 +172,17 @@ def _format_sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-async def _send_final_result(agent_task: asyncio.Task, format_sse) -> AsyncIterator[str]:
+async def _send_final_result(
+    agent_task: asyncio.Task, format_sse, usage: dict[str, Any] | None = None
+) -> AsyncIterator[str]:
     """发送 Agent 任务的最终结果或错误 / Send the final result or error."""
     try:
         result = agent_task.result()
-        yield format_sse("done", {"result": result})
+        payload: dict[str, Any] = {"result": result}
+        if usage:
+            payload["usage"] = usage
+            _note_usage(usage)
+        yield format_sse("done", payload)
     except asyncio.CancelledError:
         # 任务被取消，直接抛出让上层处理 / Propagate cancellation to the caller
         raise
@@ -177,6 +197,7 @@ async def _event_generator(
     queue: asyncio.Queue,
     agent_task: asyncio.Task,
     format_sse,
+    usage: dict[str, Any] | None = None,
 ) -> AsyncIterator[str]:
     """从队列读取事件并转换为 SSE / Read queued events and format SSE output."""
     try:
@@ -189,7 +210,7 @@ async def _event_generator(
             yield format_sse(event, data)
 
         # 发送最终结果（成功或错误） / Send the final result or error
-        async for sse in _send_final_result(agent_task, format_sse):
+        async for sse in _send_final_result(agent_task, format_sse, usage):
             yield sse
 
     except asyncio.CancelledError:
@@ -235,6 +256,8 @@ async def stream(task_request: TaskRequest):
         except TimeoutError:
             log_event(f"事件队列已满，丢弃事件: {event}", task_request.session_id)
 
+    usage: dict[str, Any] = {}
+
     async def run_limited():
         """在全局信号量限制下运行 Agent。"""
         async with _global_semaphore:
@@ -242,12 +265,13 @@ async def stream(task_request: TaskRequest):
                 task_request.task,
                 task_request.session_id,
                 on_event=emit,
+                usage_sink=usage,
             )
 
     agent_task = asyncio.create_task(run_limited())
 
     return StreamingResponse(
-        _event_generator(queue, agent_task, _format_sse),
+        _event_generator(queue, agent_task, _format_sse, usage),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

@@ -881,3 +881,61 @@ react-agent eval              32/32（Ollama 语义）· 32/32（确定性）
 真实多轮端到端                轮1 营收 100 万 → 轮2 "那净利润呢" → 净利润 20 万 [S1]
 ruff format/check             All checks passed
 ```
+
+---
+
+### 2026-10-31 · A16 用量与成本回流到事件流
+
+**背景**：`llm_token_usage` 此前只写日志（`log_event`），不进 `on_event` 回调，导致
+OpenAI 接口的 `usage` 恒为 0、`/metrics` 没有成本概念、"这次问答花了多少钱"完全不可见。
+
+**为什么不改 `call_llm` 的返回类型**：它的契约是"返回回答字符串"，
+`context.py` 的压缩、所有测试、可注入的 `llm_call` 都依赖它。改成返回元组要动一大片，
+风险远大于收益。改用 **contextvars**：`call_llm` 拿到网关的 `usage` 就 `record_usage(...)`，
+不知道谁在跑；`run_agent` 用 `meter_run()` 开计量器。协程上下文天然隔离，并发请求各记各的账。
+
+**改动**
+
+| 位置 | 变化 |
+|---|---|
+| `usage.py`（新） | `UsageMeter`（tokens/calls/cost/per_call）+ `estimate_cost` + `format_cost` + `meter_run` |
+| `agent.py` | `run_agent` 变薄包装（计量 + `finally` 汇总），主循环改名 `_run_agent_inner`；每步 emit `llm_token_usage`（本步增量 + 累计 + 累计成本），结束 emit `usage_summary` 并填 `usage_sink` |
+| `api.py` | `/invoke` 响应加 `usage`；SSE `done` 事件加 `usage`；两者都记入 `/metrics` |
+| `openai_compat.py` | 非流式 `usage` 用真实值 + `react_agent.cost_cny`；流式末个 chunk 带 `usage`（`stream_options.include_usage` 约定） |
+| `metrics.py` | 新增 `note_usage`，快照加 `usage`（runs / tokens / cost） |
+| `react_agent_cli.py` | `ask` 打印用量与成本；`doctor` 显示单价与"典型一问"估算 |
+
+`usage_sink` 用**就地填充**而不是改返回值：`run_agent` 的签名对既有调用方保持兼容
+（测试零改动即通过），也覆盖了失败路径——`finally` 里汇总，失败请求同样烧了 token。
+
+**实测**
+
+```text
+POST /invoke
+  usage: {"prompt_tokens": 1565, "completion_tokens": 119, "total_tokens": 1684,
+          "calls": 2, "cost_cny": 0.004082, "cost_display": "¥0.004082", "duration_ms": 5342.8}
+GET /metrics
+  usage: {"runs": 1, "prompt_tokens": 1565, "completion_tokens": 119,
+          "total_tokens": 1684, "cost_cny": 0.004082}
+POST /v1/chat/completions (stream=true)
+  末个 chunk: usage {"prompt_tokens":1576,"completion_tokens":117,"total_tokens":1693}
+              react_agent {"elapsed_ms":2352,"cost_cny":0.004088,"calls":2}
+doctor
+  单价 2.0 / 8.0 元每百万 tokens（输入/输出）；典型一问约 0.006400 元
+```
+
+**单价是估算**：默认取 deepseek-chat 标准价（2 / 8 元每百万），会随官方调价过时，
+已在 `.env.example` 与 README 注明可按 `LLM_PRICE_*_PER_MTOK` 覆盖。
+
+**测试**（`tests/test_usage.py`，16 项）
+
+```text
+计量与成本        累加 / 忽略空 usage / 单价可配 / 非法单价回退 / 小额成本展示
+并发隔离          asyncio.gather 两个任务各记各的账（先各 100/999，交错再记一次）
+嵌套与无计量器    meter_run 可嵌套并恢复；没有计量器时 record_usage 静默忽略
+run_agent 汇总    填 sink、emit llm_token_usage + usage_summary、失败路径仍上报
+接口契约          /invoke 与 /stream 的 done 事件带 usage；_openai_usage 形状标准
+metrics 累计      多次 run 累加；与单次 usage 口径一致
+```
+
+**验证**：RAG 243 passed、Agent **146** passed/1 skipped、真实 MCP 集成 PASSED、ruff 全过。

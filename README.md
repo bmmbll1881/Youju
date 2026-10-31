@@ -34,6 +34,7 @@ react-rag-agent/
     │   ├── config.py             # 配置 + 路径自动推导 + 会话后端选择
     │   ├── budget.py             # 会话预算/历史/锁：memory（默认）/ sqlite / redis
     │   ├── metrics.py            # 进程内运行指标（/metrics）
+    │   ├── usage.py              # token 计量与成本估算（contextvar 归属当前 run）
     │   ├── api.py / agent.py / tools.py / mcp_client.py ...
     │   ├── demo/  docs/  evaluation/  tests/
     │   └── README.md
@@ -119,11 +120,40 @@ curl http://127.0.0.1:8000/metrics
 ```
 
 返回进程内快照：`requests_total`、按路由与状态码分类的计数、延迟分位（p50/p95/p99/max）、
-`in_flight`、`error_kinds`（缺 Key / 鉴权失败 / 限流 / 网络不可达…），以及 `config`
-（MCP 状态、会话后端、并发上限）。
+`in_flight`、`error_kinds`（缺 Key / 鉴权失败 / 限流 / 网络不可达…）、`usage`
+（累计 tokens 与成本），以及 `config`（MCP 状态、会话后端、并发上限）。
 
 两点说明：`/metrics` 自身不计数（避免看指标污染指标）；**多 worker 时指标按进程独立**，
 与 sqlite 会话锁同理——要汇总需要各 worker 各自暴露，或改用 Redis 后端。
+
+## 用量与成本
+
+每次问答的 token 与成本会同时出现在四处，口径一致：
+
+| 位置 | 内容 |
+|---|---|
+| SSE 事件 `/stream` | 每步 `llm_token_usage`（含累计），结束 `usage_summary` |
+| `/invoke` 响应 | `usage`：tokens / calls / `cost_cny` / `cost_display` |
+| `/v1/chat/completions` | 标准 `usage`；末尾 chunk 也带 usage（`stream_options.include_usage` 的约定） |
+| `/metrics` | `usage` 累计（含失败请求——失败同样烧 token） |
+
+实测一次知识库问答：
+
+```json
+{"prompt_tokens": 1565, "completion_tokens": 119, "total_tokens": 1684,
+ "calls": 2, "cost_cny": 0.004082, "cost_display": "¥0.004082", "duration_ms": 5342.8}
+```
+
+单价可配（默认 deepseek-chat 标准价，**会随官方调价过时**）：
+
+```text
+LLM_PRICE_PROMPT_PER_MTOK=2.0      # 输入，元/百万 tokens
+LLM_PRICE_COMPLETION_PER_MTOK=8.0  # 输出，元/百万 tokens
+```
+
+实现要点：用量通过 **contextvar** 归属当前 run，并发请求各记各的账；`call_llm` 的返回类型
+仍是字符串（不破坏既有调用方），计量器跟着协程上下文走；`run_agent` 在 `finally` 里汇总，
+失败请求的成本同样可见。
 
 ## 导入自己的文档
 
@@ -218,6 +248,8 @@ uv run react-agent doctor
 | `RAG_MCP_DATA_DIR` | 自动 = `<仓库根>/data/rag` | 首跑自动创建并 seed |
 | `WORKSPACE` | 自动 = `<仓库根>/workspace` | 文件工具白名单目录 |
 | `MAX_OBSERVATION_CHARS` | `2000` | 单次工具 observation 上限 |
+| `LLM_PRICE_PROMPT_PER_MTOK` | `2.0` | 输入单价（元/百万 tokens），影响 usage.cost_cny |
+| `LLM_PRICE_COMPLETION_PER_MTOK` | `8.0` | 输出单价（元/百万 tokens） |
 | `RAG_MCP_TOOL_TIMEOUT` | `60` | 适配 RAG 内部 LLM 重写 |
 | `RAG_ENABLE_HYBRID_SEARCH` | `true` | 关掉则回退纯 Dense 检索 |
 | `RAG_RETRIEVE_TOP_K` | `6` | 最终证据条数；越大答案越长、引用越多 |
@@ -253,7 +285,7 @@ uv run react-agent eval --json              # 机器可读，便于 CI 比对
 比较——行序与引用编号允许变化（多句合成按要素顺序输出，引用编号随检索排序变化），
 但每条事实必须一字不差、且各带一个引用。这样既不会因排序差异假失败，也不会漏掉真实回归。
 
-当前：确定性嵌入 **32/32**、Ollama 语义嵌入 **32/32**；`packages/agent` **130 passed / 1 skipped**
+当前：确定性嵌入 **32/32**、Ollama 语义嵌入 **32/32**；`packages/agent` **146 passed / 1 skipped**
 （跳过的是需 `RAG_INTEGRATION=1` 的真集成用例），`packages/rag` **243 passed**。
 
 三种会话后端都有单测覆盖：`test_budget.py` / `test_lock.py` 覆盖 Redis 路径，

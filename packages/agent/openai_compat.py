@@ -28,6 +28,7 @@ from agent import run_agent
 from config import LLM_MODEL, MAX_QUEUE_SIZE, SSE_KEEPALIVE_SECONDS
 from errors import classify_error
 from logger import log_event
+from metrics import METRICS
 
 router = APIRouter()
 
@@ -80,8 +81,9 @@ def _chunk_payload(
     delta: dict[str, Any],
     finish_reason: str | None = None,
     extra: dict[str, Any] | None = None,
+    usage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """构造一个 OpenAI 流式 chunk（可携带自定义 extra 字段）。"""
+    """构造一个 OpenAI 流式 chunk（可携带自定义 extra 与顶层 usage）。"""
     payload: dict[str, Any] = {
         "id": response_id,
         "object": _OBJECT_CHUNK,
@@ -95,6 +97,8 @@ def _chunk_payload(
             }
         ],
     }
+    if usage:
+        payload["usage"] = usage
     if extra:
         payload["react_agent"] = extra
     return payload
@@ -134,11 +138,13 @@ async def chat_completions(body: ChatCompletionRequest, request: Request):
     response_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
 
     if not body.stream:
+        usage: dict[str, Any] = {}
         try:
-            answer = await run_agent(task, session_id)
+            answer = await run_agent(task, session_id, usage_sink=usage)
         except Exception as exc:
             status, detail = classify_error(exc)
             return _error_response(status, detail)
+        _record_usage(usage)
         return {
             "id": response_id,
             "object": _OBJECT_FULL,
@@ -151,17 +157,36 @@ async def chat_completions(body: ChatCompletionRequest, request: Request):
                     "finish_reason": "stop",
                 }
             ],
-            "usage": {
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
-                "total_tokens": 0,
-            },
+            "usage": _openai_usage(usage),
+            "react_agent": {"cost_cny": usage.get("cost_cny", 0.0), "calls": usage.get("calls", 0)},
         }
 
     return StreamingResponse(
         _stream_agent(task, session_id, model, created, response_id),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no-cache"},
+    )
+
+
+def _openai_usage(usage: dict[str, Any]) -> dict[str, int]:
+    """把用量快照转成 OpenAI 的 usage 形状。"""
+    prompt = int(usage.get("prompt_tokens", 0) or 0)
+    completion = int(usage.get("completion_tokens", 0) or 0)
+    return {
+        "prompt_tokens": prompt,
+        "completion_tokens": completion,
+        "total_tokens": prompt + completion,
+    }
+
+
+def _record_usage(usage: dict[str, Any]) -> None:
+    """把本次请求的用量记入进程指标。"""
+    if not usage or not usage.get("calls"):
+        return
+    METRICS.note_usage(
+        usage.get("prompt_tokens", 0),
+        usage.get("completion_tokens", 0),
+        usage.get("cost_cny", 0.0),
     )
 
 
@@ -191,7 +216,10 @@ async def _stream_agent(
         except TimeoutError:
             log_event("openai_stream_event_dropped", session_id, event=event_type)
 
-    agent_task = asyncio.create_task(run_agent(task, session_id, on_event=on_event))
+    usage: dict[str, Any] = {}
+    agent_task = asyncio.create_task(
+        run_agent(task, session_id, on_event=on_event, usage_sink=usage)
+    )
 
     try:
         # 首个 chunk 声明 assistant 角色，符合 OpenAI 客户端预期
@@ -239,6 +267,7 @@ async def _stream_agent(
             return
 
         elapsed_ms = int((time.perf_counter() - started_total) * 1000)
+        _record_usage(usage)
         yield _sse(
             _chunk_payload(
                 response_id,
@@ -246,7 +275,14 @@ async def _stream_agent(
                 created,
                 {},
                 finish_reason="stop",
-                extra={"elapsed_ms": elapsed_ms},
+                extra={
+                    "elapsed_ms": elapsed_ms,
+                    "cost_cny": usage.get("cost_cny", 0.0),
+                    "calls": usage.get("calls", 0),
+                },
+                # 末尾 chunk 带 usage 是 OpenAI 在 stream_options.include_usage 下的约定，
+                # 不认识的客户端会忽略这个字段，认识的可直接算成本。
+                usage=_openai_usage(usage),
             )
         )
         yield "data: [DONE]\n\n"
@@ -285,6 +321,7 @@ _WEBUI_HTML = """<!DOCTYPE html>
           align-self:flex-start; max-width:92%; font-size:13px; }
   .cite { margin-top:8px; padding-top:8px; border-top:1px dashed #d7dbe0; color:#57606a;
           font-size:12px; }
+  .usage { margin-top:6px; color:#8b949e; font-size:11px; }
   form { max-width:820px; margin:0 auto 24px; padding:0 18px; display:flex; gap:10px; }
   textarea { flex:1; height:64px; padding:10px; border:1px solid #d0d7de; border-radius:8px;
              font-family:inherit; font-size:14px; resize:vertical; }
@@ -378,6 +415,15 @@ document.getElementById('f').onsubmit = async (e) => {
           c.textContent = '知识库：' + (ra.knowledge_base||'') + ' · 状态：' + (ra.status||'')
             + ' · 引用：' + ra.citations.join(',') + (ra.run_id ? ' · run_id：' + ra.run_id : '');
           bot.appendChild(c);
+        }
+        // 末个 chunk 带本轮的 token 与成本，让用户对"花多少钱"有直观感受
+        if (obj.usage) {
+          const u = document.createElement('div');
+          u.className = 'usage';
+          const cost = (ra && typeof ra.cost_cny === 'number') ? ' · 成本 ¥' + ra.cost_cny.toFixed(6) : '';
+          u.textContent = '用量 ' + obj.usage.prompt_tokens + ' + ' + obj.usage.completion_tokens
+            + ' = ' + obj.usage.total_tokens + ' tokens' + cost;
+          bot.appendChild(u);
         }
       }
     }

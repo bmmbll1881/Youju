@@ -213,7 +213,7 @@ The local load test uses scripted replies and an in-memory budget; it does not m
 在 `packages/agent` 下执行（venv 由仓库根的 `uv sync` 统一创建）：
 
 ```powershell
-uv run pytest -q                                          # 130 passed / 1 skipped
+uv run pytest -q                                          # 146 passed / 1 skipped
 $env:RAG_INTEGRATION='1'; uv run pytest -q -k real_mcp    # 真实 MCP 子进程（不跳过的完整跑法）
 uv run pytest --cov=. --cov-report=term-missing --cov-fail-under=80
 uv run ruff check .                                       # 零告警

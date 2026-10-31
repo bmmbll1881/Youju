@@ -20,7 +20,9 @@
       "question": "2025年第三季度营业收入和净利润是多少？",
       "expected_route": "success",
       "expected_answer": "2025年第三季度营业收入为100万元，净利润为20万元。 [S1]",
-      "expected_citations": ["S1"],
+      "expected_citations": [
+        "S1"
+      ],
       "agent_task": "根据财务报告回答：2025年第三季度营业收入和净利润分别是多少？"
     },
     {
@@ -38,7 +40,9 @@
       "question": "合同是否约定提前终止时需要承担违约责任？",
       "expected_route": "success",
       "expected_answer": "任一方提前终止合同，应按照合同约定承担违约责任。 [S1]",
-      "expected_citations": ["S1"],
+      "expected_citations": [
+        "S1"
+      ],
       "agent_task": "查询合同是否约定提前终止时需要承担违约责任。"
     },
     {
@@ -47,7 +51,9 @@
       "question": "合同是否约定提前终止后的具体赔偿金额？",
       "expected_route": "success",
       "expected_answer": "合同未约定提前终止后的具体赔偿金额。 [S1]",
-      "expected_citations": ["S1"]
+      "expected_citations": [
+        "S1"
+      ]
     },
     {
       "id": "contract_renewal_trap",
@@ -55,7 +61,9 @@
       "question": "合同是否规定自动续约期限？",
       "expected_route": "success",
       "expected_answer": "合同未约定自动续约期限。 [S1]",
-      "expected_citations": ["S1"],
+      "expected_citations": [
+        "S1"
+      ],
       "agent_task": "合同是否规定了自动续约期限？",
       "note": "陷阱用例：route=success 但答案是否定事实（未约定），不能当成肯定回答"
     },
@@ -78,6 +86,215 @@
       "expected_failure_type": "insufficient_coverage",
       "agent_task": "合同约定的违约金比例是多少？",
       "note": "拒答正例：文档只写了'未约定具体赔偿金额'，任何具体比例都属于编造"
+    },
+    {
+      "id": "finance_gross_margin",
+      "knowledge_base": "financial_report",
+      "question": "2025年第三季度毛利率是多少？",
+      "expected_route": "success",
+      "expected_answer": "2025年第三季度毛利率为35%。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：2025年第三季度毛利率是多少？"
+    },
+    {
+      "id": "finance_rnd_expense",
+      "knowledge_base": "financial_report",
+      "question": "2025年第三季度研发费用是多少？",
+      "expected_route": "success",
+      "expected_answer": "2025年第三季度研发费用为8万元。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：2025年第三季度研发费用是多少？"
+    },
+    {
+      "id": "finance_operating_cashflow",
+      "knowledge_base": "financial_report",
+      "question": "2025年第三季度经营活动现金流净额是多少？",
+      "expected_route": "success",
+      "expected_answer": "2025年第三季度经营活动现金流净额为15万元。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：2025年第三季度经营活动现金流净额是多少？"
+    },
+    {
+      "id": "finance_receivable_balance",
+      "knowledge_base": "financial_report",
+      "question": "公司应收账款余额是多少？",
+      "expected_route": "success",
+      "expected_answer": "截至2025年9月30日，公司应收账款余额为30万元。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：公司应收账款余额是多少？"
+    },
+    {
+      "id": "finance_sales_expense",
+      "knowledge_base": "financial_report",
+      "question": "2025年第三季度销售费用是多少？",
+      "expected_route": "success",
+      "expected_answer": "2025年第三季度销售费用为12万元。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：2025年第三季度销售费用是多少？"
+    },
+    {
+      "id": "finance_prior_year_revenue",
+      "knowledge_base": "financial_report",
+      "question": "2024年年度营业收入是多少？",
+      "expected_route": "success",
+      "expected_answer": "2024年年度营业收入为320万元。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：2024年年度营业收入是多少？"
+    },
+    {
+      "id": "finance_customer_concentration",
+      "knowledge_base": "financial_report",
+      "question": "前五大客户收入占比是多少？",
+      "expected_route": "success",
+      "expected_answer": "公司前五大客户收入占比约为60%。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：前五大客户收入占比是多少？"
+    },
+    {
+      "id": "finance_inventory_days",
+      "knowledge_base": "financial_report",
+      "question": "2025年第三季度存货周转天数为多少天？",
+      "expected_route": "success",
+      "expected_answer": "2025年第三季度存货周转天数为45天。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：2025年第三季度存货周转天数为多少天？"
+    },
+    {
+      "id": "contract_first_payment",
+      "knowledge_base": "contract",
+      "question": "首期款项金额是多少？",
+      "expected_route": "success",
+      "expected_answer": "甲方应在合同签署后五个工作日内支付首期款项人民币50万元。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：首期款项金额是多少？"
+    },
+    {
+      "id": "contract_delivery_deadline",
+      "knowledge_base": "contract",
+      "question": "乙方应在什么时间前完成交付？",
+      "expected_route": "success",
+      "expected_answer": "乙方应在2026年3月31日前完成交付。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：乙方应在什么时间前完成交付？"
+    },
+    {
+      "id": "contract_confidentiality_term",
+      "knowledge_base": "contract",
+      "question": "保密义务在合同终止后继续有效多久？",
+      "expected_route": "success",
+      "expected_answer": "保密义务在合同终止后继续有效三年。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：保密义务在合同终止后继续有效多久？"
+    },
+    {
+      "id": "contract_arbitration",
+      "knowledge_base": "contract",
+      "question": "争议由哪家仲裁委员会受理？",
+      "expected_route": "success",
+      "expected_answer": "因本合同产生的争议提交上海仲裁委员会仲裁。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：合同争议提交哪里仲裁？"
+    },
+    {
+      "id": "contract_force_majeure",
+      "knowledge_base": "contract",
+      "question": "不可抗力持续超过三十日会怎样？",
+      "expected_route": "success",
+      "expected_answer": "不可抗力事件持续超过三十日，任何一方有权解除合同。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：不可抗力持续超过三十日会怎样？"
+    },
+    {
+      "id": "contract_ip_ownership",
+      "knowledge_base": "contract",
+      "question": "知识产权归谁所有？",
+      "expected_route": "success",
+      "expected_answer": "本合同项下产生的知识产权归甲方所有。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：知识产权归谁所有？"
+    },
+    {
+      "id": "contract_term",
+      "knowledge_base": "contract",
+      "question": "合同有效期到什么时候？",
+      "expected_route": "success",
+      "expected_answer": "本合同有效期自2025年1月1日起至2027年12月31日止。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：合同有效期到什么时候？"
+    },
+    {
+      "id": "contract_progress_report",
+      "knowledge_base": "contract",
+      "question": "乙方应按什么频率提交进展报告？",
+      "expected_route": "success",
+      "expected_answer": "乙方应按季度提交项目进展报告。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：乙方应按什么频率提交进展报告？"
+    },
+    {
+      "id": "contract_assignment",
+      "knowledge_base": "contract",
+      "question": "合同项下权利义务的转让条件是什么？",
+      "expected_route": "success",
+      "expected_answer": "未经对方书面同意，任何一方不得转让本合同项下的权利义务。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据合同回答：合同项下权利义务的转让条件是什么？"
+    },
+    {
+      "id": "contract_copies",
+      "knowledge_base": "contract",
+      "question": "合同一式几份？",
+      "expected_route": "success",
+      "expected_answer": "本合同一式两份，双方各执一份。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：合同一式几份？"
+    },
+    {
+      "id": "finance_missing_quarter",
+      "knowledge_base": "financial_report",
+      "question": "2024年第一季度营业收入是多少？",
+      "expected_route": "abstain",
+      "expected_answer": null,
+      "expected_citations": [],
+      "expected_failure_type": "insufficient_coverage",
+      "agent_task": "2024年第一季度营业收入是多少？",
+      "note": "文档只有2024年年度数据，缺 Q1 证据 → 时间约束拒答"
     }
   ]
 }

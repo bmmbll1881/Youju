@@ -8,7 +8,7 @@ import unicodedata
 from collections import OrderedDict
 from enum import StrEnum
 from typing import Any, Protocol
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
@@ -75,6 +75,11 @@ class DeterministicEmbeddingClient:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         self.last_backend = self.backend if texts else None
         return await asyncio.to_thread(self._embed_sync, texts)
+
+    def embed_sync(self, texts: list[str]) -> list[list[float]]:
+        """同步入口：供检索降级路径在同一线程内批量重算片段向量。"""
+        self.last_backend = self.backend if texts else None
+        return self._embed_sync(texts)
 
     def _embed_sync(self, texts: list[str]) -> list[list[float]]:
         """按索引记录的算法生成向量，避免新旧索引向量空间混用。"""
@@ -268,7 +273,11 @@ class OllamaEmbeddingClient:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
-        vectors = await asyncio.to_thread(self._embed_remote, texts)
+        try:
+            vectors = await asyncio.to_thread(self._embed_remote, texts)
+        except (URLError, OSError, HTTPError, TimeoutError) as exc:
+            # 归一化成库内统一异常，检索层才能据此触发"降级为确定性向量"
+            raise EmbeddingProviderUnavailable(f"ollama embedding request failed: {exc}") from exc
         if any(len(vector) != self.dim for vector in vectors):
             raise ValueError("Ollama embedding dimension does not match configuration")
         return vectors

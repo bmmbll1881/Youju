@@ -8,7 +8,11 @@ import numpy as np
 from pydantic import BaseModel
 
 from .bm25 import BM25Index
-from .models import embedding_client_for_index
+from .models import (
+    DeterministicEmbeddingClient,
+    EmbeddingProviderUnavailable,
+    embedding_client_for_index,
+)
 from .schemas import IndexStatus, RetrievalHit, RetrievalResult
 
 
@@ -96,12 +100,30 @@ class DenseRetriever:
         version = self.repository.get_index_version(index_id)
         # 查询文本使用原始 query（与索引构建时 embedding 的 chunk.text 对齐）
         client = self.embedding_client_factory(self.settings, version.config)
-        query_vectors = await client.embed([query])
+        degraded = False
+        try:
+            query_vectors = await client.embed([query])
+        except EmbeddingProviderUnavailable:
+            # 远端嵌入（Ollama / 云端）不可用时默认降级：把查询与片段**都**用本地确定性
+            # 向量重算，保证向量空间一致；这只是"能答"，检索质量会下降，因此打标记。
+            if getattr(self.settings, "embedding_fallback", "deterministic") != "deterministic":
+                raise
+            degraded = True
+            dim = (
+                int(version.config.get("embedding_dimensions", 0))
+                or self.settings.embedding_dimensions
+            )
+            deterministic = DeterministicEmbeddingClient(dim)
+            query_vectors = deterministic.embed_sync([query])
         if not query_vectors:
             raise ValueError("query embedding is empty")
         query_vector = query_vectors[0]
 
-        ordered_chunks, dense_scores = self._score_chunks(index_id, query_vector)
+        if degraded:
+            dim = len(query_vector)
+            ordered_chunks, dense_scores = self._degraded_score_chunks(index_id, dim, query_vector)
+        else:
+            ordered_chunks, dense_scores = self._score_chunks(index_id, query_vector)
 
         if top_k is None and options is not None:
             top_k = options.top_k
@@ -117,7 +139,44 @@ class DenseRetriever:
                 self._make_hit(chunk, dense_scores[index], rank, bm25_score=0.0, fused_score=0.0)
                 for rank, (index, chunk) in enumerate(enumerate(ordered_chunks[:top_k]), start=1)
             ]
-        return RetrievalResult(index_version_id=index_id, hits=hits, query=query)
+        return RetrievalResult(
+            index_version_id=index_id,
+            hits=hits,
+            query=query,
+            degraded_embedding=degraded,
+        )
+
+    def _degraded_score_chunks(self, index_id: str, dim: int, query_vector: list[float]):
+        """降级检索：用本地确定性向量重算片段，并按索引版本缓存矩阵。
+
+        与正常路径的唯一差别是向量来源；排序、RRF、rerank 全部复用。
+        """
+        key = f"degraded::{index_id}::{dim}"
+        snapshot = self._cached_snapshot(key)
+        if snapshot is None:
+            chunks = self.repository.load_dense_chunks(index_id)
+            if not chunks:
+                return [], []
+            vectors = DeterministicEmbeddingClient(dim).embed_sync([chunk.text for chunk in chunks])
+            matrix = np.asarray(vectors, dtype=np.float32)
+            norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+            matrix = matrix / np.maximum(norms, 1e-12)
+            bm25 = BM25Index(
+                [chunk.text for chunk in chunks],
+                k1=self.settings.bm25_k1,
+                b=self.settings.bm25_b,
+            )
+            snapshot = _VectorSnapshot(chunks=chunks, matrix=matrix, bm25=bm25)
+            self._remember_snapshot(key, snapshot)
+        return self._score_with_matrix(snapshot, query_vector)
+
+    def _remember_snapshot(self, key: str, snapshot: _VectorSnapshot) -> None:
+        entries = max(1, int(getattr(self.settings, "vector_cache_entries", 2)))
+        with self._snapshot_lock:
+            self._snapshots[key] = snapshot
+            self._snapshots.move_to_end(key)
+            while len(self._snapshots) > entries:
+                self._snapshots.popitem(last=False)
 
     def _score_chunks(self, index_id: str, query_vector: list[float]):
         """返回 (按分数降序的 chunks, 对应的 dense 分数)。

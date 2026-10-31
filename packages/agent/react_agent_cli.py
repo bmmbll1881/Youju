@@ -389,6 +389,65 @@ def _cmd_reindex(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_eval(args: argparse.Namespace) -> int:
+    """用 demo/cases.json 跑一遍端到端评测：路由 + 答案双指标。"""
+    _bootstrap_env()
+    from config import config
+
+    project = config.rag_mcp_project
+    data_dir = config.rag_mcp_data_dir
+    if project is None or data_dir is None:
+        print("[react-agent] 未启用 RAG 或路径推导失败，无法评测")
+        return 2
+
+    cases_path = project / "demo" / "cases.json"
+    manifest_path = data_dir / "runtime_manifest.json"
+    if not cases_path.exists() or not manifest_path.exists():
+        print("[react-agent] 缺少 cases.json 或运行时清单，请先 uv run react-agent serve 初始化")
+        return 2
+
+    from evidence_reflective_rag.config import Settings as RagSettings
+    from evidence_reflective_rag.container import Container
+
+    cases = json.loads(cases_path.read_text(encoding="utf-8"))["cases"]
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if args.filter:
+        cases = [case for case in cases if args.filter in case["id"]]
+
+    settings = RagSettings(data_dir=data_dir)
+    print(
+        f"[react-agent] 评测 {len(cases)} 条 | 嵌入 {settings.embedding_provider} / "
+        f"{settings.embedding_model} / {settings.embedding_dimensions} 维"
+    )
+    container = Container(settings)
+    container.initialize()
+
+    route_ok = answer_ok = 0
+    for case in cases:
+        entry = manifest["knowledge_bases"].get(case["knowledge_base"])
+        if entry is None:
+            print(f"  [skip] {case['id']}：清单里没有知识库 {case['knowledge_base']}")
+            continue
+        run = asyncio.run(container.agent.query(entry["knowledge_base_id"], case["question"]))
+        same_route = run.route.value == case["expected_route"]
+        same_answer = (run.answer or "").strip() == (case["expected_answer"] or "").strip()
+        route_ok += same_route
+        answer_ok += same_answer
+        if same_route and same_answer:
+            if args.verbose:
+                print(f"  [pass] {case['id']}")
+            continue
+        print(f"  [FAIL] {case['id']}")
+        print(f"         route 期待 {case['expected_route']} / 实际 {run.route.value}")
+        if not same_answer:
+            print(f"         answer 期待 {case['expected_answer']}")
+            print(f"                实际 {run.answer}")
+
+    total = len(cases)
+    print(f"路由准确率 {route_ok}/{total} | 答案准确率 {answer_ok}/{total}")
+    return 0 if route_ok == total and answer_ok == total else 1
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     """逐项自检，输出可操作的修复建议。"""
     _bootstrap_env()
@@ -515,6 +574,11 @@ def build_parser() -> argparse.ArgumentParser:
     reindex = sub.add_parser("reindex", help="用当前嵌入配置重建索引（换模型后必做）")
     reindex.add_argument("--kb", default=None, help="只重建指定知识库（别名或名称）")
     reindex.set_defaults(func=_cmd_reindex)
+
+    evaluate = sub.add_parser("eval", help="跑 demo/cases.json 评测（路由 + 答案）")
+    evaluate.add_argument("--filter", default=None, help="只跑 id 含该子串的用例")
+    evaluate.add_argument("--verbose", action="store_true", help="打印每条通过用例")
+    evaluate.set_defaults(func=_cmd_eval)
 
     doctor = sub.add_parser("doctor", help="自检配置与依赖")
     doctor.add_argument("--full", action="store_true", help="额外实测拉起 MCP 子进程")

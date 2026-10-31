@@ -159,6 +159,8 @@ class RetrievalResult(BaseModel):
     index_version_id: str | None = None
     hits: list[RetrievalHit] = Field(default_factory=list)
     query: str = ""
+    #: True 表示远端嵌入不可用、本次检索临时改用本地确定性向量（质量下降但可用）
+    degraded_embedding: bool = False
 
 
 class EvidenceSet(BaseModel):

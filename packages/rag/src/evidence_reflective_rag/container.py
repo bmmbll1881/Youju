@@ -12,6 +12,17 @@ from .rerank import Reranker
 from .retrieval import DenseRetriever
 from .verifier import VerificationService
 
+#: 不同嵌入空间的余弦分布差异很大，阈值必须各自标定：
+#: 语义向量（Ollama/云端）在 0.4–0.9，字符 n-gram 只有 0.05–0.5。
+_DEFAULT_MIN_SCORE = {"deterministic": 0.12, "ollama": 0.20, "openai-compatible": 0.20}
+
+
+def _resolve_min_score(settings) -> float:
+    """显式配置优先；未配置时按嵌入后端取默认阈值。"""
+    if settings.evidence_min_score is not None:
+        return settings.evidence_min_score
+    return _DEFAULT_MIN_SCORE.get(settings.embedding_provider, 0.20)
+
 
 class Container:  # 方便集中导入
     def __init__(self, settings=None):
@@ -34,7 +45,7 @@ class Container:  # 方便集中导入
         self.retriever = DenseRetriever(self.repository, self.settings)
         self.reranker = Reranker(top_n=self.settings.rerank_top_n)
         self.evidence_builder = EvidenceSetBuilder()
-        self.evidence_gate = EvidenceGate(min_score=self.settings.evidence_min_score)
+        self.evidence_gate = EvidenceGate(min_score=_resolve_min_score(self.settings))
         self.answer_generator = ExtractiveAnswerClient(
             max_sentences=self.settings.answer_max_sentences,
             min_score=self.settings.answer_min_score,

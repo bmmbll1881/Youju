@@ -134,9 +134,13 @@ uv run react-agent serve                       # 导入后重启服务加载新�
   不会因为 RRF 量纲（约 1/61）而失效。
 - 证据门控改为取**全部命中中的最高语义分**，避免"关键词命中但语义很弱"的片段排在第一位时误判拒答。
 - 关键词一路没有命中时自动退化为纯 Dense 排序，行为与改造前一致。
-- **值型问题必须有值**：问"比例是多少／地址是什么"时，证据里必须出现数字、地址要素或百分号，
-  否则直接拒答（语义相似只能说明"主题相关"，不能说明"答到了"）；"是否约定…金额"这类是非问句
-  不套用该规则。
+- **值型问题必须有值**：问"比例是多少／地址是什么"时，**最相关的那条**证据里必须出现数字、
+  地址要素或百分号，否则直接拒答（语义相似只能说明"主题相关"，不能说明"答到了"）；
+  "是否约定…金额"这类是非问句不套用该规则。
+- **门控阈值按嵌入后端自适应**：字符 n-gram 的余弦只有 0.05–0.5，语义向量在 0.4–0.9，
+  共用一个绝对值必然误判（实测库外问题在 n-gram 下最高 0.112，故确定性阈值取 0.12）。
+- **嵌入不可用自动降级**：远端（Ollama/云端）取不到向量时，查询与片段一起改用本地确定性向量，
+  本次检索标记 `degraded_embedding` 并写进 trace 与 MCP 返回；质量下降但服务不中断。
 - 关闭方式：`RAG_ENABLE_HYBRID_SEARCH=false`（回退纯 Dense）。
 
 > `RAG_RETRIEVE_TOP_K` 默认 6。注意抽取式生成器会**对每个命中片段各抽一句话拼接**，
@@ -194,6 +198,8 @@ uv run react-agent doctor
 | `RAG_EMBEDDING_DIMENSIONS` | `1024` | 必须与模型一致（0.6b=1024、4b=2560、n-gram=384） |
 | `RAG_EMBEDDING_TIMEOUT_SECONDS` | `120` | Ollama 首次加载模型约 85s |
 | `RAG_ENABLE_VECTOR_CACHE` | `true` | 按索引版本缓存向量矩阵，避免每次查询重读全表 |
+| `RAG_EMBEDDING_FALLBACK` | `deterministic` | 远端嵌入不可用时自动降级为本地向量（`error` 则直接报错） |
+| `RAG_EVIDENCE_MIN_SCORE` | 按后端自适应 | 确定性 0.12 / 语义 0.20；两种向量空间量纲不同，不能共用一个阈值 |
 
 ## 测试与静态检查
 
@@ -205,8 +211,15 @@ uv run pytest -q               # 建议分别在 packages/agent 与 packages/rag
 cd packages/agent; $env:RAG_INTEGRATION='1'; uv run pytest tests/test_mcp_bridge.py -k integration
 ```
 
-当前基线：`packages/agent` **112 passed / 1 skipped**（跳过的是需要 `RAG_INTEGRATION=1` 的真集成用例，
-不打开开关不执行），`packages/rag` **144 passed**。
+质量基线（**26 条端到端用例**，路由 + 答案双指标）：
+
+```text
+uv run react-agent eval                 # 全部用例
+uv run react-agent eval --filter finance --verbose
+```
+
+当前：确定性嵌入 **26/26**、Ollama 语义嵌入 **26/26**；`packages/agent` **117 passed / 1 skipped**
+（跳过的是需 `RAG_INTEGRATION=1` 的真集成用例），`packages/rag` **207 passed**。
 
 三种会话后端都有单测覆盖：`test_budget.py` / `test_lock.py` 覆盖 Redis 路径，
 `test_memory_budget.py` 覆盖内存路径，`test_sqlite_budget.py` 覆盖 SQLite 路径（跨实例持久化）。

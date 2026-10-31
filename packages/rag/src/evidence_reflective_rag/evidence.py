@@ -102,12 +102,14 @@ class EvidenceGate:
                 )
 
             # 值型问题（"比例是多少""地址是什么"）必须有值：语义相似度只能说明"主题相关"，
-            # 不能说明"答到了"。缺值时交给反思/拒答，而不是拿一句相关但不对题的话充答案。
+            # 不能说明"答到了"。判据只看**最相关的那一条**——语料里别的段落有数字，
+            # 不能替当前问题背书（否则新增一条带金额的条款会让所有值型拒答失效）。
+            top_text = _normalize_temporal_text(hits[0].text)
             if (
                 self.enable_value_check
                 and not _YES_NO.search(question)
                 and _VALUE_SEEKING.search(question)
-                and not _VALUE_TOKEN.search(evidence_text)
+                and not _VALUE_TOKEN.search(top_text)
             ):
                 return EvidenceDecision(
                     decision=EvidenceDecisionType.RETRY,

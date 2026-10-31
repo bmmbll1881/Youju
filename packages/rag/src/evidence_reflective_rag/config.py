@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     # 向量缓存：同一文本不重复计费（键含后端与模型，切换模型不会命中旧向量）
     enable_embedding_cache: bool = True
     embedding_cache_size: int = Field(default=1024, ge=0)
+    # 远端嵌入不可用时的策略：
+    # - "deterministic"（默认）：临时用本地字符 n-gram 向量把查询与片段一起重算，系统继续可用；
+    # - "error"：直接报错，避免在不知情的情况下用降级质量作答。
+    embedding_fallback: str = "deterministic"
     retrieve_top_k: int = Field(default=6, ge=1)
     rrf_k: int = Field(default=60, ge=1)
     # 混合检索：Dense 向量 + BM25 关键词两路召回，用 RRF 融合。
@@ -53,7 +57,9 @@ class Settings(BaseSettings):
     # BM25 参数
     bm25_k1: float = Field(default=1.5, gt=0)
     bm25_b: float = Field(default=0.75, ge=0, le=1)
-    evidence_min_score: float = Field(default=0.20, ge=0.0, le=1.0)
+    # 证据门控阈值。None = 按嵌入后端自动选择（见 container._resolve_min_score）：
+    # 语义向量的余弦普遍在 0.4–0.9，字符 n-gram 只有 0.05–0.5，用同一个绝对值会误判。
+    evidence_min_score: float | None = Field(default=None, ge=0.0, le=1.0)
     # 重排：在 RRF 融合后按 dense/keyword/coverage/temporal 四路信号再排一次
     enable_rerank: bool = True
     rerank_top_n: int = Field(default=20, ge=1)

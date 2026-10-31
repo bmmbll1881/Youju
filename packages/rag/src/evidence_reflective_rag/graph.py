@@ -79,6 +79,7 @@ def build_rag_graph(components, checkpointer=None):
                 "query": result.query,
                 "hit_count": len(result.hits),
                 "reranked": reranked,
+                "degraded_embedding": result.degraded_embedding,
                 "hits": [
                     {
                         "chunk_id": hit.chunk_id,

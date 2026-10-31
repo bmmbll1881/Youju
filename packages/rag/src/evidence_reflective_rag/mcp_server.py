@@ -208,9 +208,15 @@ def _shape_result(run: Run, knowledge_base: str) -> dict[str, Any]:
                 }
             )
 
+    degraded = any(
+        trace.payload.get("degraded_embedding") if isinstance(trace.payload, dict) else False
+        for trace in traces
+        if trace.stage == "retrieval"
+    )
     report = container.repository.get_failure_report(run.id)
     return {
         "status": status,
+        "degraded_embedding": degraded,
         "knowledge_base": knowledge_base,
         "knowledge_base_id": run.knowledge_base_id,
         "answer": run.answer if status == "success" else None,

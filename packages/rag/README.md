@@ -26,7 +26,7 @@ cd packages/rag
 uv run python -m demo.run_demo
 ```
 
-命令会在临时数据目录中创建 SQLite 数据库、导入两份 Markdown 文档、构建索引并运行 `demo/cases.json` 中的全部用例（当前 7 条）。输出包含答案、路由、Run ID、Trace 和失败报告。临时数据会在命令结束时清理。
+命令会在临时数据目录中创建 SQLite 数据库、导入两份 Markdown 文档、构建索引并运行 `demo/cases.json` 中的全部用例（当前 **26 条**：财务指标 9 条、合同条款 9 条，含成功与拒答）。输出包含答案、路由、Run ID、Trace 和失败报告。临时数据会在命令结束时清理。
 
 `demo/cases.json` 是演示与测试数据的单一来源：文档定义、问题、预期路由与预期答案都在这里，`demo/seed_demo.py`、`demo/run_demo.py`、`tests/test_demo.py` 以及 Agent 仓库的联调 Demo 和集成测试都读这一份，改数据只改一处。
 
@@ -168,6 +168,9 @@ RRF（`score = Σ 1/(rrf_k + rank)`，默认 `rrf_k=60`）融合排序。
 - 嵌入后端四选一：`ollama`（默认，qwen3-embedding:0.6b/4b）、`openai-compatible`、`deterministic`、以及通过 Ollama 暴露的本地模型。换模型必须重建索引（`react-agent reindex`），向量空间不同不可混用。
 - `DeterministicEmbeddingClient` 使用带符号字符 n-gram 哈希，支持相同数据和配置下稳定复现，也能利用字符重合检索本 Demo 的短文本。它不是语义模型，无法可靠处理真正的语义改写（实测改写查询命中率 1/3，qwen 为 3/3）。
 - 检索按索引版本缓存向量矩阵与 BM25 索引：20k 片段实测 9.8s（每次重读全表）降到 127ms。
+- 门控阈值按嵌入后端自适应（确定性 0.12 / 语义 0.20）：两种空间的余弦量级不同，共用一个阈值必然误判。
+- 远端嵌入不可用时自动降级为本地确定性向量，结果带 `degraded_embedding` 标记（`RAG_EMBEDDING_FALLBACK=error` 可关闭）。
+- 端到端评测：`uv run react-agent eval`（26 条用例，路由与答案双指标，两种嵌入均 26/26）。
 - 年份和季度会在 Evidence Gate 检查；时间证据不匹配时重试并最终拒答。这个 Demo 故意用 2027 年查询匹配只有 2025 年内容的财务文档，展示时间约束检查，不把拒答计作无答案检索质量的唯一证据。
 - 默认答案生成器是抽取式生成器，从命中的 Chunk 取首句并添加 `[S1]` 等引用。
 - Verifier 使用引用、词组覆盖、数字和时间规则检查，不等于 NLI 或人工事实审核。

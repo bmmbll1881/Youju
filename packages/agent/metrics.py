@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections import Counter, deque
@@ -41,6 +42,13 @@ class Metrics:
         self._prompt_tokens = 0
         self._completion_tokens = 0
         self._cost_cny = 0.0
+        # 知识库侧结果：路由分布、失败类型、拒答原因。
+        # RAG 服务在另一个进程里，它的 trace 这里看不到；Agent 拿到的
+        # status / failure_type / reason 就是最省事的观测口径。
+        self._knowledge_queries = 0
+        self._knowledge_status: Counter[str] = Counter()
+        self._knowledge_failure: Counter[str] = Counter()
+        self._knowledge_reasons: Counter[str] = Counter()
 
     def begin(self) -> None:
         with self._lock:
@@ -73,6 +81,27 @@ class Metrics:
         with self._lock:
             self._errors[kind] += 1
 
+    def note_knowledge(
+        self,
+        status: str,
+        failure_type: str | None = None,
+        reason: str | None = None,
+    ) -> None:
+        """记录一次知识库查询的结果。
+
+        关注点是**拒答**：只看 HTTP 200 看不出"答了还是拒了"，
+        而拒答原因正是回答质量问题的那一半（缺哪条证据、哪个时间对不上）。
+        """
+        with self._lock:
+            self._knowledge_queries += 1
+            self._knowledge_status[status or "unknown"] += 1
+            if failure_type:
+                self._knowledge_failure[failure_type] += 1
+            if reason:
+                # 原因里带具体数字（"缺 2024年第一季度的证据"），按结构归一，
+                # 免得基数随语料无限增长
+                self._knowledge_reasons[_reason_bucket(reason)] += 1
+
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             requests = [
@@ -93,6 +122,16 @@ class Metrics:
                 "total_tokens": self._prompt_tokens + self._completion_tokens,
                 "cost_cny": self._cost_cny,
             }
+            knowledge = {
+                "queries": self._knowledge_queries,
+                "by_status": dict(sorted(self._knowledge_status.items())),
+                "by_failure_type": dict(sorted(self._knowledge_failure.items())),
+                "by_reason": dict(
+                    sorted(self._knowledge_reasons.items(), key=lambda item: -item[1])[
+                        :_REASON_KEEP
+                    ]
+                ),
+            }
         return {
             "uptime_seconds": round(time.time() - self._started_at, 1),
             "requests_total": total,
@@ -100,8 +139,20 @@ class Metrics:
             "requests": requests,
             "latency_ms": latencies,
             "error_kinds": errors,
+            "knowledge": knowledge,
             "usage": usage,
         }
+
+
+#: 拒答原因保留前 N 条
+_REASON_KEEP = 15
+
+
+def _reason_bucket(reason: str) -> str:
+    """把具体原因归一成稳定的键：数字换成 #，保留判断结构。"""
+    text = re.sub(r"[0-9]+(?:\.[0-9]+)?", "#", reason or "")
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:120] or "unknown"
 
 
 def _method_bucket(status_code: int) -> str:

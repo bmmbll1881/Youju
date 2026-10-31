@@ -124,6 +124,12 @@ curl http://127.0.0.1:8000/metrics
 `in_flight`、`error_kinds`（缺 Key / 鉴权失败 / 限流 / 网络不可达…）、`usage`
 （累计 tokens 与成本），以及 `config`（MCP 状态、会话后端、并发上限）。
 
+还有一段 `knowledge`：知识库侧的结果分布（`by_status` 答了还是拒了、
+`by_failure_type` 失败类型、`by_reason` 拒答原因归一后的 Top N）。
+HTTP 200 只说明"服务正常"，看不出**答了还是拒了**——而拒答原因正是回答质量的那一半
+（缺哪条证据、哪个时间对不上）。RAG 服务在另一个进程里，它的 trace 这里看不到，
+Agent 拿到的 `status` / `failure_type` / `reason` 就是最省事的观测口径。
+
 两点说明：`/metrics` 自身不计数（避免看指标污染指标）；**多 worker 时指标按进程独立**，
 与 sqlite 会话锁同理——要汇总需要各 worker 各自暴露，或改用 Redis 后端。
 

@@ -23,6 +23,7 @@ from config import (
 )
 from context import compress_conversation, should_compress
 from logger import log_event
+from metrics import METRICS
 from parser import parse_response
 from prompts import build_system_prompt
 from tool_dispatch import constraint_for, execute_tool_async, format_observation
@@ -420,6 +421,13 @@ async def _execute_action(
     await emit("tool_call", {"tool_name": tool_name, "tool_input": tool_input})
     await emit("tool_output", {"output": observation, "duration_ms": _elapsed_ms(started_at)})
     if isinstance(raw_output, dict) and "status" in raw_output:
+        # 知识库侧结果进指标：只看 HTTP 200 看不出"答了还是拒了"，
+        # 拒答原因更是回答质量问题的那一半
+        METRICS.note_knowledge(
+            status=str(raw_output.get("status") or ""),
+            failure_type=raw_output.get("failure_type"),
+            reason=raw_output.get("reason"),
+        )
         await emit(
             "knowledge_result",
             {

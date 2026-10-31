@@ -21,7 +21,7 @@
 | 2 | P1 | **拒答原因无法回归**：`cases.json` 没有「期望的具体失败原因」字段，拒答用例只断言 `failure_type`，原因写错也测不出来 | `demo/cases.py`、`test_demo.py` | 待修 |
 | 3 | P1 | **死配置**：`Settings.enable_memory` 无任何消费方（旧项目遗留），只被一条测试断言存在 | `config.py:98` | 已修（阶段三） |
 | 4 | P1 | **文档与现状矛盾**：README 的「已知边界（P2 待办）」仍写着「usage 的 token 目前恒为 0」「真实语义嵌入未默认启用」「抽取式生成器对每个命中片段各抽一句话」——这三条分别已在 A16 / A12 / A14 修掉 | `README.md` 「已知边界」段 | 待修 |
-| 5 | P2 | **可观测性缺口**：`/metrics` 只统计 Agent 自身 HTTP 路由，RAG 侧的路由分布（success/abstain/verification_failed）与拒答原因没有指标 | `agent/metrics.py` | 待评估 |
+| 5 | P2 | **可观测性缺口**：`/metrics` 只统计 Agent 自身 HTTP 路由，RAG 侧的路由分布（success/abstain/verification_failed）与拒答原因没有指标 | `agent/metrics.py` | 已修（阶段四） |
 | 6 | P2 | **序列问句无执行器**：「第一季度到第四季度是连续增长吗」这类趋势问句目前明确拒答 | `delta.py` 只支持两点比较 | 已知边界 |
 
 ### 阶段进度
@@ -29,7 +29,40 @@
 - [x] 阶段一：建立进度记录文件（本文），把审计结论固化成可追踪的表 —— 提交 `d77fb14`
 - [x] 阶段二：失败原因贯通（#1）—— 见下节
 - [x] 阶段三：回归护栏与清理（#2 #3）—— 见下节
-- [ ] 阶段四：收口验证（全量测试 + 评测 + 端到端），补齐本文与 README
+- [x] 阶段四：可观测性补齐（#5）+ 收口验证 —— 见下节
+
+### 阶段四：可观测性补齐（#5）与收口
+
+**#5 `/metrics` 看不到知识库侧的结果**：之前只统计 Agent 自身的 HTTP 路由，
+"答了还是拒了""为什么拒"完全不可见——HTTP 200 只说明服务活着。
+现在 Agent 在处理 `knowledge_result` 时把 `status` / `failure_type` / `reason`
+记进指标，`/metrics` 增加 `knowledge` 段：
+
+```json
+"knowledge": {
+  "queries": 12,
+  "by_status": {"success": 9, "abstain": 3},
+  "by_failure_type": {"insufficient_coverage": 3},
+  "by_reason": {"requested time constraints are missing from the retrieved evidence: #, Q#": 2}
+}
+```
+
+原因里的数字被归一成 `#`（`_reason_bucket`），否则基数会随语料无限增长。
+RAG 服务在另一个进程里，它的 trace 这里看不到——Agent 手里的这三个字段
+是最省事、也足够用的观测口径。
+
+**涉及文件**：`agent/metrics.py`（新增 `note_knowledge` 与 `knowledge` 段）、
+`agent/agent.py`（知识库结果入指标）、`README.md`（`/metrics` 说明）。
+
+**收口验证**：`packages/rag` 424+ passed、`packages/agent` 161 passed / 1 skipped、
+`react-agent eval` 48/48（路由 / 答案 / 引用 / 原因 四项全对）、ruff check + format 全过、
+端到端 HTTP 与 CLI 均验证过（新原因字段随事件与响应透出）。
+
+**遗留（下一轮候选）**：
+- 序列 / 趋势问句（"第一到第四季度是连续增长吗"）仍无执行器，明确拒答（#6）；
+- 拒答原因的**中文表述**：现在的原因文本是英文（内部诊断口径），面向用户的转述由
+  Agent 的提示词负责，中文化可以放到 RAG 侧做一层映射；
+- `/metrics` 仍是进程内指标，多 worker 需要外部汇总（同 sqlite 会话锁的约束）。
 
 ### 阶段三：回归护栏与清理（#2 #3）
 

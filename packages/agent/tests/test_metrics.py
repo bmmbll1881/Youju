@@ -99,3 +99,28 @@ def test_metrics_endpoint_reports_config_and_skips_itself():
     # /metrics 自身不计数，否则每看一次就污染一次
     assert second["requests_total"] == snapshot["requests_total"]
     assert all(row["route"] != "/metrics" for row in second["requests"])
+
+
+def test_knowledge_outcomes_are_counted_with_normalised_reasons():
+    """知识库侧结果进指标：路由分布、失败类型、拒答原因。"""
+    metrics = Metrics()
+    metrics.note_knowledge("success")
+    metrics.note_knowledge(
+        "abstain",
+        failure_type="insufficient_coverage",
+        reason="requested time constraints are missing from the retrieved evidence: 2024, Q1",
+    )
+    metrics.note_knowledge(
+        "abstain",
+        failure_type="insufficient_coverage",
+        reason="requested time constraints are missing from the retrieved evidence: 2025, Q2",
+    )
+
+    snapshot = metrics.snapshot()
+    knowledge = snapshot["knowledge"]
+    assert knowledge["queries"] == 3
+    assert knowledge["by_status"] == {"abstain": 2, "success": 1}
+    assert knowledge["by_failure_type"] == {"insufficient_coverage": 2}
+    # 原因里的数字被归一（#），否则基数会随语料无限增长
+    assert len(knowledge["by_reason"]) == 1
+    assert "#" in next(iter(knowledge["by_reason"]))

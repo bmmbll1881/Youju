@@ -60,6 +60,8 @@ class Settings(BaseSettings):
     # 证据门控阈值。None = 按嵌入后端自动选择（见 container._resolve_min_score）：
     # 语义向量的余弦普遍在 0.4–0.9，字符 n-gram 只有 0.05–0.5，用同一个绝对值会误判。
     evidence_min_score: float | None = Field(default=None, ge=0.0, le=1.0)
+    # Top-1 与其余候选的平均分差下限；None = 按后端自适应（见 container）。
+    evidence_min_margin: float | None = Field(default=None, ge=0.0, le=1.0)
     # 重排：在 RRF 融合后按 dense/keyword/coverage/temporal 四路信号再排一次
     enable_rerank: bool = True
     rerank_top_n: int = Field(default=20, ge=1)

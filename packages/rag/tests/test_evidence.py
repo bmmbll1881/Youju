@@ -95,12 +95,17 @@ def test_gate_rejects_invalid_configuration():
         EvidenceGate(min_hits=0)
 
 
-def test_gate_uses_best_dense_score_across_hits():
-    """混合检索下 rank 1 可能是关键词命中、语义较弱；门控应看全部命中里的最高语义分。"""
+def test_gate_judges_the_rank_one_evidence_only():
+    """门控看的是即将交给生成的第一条证据。
+
+    早期版本取"全部命中的最高分"，会被语料里某条无关但字面重合的片段抬高，
+    使库外问题也能蒙过门控；现在只看 rank 1。
+    """
     hits = [_hit("chk_kw", 0.10, 1), _hit("chk_sem", 0.80, 2)]
     decision = EvidenceGate(min_score=0.5).evaluate(_evidence(hits))
-    assert decision.decision is EvidenceDecisionType.ANSWER
-    assert decision.confidence == pytest.approx(0.8)
+    assert decision.decision is EvidenceDecisionType.RETRY
+    assert decision.confidence == pytest.approx(0.10)
+    assert "below threshold" in decision.reason
 
 
 def test_gate_still_retries_when_all_hits_are_weak():
@@ -150,3 +155,28 @@ def test_gate_value_check_can_be_disabled():
     decision = gate.evaluate(_evidence([hit]), question="合同约定的违约金比例是多少？")
 
     assert decision.decision is EvidenceDecisionType.ANSWER
+
+
+def test_gate_retries_when_top_evidence_does_not_stand_out():
+    """Top-1 与其余候选几乎并列时（"都沾边但都不对题"），应交给反思/拒答。"""
+    hits = [_hit("chk_a", 0.60, 1), _hit("chk_b", 0.58, 2), _hit("chk_c", 0.57, 3)]
+    decision = EvidenceGate(min_score=0.2, min_margin=0.14).evaluate(_evidence(hits))
+    assert decision.decision is EvidenceDecisionType.RETRY
+    assert "margin" in decision.reason
+
+
+def test_gate_accepts_when_top_evidence_clearly_leads():
+    hits = [_hit("chk_a", 0.80, 1), _hit("chk_b", 0.45, 2), _hit("chk_c", 0.40, 3)]
+    decision = EvidenceGate(min_score=0.2, min_margin=0.14).evaluate(_evidence(hits))
+    assert decision.decision is EvidenceDecisionType.ANSWER
+
+
+def test_gate_margin_check_can_be_disabled():
+    hits = [_hit("chk_a", 0.60, 1), _hit("chk_b", 0.58, 2)]
+    decision = EvidenceGate(min_score=0.2, min_margin=0.0).evaluate(_evidence(hits))
+    assert decision.decision is EvidenceDecisionType.ANSWER
+
+
+def test_gate_rejects_invalid_margin():
+    with pytest.raises(ValueError, match="min_margin"):
+        EvidenceGate(min_margin=1.5)

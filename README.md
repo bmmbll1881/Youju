@@ -200,6 +200,7 @@ uv run react-agent doctor
 | `RAG_ENABLE_VECTOR_CACHE` | `true` | 按索引版本缓存向量矩阵，避免每次查询重读全表 |
 | `RAG_EMBEDDING_FALLBACK` | `deterministic` | 远端嵌入不可用时自动降级为本地向量（`error` 则直接报错） |
 | `RAG_EVIDENCE_MIN_SCORE` | 按后端自适应 | 确定性 0.12 / 语义 0.20；两种向量空间量纲不同，不能共用一个阈值 |
+| `RAG_EVIDENCE_MIN_MARGIN` | 按后端自适应 | Top-1 与其余候选的平均分差下限：确定性 0.06 / 语义 0.14；用于拒绝"都沾边但都不对题" |
 
 ## 测试与静态检查
 

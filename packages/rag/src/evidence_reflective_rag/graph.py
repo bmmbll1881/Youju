@@ -5,6 +5,7 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from .schemas import (
+    EvidenceDecision,
     EvidenceDecisionType,
     RetrievalResult,
     Route,
@@ -148,6 +149,9 @@ def build_rag_graph(components, checkpointer=None):
 
     async def generation(state):
         answer = await components.generator.generate(state["question"], state["evidence"])
+        # 生成器找不到能回答问题的整句时会输出"证据不足。"。这属于拒答，
+        # 不能当成 success 返回（早期版本会把它当作正常答案通过校验）。
+        abstained = not answer or answer.strip().rstrip("。.") == "证据不足"
         _trace(
             repository,
             state["run_id"],
@@ -155,10 +159,24 @@ def build_rag_graph(components, checkpointer=None):
             {
                 "round": state["round"],
                 "answer": answer,
+                "abstained": abstained,
                 "evidence_chunk_ids": state["evidence"].selected_chunk_ids,
             },
         )
+        if abstained:
+            decision = EvidenceDecision(
+                decision=EvidenceDecisionType.RETRY,
+                reason="no retrieved sentence answers the question",
+                missing_facts=[
+                    "the evidence does not contain a sentence that answers the question"
+                ],
+                confidence=state["gate_decision"].confidence if state.get("gate_decision") else 0.0,
+            )
+            return {"answer": None, "gate_decision": decision}
         return {"answer": answer}
+
+    def generation_route(state):
+        return "verification" if state.get("answer") else "finalize"
 
     def verification(state):
         report = components.verifier.verify(state["answer"], state["evidence"])
@@ -241,7 +259,7 @@ def build_rag_graph(components, checkpointer=None):
     graph.add_edge("retrieve", "evidence_gate")
     graph.add_conditional_edges("evidence_gate", gate_route)
     graph.add_conditional_edges("reflection", reflection_route)
-    graph.add_edge("generation", "verification")
+    graph.add_conditional_edges("generation", generation_route)
     graph.add_conditional_edges("verification", verification_route)
     graph.add_edge("finalize", END)
     return graph.compile(checkpointer=checkpointer)

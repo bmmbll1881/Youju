@@ -50,14 +50,18 @@ class EvidenceGate:
         min_score: float = 0.20,
         min_hits: int = 1,
         enable_value_check: bool = True,
+        min_margin: float = 0.0,
     ):
         if not 0.0 <= min_score <= 1.0:
             raise ValueError("min_score must be within [0, 1]")
         if min_hits < 1:
             raise ValueError("min_hits must be at least 1")
+        if not 0.0 <= min_margin <= 1.0:
+            raise ValueError("min_margin must be within [0, 1]")
         self.min_score = min_score
         self.min_hits = min_hits
         self.enable_value_check = enable_value_check
+        self.min_margin = min_margin
 
     def evaluate(
         self,
@@ -79,9 +83,10 @@ class EvidenceGate:
                 confidence=0.0,
             )
 
-        # 混合检索下 Top-1 可能因关键词命中而排在语义更强的片段之前，
-        # 因此门控取**全部命中中的最高语义分**，而不是固定看 rank 1。
-        top_score = max(hit.dense_score for hit in hits)
+        # 门控看的是**即将交给生成的第一条证据**（rerank 之后 rank 1）。
+        # 早期版本取"全部命中的最高分"，会被语料里某条无关但字面重合的片段抬高，
+        # 导致库外问题也能过门控（实测"质保期"类问题 top1 只有 0.11，但别的片段有 0.15）。
+        top_score = hits[0].dense_score
         confidence = min(max(top_score, 0.0), 1.0)
         if question:
             evidence_text = _normalize_temporal_text(" ".join(hit.text for hit in hits))
@@ -128,6 +133,23 @@ class EvidenceGate:
                 missing_facts=["retrieved chunks are not relevant enough for the question"],
                 confidence=confidence,
             )
+        # 分差门槛：Top-1 必须明显好于其余候选。
+        # 语义嵌入下"主题相关但没答到"的问题，Top-1 与其余分数几乎持平
+        # （库外问题实测分差 ≤0.12，正常问题 ≥0.16），这一条能把它们区分开。
+        if self.min_margin > 0 and len(hits) > 1:
+            rest_mean = sum(hit.dense_score for hit in hits[1:]) / (len(hits) - 1)
+            margin = top_score - rest_mean
+            if margin < self.min_margin:
+                return EvidenceDecision(
+                    decision=EvidenceDecisionType.RETRY,
+                    reason=(
+                        f"top evidence margin {margin:.3f} is below {self.min_margin:.3f}; "
+                        "the retrieved chunks are all about equally (ir)relevant"
+                    ),
+                    missing_facts=["no chunk stands out as the answer to this question"],
+                    confidence=confidence,
+                )
+
         if len(hits) < self.min_hits:
             return EvidenceDecision(
                 decision=EvidenceDecisionType.RETRY,

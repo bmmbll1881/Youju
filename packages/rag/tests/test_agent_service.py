@@ -169,3 +169,18 @@ def test_invalid_citation_routes_to_verification_failed(container):
 
 def test_run_detail_returns_404_for_unknown_run(client):
     assert client.get("/v1/runs/run_missing").status_code == 404
+
+
+def test_generator_abstain_routes_to_abstain_not_success(container):
+    """生成器输出"证据不足。"属于拒答，不能当成 success 通过校验。
+
+    早期版本会把它当作普通答案送进 Verifier（abstain 句免校验 → PASS），
+    结果路由是 success 但答案其实是拒答，前端会误以为答出来了。
+    """
+    kb = _prepare_indexed_kb(container, "GeneratorAbstain")
+    agent = _agent(container, _SpyGenerator("证据不足。"))
+
+    run = asyncio.run(agent.query(kb.id, "2025 年第三季度营收是多少？"))
+
+    assert run.route is Route.ABSTAIN
+    assert run.answer is None

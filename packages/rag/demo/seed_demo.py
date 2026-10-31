@@ -87,14 +87,31 @@ def seed_demo(
             return manifest
 
         for key, value in knowledge_bases.items():
-            ready_documents = container.repository.get_ready_documents(value["knowledge_base_id"])
+            kb_id = value["knowledge_base_id"]
+            ready_documents = container.repository.get_ready_documents(kb_id)
             if not ready_documents:
                 raise ValueError(
                     f"demo knowledge base {key!r} has no ready documents; use a clean --data-dir"
                 )
-            index_version_id = asyncio.run(
-                container.ingestion.build_index(value["knowledge_base_id"], activate=True)
-            )
+
+            # 重建前先把**磁盘上的最新文档内容**同步进来：reindex 只按已存储的文档重建，
+            # 改过 demo/documents/*.md 却不重新上传，新增章节永远进不了索引。
+            definition = DOCUMENTS[key]
+            content = (DEMO_DIR / "documents" / definition["filename"]).read_bytes()
+            content_hash = hashlib.sha256(content).hexdigest()
+            if not any(
+                document.filename == definition["filename"]
+                and document.content_sha256 == content_hash
+                for document in ready_documents
+            ):
+                for old_document in ready_documents:
+                    if old_document.filename == definition["filename"]:
+                        container.repository.update_document_status(
+                            old_document.id, DocumentStatus.FAILED
+                        )
+                container.ingestion.accept_upload(kb_id, definition["filename"], content)
+                ready_documents = container.repository.get_ready_documents(kb_id)
+            index_version_id = asyncio.run(container.ingestion.build_index(kb_id, activate=True))
             chunks = container.repository.load_dense_chunks(index_version_id)
             value["document_ids"] = [document.id for document in ready_documents]
             value["document_id"] = ready_documents[0].id

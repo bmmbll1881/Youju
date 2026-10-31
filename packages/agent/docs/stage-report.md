@@ -702,3 +702,49 @@ ruff format/check             All checks passed
 **4. 一个运维坑**：`react-agent reindex` 只会按**已存储的文档内容**重建索引。
 改过 `demo/documents/*.md` 后必须重新 seed（删除 `data/rag` 后跑一次 `seed_demo`），
 否则新增章节不会进索引——本次已重建为 9 + 13 个片段（1024 维语义索引）。
+
+---
+
+### 2026-10-31 · A13 修复三处已知缺陷
+
+**1. 门控分数改看 rank-1（修库外问题误答）**
+
+早期门控取"全部命中里的最高语义分"，会被语料中某条无关但字面重合的片段抬高：
+实测"合同是否约定了质保期？"Top-1 只有 0.112，但别的片段有 0.15 → 蒙过门控。
+改为只看**即将交给生成的第一条证据**（rerank 之后的 rank 1）。确定性路径下 6 条库外问题全部拒答。
+
+**2. 新增分差门槛（修语义路径的"都沾边但都不对题"）**
+
+语义嵌入下 cosine 普遍 0.4–0.9，绝对阈值挡不住"主题相关但没答到"。量出来的数据：
+
+| 类别 | Top-1 | Top1−其余均值 |
+|---|---|---|
+| 库外问题（6 条） | 0.37–0.56 | **0.02–0.12** |
+| 正常用例（26 条中最低 6 条） | 0.62–0.80 | **0.17–0.39** |
+
+于是加第二道门槛：`Top1 − mean(其余) ≥ min_margin`，按后端自适应（确定性 0.06 / 语义 0.14）。
+两条门槛叠加后：确定性 **26/26 + 6 条库外全部拒答**，语义 **26/26 + 6 条库外全部拒答**。
+
+**3. 生成器拒答不再被当成 success**
+
+`ExtractiveAnswerClient` 找不到能回答的整句时输出"证据不足。"。早期这条会进入 Verifier
+（abstain 句豁免校验）→ PASS → 路由 success，但答案其实是拒答；前端会误以为答出来了。
+现在 generation 节点识别该哨兵值后短路到 finalize，并写入一条 RETRY 决策，
+路由为 `abstain`、`answer` 为 None。
+
+**4. `seed_demo --rebuild` 同步磁盘内容（修运维坑）**
+
+`reindex` / `--rebuild` 只按**已存储的文档**重建，改过 `demo/documents/*.md` 后的新章节永远
+进不了索引（本次扩评测集时踩到）。现在重建前会比对文件哈希，内容变化时重新上传旧文档（置 FAILED）
+并重建索引；新增回归测试 `test_rebuild_picks_up_edited_demo_documents`。
+
+**验证**
+
+```
+RAG    pytest        213 passed（新增 gate 分差 4 项、生成器拒答 1 项、rebuild 同步 1 项）
+Agent  pytest        117 passed, 1 skipped
+真实 MCP 集成         PASSED
+react-agent eval     26/26（确定性）· 26/26（Ollama 语义）
+doctor               全部就绪，索引与配置一致
+ruff                 All checks passed
+```

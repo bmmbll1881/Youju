@@ -81,3 +81,38 @@ def test_demo_seed_is_reusable_and_follows_case_routes(tmp_path):
         else:
             assert report is not None
             assert report.failure_type.value == case["expected_failure_type"]
+
+
+def test_rebuild_picks_up_edited_demo_documents(tmp_path, monkeypatch):
+    """改过 demo/documents/*.md 后，rebuild 必须把新内容同步进索引。
+
+    早期版本只按"已存储的文档"重建，新增章节永远进不了索引。
+    """
+    import shutil
+
+    from demo import seed_demo as seed_module
+
+    demo_dir = tmp_path / "demo-src"
+    (demo_dir / "documents").mkdir(parents=True)
+    for definition in DOCUMENTS.values():
+        shutil.copy(
+            DEMO_DIR / "documents" / definition["filename"],
+            demo_dir / "documents" / definition["filename"],
+        )
+    monkeypatch.setattr(seed_module, "DEMO_DIR", demo_dir)
+
+    data_dir = tmp_path / "data"
+    settings = _deterministic_settings(data_dir)
+    first = seed_demo(data_dir, settings=settings)
+    before = len(first["knowledge_bases"]["contract"]["chunk_ids"])
+
+    contract_file = demo_dir / "documents" / DOCUMENTS["contract"]["filename"]
+    contract_file.write_text(
+        contract_file.read_text(encoding="utf-8") + "\n# 新增条款\n\n本条款为回归测试新增。\n",
+        encoding="utf-8",
+    )
+
+    rebuilt = seed_demo(data_dir, rebuild=True, settings=settings)
+    after = len(rebuilt["knowledge_bases"]["contract"]["chunk_ids"])
+
+    assert after > before, "rebuild 未同步磁盘上的新增章节"

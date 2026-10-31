@@ -298,11 +298,26 @@ trace：compared 4 candidates on percent: … | hop2: 营业收入=100万(S3) on
 拆解规则刻意保守（`multihop.py`）：
 
 1. **前半句有极值词 + 后半句有「多少/什么」**才认作两跳；
-   「哪个季度毛利率最高？」只是单跳比较，「各季度营业收入分别是多少」是并列诉求，都不拆；
-2. 一次检索就够：比较类已把候选加深到 `RAG_COMPARISON_TOP_K`，极值所在片段通常就在里面；
-3. 第二跳只在**标签匹配的片段与句子**里取值（"第三季度"对"第三季度"），
-   标签缺失时退化为"只读第一跳命中的那个片段"——绝不跨实体串值；
-4. 任一步凑不齐证据就**拒答**，不退回单跳答案冒充完整回答。
+   「哪个季度毛利率最高？」只是单跳比较，都不拆；
+2. **并列实体**不拆（「各季度营业收入分别是多少」是多句合成的地盘），
+   但**并列属性**要拆：「营业收入和净利润分别是多少」是合法的多属性第二跳，按提问顺序各出一行；
+3. **一句挑两个极值**不拆（「毛利率最高、净利润最低的那个季度」）——没有唯一答案，
+   直接拒答并把原因写进失败报告，不让生成器挑一句最相关的冒充结论；
+4. 一次检索就够：比较类已把候选加深到 `RAG_COMPARISON_TOP_K`，极值所在片段通常就在里面；
+5. 第二跳只在**实体匹配的片段与句子**里取值，实体做了别名归一
+   （`Q3` / `第3季度` / `三季度` → `Q3`；`2025年` → `2025`），
+   同一实体分散在多个片段时**优先读第一跳胜出的那个片段**；
+   实体完全抽不出来时退化为"只读第一跳命中的片段"——绝不跨实体串值；
+6. 第二跳显式写了别的时间（「…2024 年的营业收入是多少」）时**不拿胜出实体的值顶上**：
+   与第一跳实体冲突就拒答；
+7. 任一步凑不齐证据就**拒答**，不退回单跳答案冒充完整回答。
+
+失败原因会分层写进 trace 与失败报告，而不是统一一句"没有句子能回答"：
+
+```text
+trace.multihop = {hop1_winner, hop2_followup, missing_attributes,
+                  failure: "no evidence for 研发费用 on 第三季度" | "the follow-up asks for 2024 but the winning entity is 2025 Q3"}
+```
 
 关闭方式：`RAG_ENABLE_MULTIHOP=false`（关闭后这类问题会退回普通单跳生成）。
 
@@ -326,7 +341,7 @@ trace：compared 4 candidates on percent: … | hop2: 营业收入=100万(S3) on
 
 做法：在**答案与证据两侧**都抽「属性 ↔ 数值」对再按属性对齐；中文数字（三年/三十日）归一化；
 `100万元` ≡ `100万` 但 `8元` ≠ `8万元`。属性词抽不准时**退回存在性检查**，
-宁可漏报也不误报——39 条用例验证过没有把正确答案判失败。
+宁可漏报也不误报——41 条用例验证过没有把正确答案判失败。
 
 ## 嵌入模型（可切换，默认本机 Ollama）
 
@@ -399,7 +414,7 @@ uv run pytest -q               # 建议分别在 packages/agent 与 packages/rag
 cd packages/agent; $env:RAG_INTEGRATION='1'; uv run pytest tests/test_mcp_bridge.py -k integration
 ```
 
-质量基线（**39 条端到端用例**，路由 / 答案 / 引用三项指标）：
+质量基线（**41 条端到端用例**，路由 / 答案 / 引用三项指标）：
 
 ```text
 uv run react-agent eval                     # 全部用例
@@ -412,9 +427,9 @@ uv run react-agent eval --json              # 机器可读，便于 CI 比对
 但每条事实必须一字不差、且各带至少一个引用（比较明细行可以覆盖多个片段）。
 这样既不会因排序差异假失败，也不会漏掉真实回归。
 
-当前：**39/39**（Ollama `qwen3-embedding:0.6b` 与确定性嵌入各跑一遍）；`packages/agent`
+当前：**41/41**（Ollama `qwen3-embedding:0.6b` 与确定性嵌入各跑一遍）；`packages/agent`
 **160 passed / 1 skipped**（跳过的是需 `RAG_INTEGRATION=1` 的真集成用例），
-`packages/rag` **323 passed**。
+`packages/rag` **341 passed**。
 
 三种会话后端都有单测覆盖：`test_budget.py` / `test_lock.py` 覆盖 Redis 路径，
 `test_memory_budget.py` 覆盖内存路径，`test_sqlite_budget.py` 覆盖 SQLite 路径（跨实例持久化）。

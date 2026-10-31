@@ -183,6 +183,7 @@ def build_rag_graph(components, checkpointer=None):
         # 只有两跳都拿到原文整句才算成功；缺任何一半都拒答——只答前半句等于没回答问题。
         hits = state["evidence"].hits
         answer = None
+        hop_failure = None
         if getattr(settings, "enable_multihop", True):
             plan = multihop.detect(state["question"])
             if plan is not None:
@@ -195,7 +196,16 @@ def build_rag_graph(components, checkpointer=None):
                         "round": state["round"],
                         "hop1_scope": plan.comparison_scope,
                         "hop2_followup": plan.followup,
+                        "hop1_winner": (
+                            f"{hop_result.winner.label} {hop_result.winner.display}"
+                            if hop_result is not None
+                            else None
+                        ),
                         "answer": hop_result.answer if hop_result else None,
+                        "missing_attributes": list(hop_result.missing) if hop_result else [],
+                        "failure": hop_result.reason
+                        if hop_result and not hop_result.answer
+                        else None,
                         "basis": (
                             multihop.describe(hop_result)
                             if hop_result is not None
@@ -203,7 +213,29 @@ def build_rag_graph(components, checkpointer=None):
                         ),
                     },
                 )
-                answer = hop_result.answer if hop_result and hop_result.answer else "证据不足。"
+                if hop_result is not None and hop_result.answer:
+                    answer = hop_result.answer
+                else:
+                    answer = "证据不足。"
+                    hop_failure = (
+                        hop_result.reason
+                        if hop_result is not None and hop_result.reason
+                        else "the evidence does not support the first hop of a multi-hop question"
+                    )
+
+        # 一句里同时挑多个极值（"毛利率最高、净利润最低的那个季度"）：没有唯一答案。
+        # 这类问题以前会落到生成器手里，挑一条最相关的句子冒充结论——宁可拒答。
+        if answer is None:
+            ambiguity = multihop.ambiguous(state["question"])
+            if ambiguity is not None:
+                _trace(
+                    repository,
+                    state["run_id"],
+                    "multihop",
+                    {"round": state["round"], "skipped": ambiguity},
+                )
+                answer = "证据不足。"
+                hop_failure = ambiguity
 
         # 跨片段比较（"哪个季度毛利率最高"）：抽取式生成器只会挑最相关的一句，
         # 不会比较数值。这里先用确定性比较器试一次，成功就用它的原句 + 引用。
@@ -253,12 +285,16 @@ def build_rag_graph(components, checkpointer=None):
             },
         )
         if abstained:
+            # 两跳失败要说清是哪一跳、缺什么，否则失败报告只有一句
+            # "没有句子能回答问题"，排查时得把 trace 逐条翻回来。
             decision = EvidenceDecision(
                 decision=EvidenceDecisionType.RETRY,
-                reason="no retrieved sentence answers the question",
-                missing_facts=[
-                    "the evidence does not contain a sentence that answers the question"
-                ],
+                reason=hop_failure or "no retrieved sentence answers the question",
+                missing_facts=(
+                    [hop_failure]
+                    if hop_failure
+                    else ["the evidence does not contain a sentence that answers the question"]
+                ),
                 confidence=state["gate_decision"].confidence if state.get("gate_decision") else 0.0,
             )
             return {"answer": None, "gate_decision": decision}

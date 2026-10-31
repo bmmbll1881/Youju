@@ -476,6 +476,31 @@
       "min_top_k": 4,
       "agent_task": "根据文档回答：哪个季度毛利率最低？该季度营业收入是多少？",
       "note": "两跳 + 反向极值：最低季度取营业收入，防止把最高季度的值带出来"
+    },
+    {
+      "id": "quarterly_two_hop_multi_attribute",
+      "knowledge_base": "quarterly",
+      "question": "毛利率最高的季度，营业收入和净利润分别是多少？",
+      "expected_route": "success",
+      "expected_answer": "2025年第三季度毛利率为35%。 [S1]\n2025年第三季度营业收入为100万元。 [S1]\n2025年第三季度净利润为20万元。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "min_top_k": 4,
+      "agent_task": "根据文档回答：毛利率最高的那个季度，营业收入和净利润分别是多少？",
+      "note": "多属性第二跳：一次取两个指标，按提问顺序各出一行原文整句"
+    },
+    {
+      "id": "quarterly_ambiguous_two_extrema",
+      "knowledge_base": "quarterly",
+      "question": "毛利率最高、净利润最低的那个季度，营业收入是多少？",
+      "expected_route": "abstain",
+      "expected_answer": null,
+      "expected_citations": [],
+      "expected_failure_type": "insufficient_coverage",
+      "min_top_k": 4,
+      "agent_task": "根据文档回答：毛利率最高、净利润最低的那个季度，营业收入是多少？",
+      "note": "一句挑两个极值没有唯一答案：明确拒答，不让生成器挑一句冒充结论"
     }
   ]
 }

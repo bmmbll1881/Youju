@@ -1,5 +1,6 @@
 import re
 
+from .comparison import detect as detect_comparison
 from .schemas import (
     EvidenceDecision,
     EvidenceDecisionType,
@@ -52,6 +53,7 @@ class EvidenceGate:
         min_hits: int = 1,
         enable_value_check: bool = True,
         min_margin: float = 0.0,
+        comparison_min_score: float | None = None,
     ):
         if not 0.0 <= min_score <= 1.0:
             raise ValueError("min_score must be within [0, 1]")
@@ -59,10 +61,15 @@ class EvidenceGate:
             raise ValueError("min_hits must be at least 1")
         if not 0.0 <= min_margin <= 1.0:
             raise ValueError("min_margin must be within [0, 1]")
+        if comparison_min_score is not None and not 0.0 <= comparison_min_score <= 1.0:
+            raise ValueError("comparison_min_score must be within [0, 1]")
         self.min_score = min_score
         self.min_hits = min_hits
         self.enable_value_check = enable_value_check
         self.min_margin = min_margin
+        #: 比较类问题（"哪个季度毛利率最高"）的门槛：这类问题带"哪个/最高"等泛化词，
+        #: 与具体句子的字面/语义相似度天然偏低，用普通阈值会一律判"证据不足"。
+        self.comparison_min_score = comparison_min_score
 
     def evaluate(
         self,
@@ -88,6 +95,16 @@ class EvidenceGate:
         # 早期版本取"全部命中的最高分"，会被语料里某条无关但字面重合的片段抬高，
         # 导致库外问题也能过门控（实测"质保期"类问题 top1 只有 0.11，但别的片段有 0.15）。
         top_score = hits[0].dense_score
+        # 比较类问题放宽分数门槛；是否真的可比由比较器判断（它凑不齐两个取值就不会作答），
+        # 因此这里放低门槛不会让"库外问题"蒙混过关。
+        threshold = self.min_score
+        if self.comparison_min_score is not None and detect_comparison(question) is not None:
+            threshold = min(threshold, self.comparison_min_score)
+        # 比较类问题放宽分数门槛；是否真的可比由比较器判断（它凑不齐两个取值就不会作答），
+        # 因此这里放低门槛不会让"库外问题"蒙混过关。
+        threshold = self.min_score
+        if self.comparison_min_score is not None and detect_comparison(question) is not None:
+            threshold = min(threshold, self.comparison_min_score)
         confidence = min(max(top_score, 0.0), 1.0)
         if question:
             evidence_text = _normalize_temporal_text(" ".join(hit.text for hit in hits))
@@ -138,10 +155,12 @@ class EvidenceGate:
         # 语义嵌入下"主题相关但没答到"的问题，Top-1 与其余分数几乎持平
         # （库外问题实测分差 ≤0.12，正常问题 ≥0.16），这一条能把它们区分开。
         #
-        # 但并列多诉求问题（"毛利率和研发费用分别是多少"）本来就需要**多个**片段各自
-        # 相关，分数天然接近（实测 0.409/0.408/0.408），套用分差会把正确答案判成证据不足。
-        # 这类问题改由"句子级要素选择"兜底：能不能凑齐每个要素，由生成端判断。
-        if self.min_margin > 0 and len(hits) > 1 and not split_aspects(question):
+        # 但有两类问题天然需要**多个片段同等相关**，套用分差必然误杀：
+        # 1) 并列多诉求（"毛利率和研发费用分别是多少"，实测 0.409/0.408/0.408）；
+        # 2) 跨片段比较（"哪个季度毛利率最高"，四个季度各一条，分差 0.04）。
+        # 前者交给句子级要素选择兜底，后者交给比较器判断，门控只管"有没有证据"。
+        needs_many_hits = bool(split_aspects(question)) or detect_comparison(question) is not None
+        if self.min_margin > 0 and len(hits) > 1 and not needs_many_hits:
             rest_mean = sum(hit.dense_score for hit in hits[1:]) / (len(hits) - 1)
             margin = top_score - rest_mean
             if margin < self.min_margin:

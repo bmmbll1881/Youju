@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     # 重排：在 RRF 融合后按 dense/keyword/coverage/temporal 四路信号再排一次
     enable_rerank: bool = True
     rerank_top_n: int = Field(default=20, ge=1)
+    # 跨片段比较（"哪个季度毛利率最高"）：需要在更多候选里找同名属性的多个取值
+    enable_comparison: bool = True
+    comparison_top_k: int = Field(default=12, ge=2)
     # 向量缓存：同一索引版本只在首次查询时从 SQLite 载入并解析 embedding，
     # 之后复用内存中的 float32 矩阵（这是大语料下检索延迟的主要来源）。
     enable_vector_cache: bool = True

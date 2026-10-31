@@ -14,7 +14,7 @@ from evidence_reflective_rag.config import Settings
 from evidence_reflective_rag.container import Container
 
 _CITATION = re.compile(r"\s*\[S\d+\]")
-EXPECTED_ALIASES = {"financial_report", "contract"}
+EXPECTED_ALIASES = {"financial_report", "contract", "quarterly"}
 
 
 def _document_text(alias: str) -> str:

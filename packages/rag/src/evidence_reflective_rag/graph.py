@@ -4,6 +4,7 @@ from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from . import comparison
 from .schemas import (
     EvidenceDecision,
     EvidenceDecisionType,
@@ -35,6 +36,17 @@ class RagGraphState(TypedDict, total=False):
     verification_report: Any
 
 
+def retrieval_top_k(question: str, settings) -> int | None:
+    """比较类问题需要更深候选：要在多个片段里找同名属性的多个取值。
+
+    普通问题仍返回 ``None``（沿用 ``retrieve_top_k``），避免无谓地放大上下文。
+    """
+    base = getattr(settings, "retrieve_top_k", None)
+    if not getattr(settings, "enable_comparison", True) or comparison.detect(question) is None:
+        return base
+    return max(int(base or 0), int(getattr(settings, "comparison_top_k", 12)))
+
+
 def _trace(repository, run_id, stage, payload):
     repository.append_trace(run_id, stage, payload)
 
@@ -61,12 +73,19 @@ def build_rag_graph(components, checkpointer=None):
     async def retrieve(state):
         round_number = state["round"] + 1
         queries = state.get("queries") or [state["question"]]
-        results = await components.retriever.retrieve_many(state["knowledge_base_id"], queries)
+        # 比较类问题要更多候选；这个深度必须**同时**作用于检索与融合，
+        # 否则融合时又按 retrieve_top_k 截断，放大候选就白做了（实测只剩 1 条）。
+        # 普通问题**不传** top_k：保持既有调用契约，第三方/stub 检索器不需要跟着改签名。
+        default_top_k = getattr(settings, "retrieve_top_k", None)
+        effective_top_k = retrieval_top_k(state["question"], settings)
+        if effective_top_k == default_top_k:
+            results = await components.retriever.retrieve_many(state["knowledge_base_id"], queries)
+        else:
+            results = await components.retriever.retrieve_many(
+                state["knowledge_base_id"], queries, top_k=effective_top_k
+            )
         all_results = [*state.get("retrieval_results", []), *results]
-        result = components.retriever.fuse_round_results(
-            all_results,
-            top_k=getattr(settings, "retrieve_top_k", None),
-        )
+        result = components.retriever.fuse_round_results(all_results, top_k=effective_top_k)
         reranked = False
         if getattr(components, "reranker", None) is not None:
             result = components.reranker.rerank(state["question"], result)
@@ -157,7 +176,35 @@ def build_rag_graph(components, checkpointer=None):
         }
 
     async def generation(state):
-        answer = await components.generator.generate(state["question"], state["evidence"])
+        # 跨片段比较（"哪个季度毛利率最高"）：抽取式生成器只会挑最相关的一句，
+        # 不会比较数值。这里先用确定性比较器试一次，成功就用它的原句 + 引用。
+        comparison_result = None
+        if getattr(settings, "enable_comparison", True):
+            comparison_result = comparison.compare(state["question"], state["evidence"].hits)
+        if comparison_result is not None:
+            _trace(
+                repository,
+                state["run_id"],
+                "comparison",
+                {
+                    "round": state["round"],
+                    "answer": comparison_result.answer,
+                    "basis": comparison.describe(comparison_result),
+                },
+            )
+            answer = comparison_result.answer
+        elif getattr(settings, "enable_comparison", True) and comparison.detect(state["question"]):
+            # 问题明确在要求比较，但证据里凑不齐两个可比取值：直接拒答。
+            # 不能退回"挑最相关的一句"——那会把某一个季度的数字说成"最高"。
+            _trace(
+                repository,
+                state["run_id"],
+                "comparison",
+                {"round": state["round"], "skipped": "fewer than two comparable values"},
+            )
+            answer = "证据不足。"
+        else:
+            answer = await components.generator.generate(state["question"], state["evidence"])
         # 生成器找不到能回答问题的整句时会输出"证据不足。"。这属于拒答，
         # 不能当成 success 返回（早期版本会把它当作正常答案通过校验）。
         abstained = not answer or answer.strip().rstrip("。.") == "证据不足"

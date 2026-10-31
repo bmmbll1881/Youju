@@ -11,6 +11,11 @@
       "alias": "contract",
       "name": "合同条款",
       "filename": "contract.md"
+    },
+    {
+      "alias": "quarterly",
+      "name": "季度经营数据",
+      "filename": "quarterly_metrics.md"
     }
   ],
   "cases": [
@@ -374,6 +379,52 @@
       "min_top_k": 5,
       "agent_task": "根据文档回答：合同争议的仲裁机构和知识产权归属分别是什么？",
       "note": "仲裁段在确定性 n-gram 下被长句稀释（dense 为负），需要更深候选才能取到"
+    },
+    {
+      "id": "quarterly_highest_margin",
+      "knowledge_base": "quarterly",
+      "question": "哪个季度毛利率最高？",
+      "expected_route": "success",
+      "expected_answer": "2025年第三季度毛利率为35%。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：哪个季度毛利率最高？",
+      "note": "跨片段比较：四个季度各一条证据，需比较后取极值"
+    },
+    {
+      "id": "quarterly_lowest_margin",
+      "knowledge_base": "quarterly",
+      "question": "哪个季度毛利率最低？",
+      "expected_route": "success",
+      "expected_answer": "2025年第一季度毛利率为29%。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：哪个季度毛利率最低？"
+    },
+    {
+      "id": "quarterly_highest_revenue",
+      "knowledge_base": "quarterly",
+      "question": "哪个季度营业收入最高？",
+      "expected_route": "success",
+      "expected_answer": "2025年第三季度营业收入为100万元。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：哪个季度营业收入最高？"
+    },
+    {
+      "id": "quarterly_second_quarter_margin",
+      "knowledge_base": "quarterly",
+      "question": "2025年第二季度毛利率是多少？",
+      "expected_route": "success",
+      "expected_answer": "2025年第二季度毛利率为32%。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "agent_task": "根据文档回答：2025年第二季度毛利率是多少？",
+      "note": "普通取值问题，不能被比较分支误触发"
     }
   ]
 }

@@ -68,6 +68,9 @@ class Settings(BaseSettings):
     # 跨片段比较（"哪个季度毛利率最高"）：需要在更多候选里找同名属性的多个取值
     enable_comparison: bool = True
     comparison_top_k: int = Field(default=12, ge=2)
+    # 两跳（"毛利率最高的季度，营业收入是多少"）：第一跳比较定实体，第二跳取该实体另一属性。
+    # 关掉后这类问题会退回普通单跳生成（通常答成"最相关的一句"，可能答错实体）。
+    enable_multihop: bool = True
     # 向量缓存：同一索引版本只在首次查询时从 SQLite 载入并解析 embedding，
     # 之后复用内存中的 float32 矩阵（这是大语料下检索延迟的主要来源）。
     enable_vector_cache: bool = True

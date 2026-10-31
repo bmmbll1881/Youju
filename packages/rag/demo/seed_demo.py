@@ -28,6 +28,59 @@ def _write_manifest(path: Path, manifest: dict[str, Any]) -> None:
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _index_document(container: Container, key: str, definition: dict[str, str]) -> dict[str, Any]:
+    """建/补一个演示知识库并返回 manifest 条目（幂等：内容没变就复用现有索引）。"""
+    knowledge_base = container.repository.find_knowledge_base_by_name(definition["name"])
+    if knowledge_base is None:
+        knowledge_base = container.repository.create_knowledge_base(definition["name"])
+    document_path = DEMO_DIR / "documents" / definition["filename"]
+    content = document_path.read_bytes()
+    content_hash = hashlib.sha256(content).hexdigest()
+    ready_documents = container.repository.get_ready_documents(knowledge_base.id)
+    document = next(
+        (
+            item
+            for item in ready_documents
+            if item.filename == definition["filename"] and item.content_sha256 == content_hash
+        ),
+        None,
+    )
+    if document is None:
+        for old_document in ready_documents:
+            if old_document.filename == definition["filename"]:
+                container.repository.update_document_status(old_document.id, DocumentStatus.FAILED)
+        document = container.ingestion.accept_upload(
+            knowledge_base.id, definition["filename"], content
+        )
+
+    desired_hashes = {
+        item.content_sha256 for item in container.repository.get_ready_documents(knowledge_base.id)
+    }
+    active_index_id = container.repository.resolve_active_index(knowledge_base.id)
+    if active_index_id:
+        active_version = container.repository.get_index_version(active_index_id)
+        indexed_hashes = {entry.get("content_hash") for entry in active_version.document_manifest}
+    else:
+        indexed_hashes = set()
+
+    if active_index_id and indexed_hashes == desired_hashes:
+        index_version_id = active_index_id
+    else:
+        index_version_id = asyncio.run(
+            container.ingestion.build_index(knowledge_base.id, activate=True)
+        )
+    chunks = container.repository.load_dense_chunks(index_version_id)
+    indexed_documents = container.repository.get_ready_documents(knowledge_base.id)
+    return {
+        "name": definition["name"],
+        "knowledge_base_id": knowledge_base.id,
+        "document_id": document.id,
+        "document_ids": [item.id for item in indexed_documents],
+        "index_version_id": index_version_id,
+        "chunk_ids": [chunk.id for chunk in chunks],
+    }
+
+
 def seed_demo(
     data_dir: str | Path,
     rebuild: bool = False,
@@ -57,11 +110,12 @@ def seed_demo(
 
     if manifest_path.exists():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        knowledge_bases = manifest.get("knowledge_bases", {})
-        if set(knowledge_bases) != set(DOCUMENTS):
+        knowledge_bases = manifest.setdefault("knowledge_bases", {})
+        unknown = set(knowledge_bases) - set(DOCUMENTS)
+        if unknown:
             raise ValueError(
-                f"invalid demo manifest at {manifest_path}; "
-                "use a clean --data-dir to initialize a new demo"
+                f"unknown demo knowledge bases {sorted(unknown)} at {manifest_path}; "
+                "use a clean --data-dir if the demo documents were renamed"
             )
 
         for key, value in knowledge_bases.items():
@@ -80,6 +134,14 @@ def seed_demo(
                     f"active index for {key!r} differs from its manifest; rerun with --rebuild"
                 )
 
+        # 演示文档变多了不必逼用户删库重建：缺哪个补哪个（新增季度数据就是这么进来的）
+        added = [key for key in DOCUMENTS if key not in knowledge_bases]
+        for key in added:
+            knowledge_bases[key] = _index_document(container, key, DOCUMENTS[key])
+        if added:
+            _write_manifest(manifest_path, manifest)
+            print(f"Demo knowledge bases added: {', '.join(added)}")
+
         if not rebuild:
             if manifest.get("data_dir") != str(data_dir):
                 manifest["data_dir"] = str(data_dir)
@@ -87,6 +149,9 @@ def seed_demo(
             return manifest
 
         for key, value in knowledge_bases.items():
+            if key in added:
+                # 刚补建的库已经是按当前文档建好的索引
+                continue
             kb_id = value["knowledge_base_id"]
             ready_documents = container.repository.get_ready_documents(kb_id)
             if not ready_documents:
@@ -125,60 +190,7 @@ def seed_demo(
     manifest: dict[str, Any] = {"data_dir": str(data_dir), "knowledge_bases": {}}
 
     for key, definition in DOCUMENTS.items():
-        knowledge_base = container.repository.find_knowledge_base_by_name(definition["name"])
-        if knowledge_base is None:
-            knowledge_base = container.repository.create_knowledge_base(definition["name"])
-        document_path = DEMO_DIR / "documents" / definition["filename"]
-        content = document_path.read_bytes()
-        content_hash = hashlib.sha256(content).hexdigest()
-        ready_documents = container.repository.get_ready_documents(knowledge_base.id)
-        document = next(
-            (
-                item
-                for item in ready_documents
-                if item.filename == definition["filename"] and item.content_sha256 == content_hash
-            ),
-            None,
-        )
-        if document is None:
-            for old_document in ready_documents:
-                if old_document.filename == definition["filename"]:
-                    container.repository.update_document_status(
-                        old_document.id, DocumentStatus.FAILED
-                    )
-            document = container.ingestion.accept_upload(
-                knowledge_base.id, definition["filename"], content
-            )
-
-        desired_hashes = {
-            item.content_sha256
-            for item in container.repository.get_ready_documents(knowledge_base.id)
-        }
-        active_index_id = container.repository.resolve_active_index(knowledge_base.id)
-        if active_index_id and not rebuild:
-            active_version = container.repository.get_index_version(active_index_id)
-            indexed_hashes = {
-                entry.get("content_hash") for entry in active_version.document_manifest
-            }
-        else:
-            indexed_hashes = set()
-
-        if active_index_id and indexed_hashes == desired_hashes and not rebuild:
-            index_version_id = active_index_id
-        else:
-            index_version_id = asyncio.run(
-                container.ingestion.build_index(knowledge_base.id, activate=True)
-            )
-        chunks = container.repository.load_dense_chunks(index_version_id)
-        indexed_documents = container.repository.get_ready_documents(knowledge_base.id)
-        manifest["knowledge_bases"][key] = {
-            "name": definition["name"],
-            "knowledge_base_id": knowledge_base.id,
-            "document_id": document.id,
-            "document_ids": [item.id for item in indexed_documents],
-            "index_version_id": index_version_id,
-            "chunk_ids": [chunk.id for chunk in chunks],
-        }
+        manifest["knowledge_bases"][key] = _index_document(container, key, definition)
 
     _write_manifest(manifest_path, manifest)
     print(f"data_dir: {data_dir}")

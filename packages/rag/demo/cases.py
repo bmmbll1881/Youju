@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from evidence_reflective_rag.scoring import answer_matches, split_answer
+from evidence_reflective_rag.scoring import answer_matches, citations_complete, split_answer
 
 CASES_PATH = Path(__file__).resolve().parent / "cases.json"
 
@@ -101,6 +101,7 @@ __all__ = [
     "answer_matches",
     "case_by_id",
     "cases",
+    "citations_complete",
     "document_map",
     "documents",
     "load_dataset",

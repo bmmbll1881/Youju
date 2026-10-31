@@ -4,7 +4,7 @@ from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from . import comparison
+from . import comparison, multihop
 from .schemas import (
     EvidenceDecision,
     EvidenceDecisionType,
@@ -37,12 +37,15 @@ class RagGraphState(TypedDict, total=False):
 
 
 def retrieval_top_k(question: str, settings) -> int | None:
-    """比较类问题需要更深候选：要在多个片段里找同名属性的多个取值。
+    """比较类/两跳问题需要更深候选：要在多个片段里找同名属性的多个取值。
 
     普通问题仍返回 ``None``（沿用 ``retrieve_top_k``），避免无谓地放大上下文。
     """
     base = getattr(settings, "retrieve_top_k", None)
-    if not getattr(settings, "enable_comparison", True) or comparison.detect(question) is None:
+    deep = comparison.detect(question) is not None
+    if not deep and getattr(settings, "enable_multihop", True):
+        deep = multihop.detect(question) is not None
+    if not deep or not getattr(settings, "enable_comparison", True):
         return base
     return max(int(base or 0), int(getattr(settings, "comparison_top_k", 12)))
 
@@ -176,12 +179,38 @@ def build_rag_graph(components, checkpointer=None):
         }
 
     async def generation(state):
+        # 两跳（"毛利率最高的季度，营业收入是多少"）：先比较定实体，再取该实体的另一属性。
+        # 只有两跳都拿到原文整句才算成功；缺任何一半都拒答——只答前半句等于没回答问题。
+        hits = state["evidence"].hits
+        answer = None
+        if getattr(settings, "enable_multihop", True):
+            plan = multihop.detect(state["question"])
+            if plan is not None:
+                hop_result = multihop.resolve(plan, hits)
+                _trace(
+                    repository,
+                    state["run_id"],
+                    "multihop",
+                    {
+                        "round": state["round"],
+                        "hop1_scope": plan.comparison_scope,
+                        "hop2_followup": plan.followup,
+                        "answer": hop_result.answer if hop_result else None,
+                        "basis": (
+                            multihop.describe(hop_result)
+                            if hop_result is not None
+                            else "hop1 found fewer than two comparable values"
+                        ),
+                    },
+                )
+                answer = hop_result.answer if hop_result and hop_result.answer else "证据不足。"
+
         # 跨片段比较（"哪个季度毛利率最高"）：抽取式生成器只会挑最相关的一句，
         # 不会比较数值。这里先用确定性比较器试一次，成功就用它的原句 + 引用。
         comparison_result = None
-        if getattr(settings, "enable_comparison", True):
-            comparison_result = comparison.compare(state["question"], state["evidence"].hits)
-        if comparison_result is not None:
+        if answer is None and getattr(settings, "enable_comparison", True):
+            comparison_result = comparison.compare(state["question"], hits)
+        if answer is None and comparison_result is not None:
             _trace(
                 repository,
                 state["run_id"],
@@ -193,7 +222,11 @@ def build_rag_graph(components, checkpointer=None):
                 },
             )
             answer = comparison_result.answer
-        elif getattr(settings, "enable_comparison", True) and comparison.detect(state["question"]):
+        elif (
+            answer is None
+            and getattr(settings, "enable_comparison", True)
+            and comparison.detect(state["question"])
+        ):
             # 问题明确在要求比较，但证据里凑不齐两个可比取值：直接拒答。
             # 不能退回"挑最相关的一句"——那会把某一个季度的数字说成"最高"。
             _trace(
@@ -203,7 +236,7 @@ def build_rag_graph(components, checkpointer=None):
                 {"round": state["round"], "skipped": "fewer than two comparable values"},
             )
             answer = "证据不足。"
-        else:
+        elif answer is None:
             answer = await components.generator.generate(state["question"], state["evidence"])
         # 生成器找不到能回答问题的整句时会输出"证据不足。"。这属于拒答，
         # 不能当成 success 返回（早期版本会把它当作正常答案通过校验）。

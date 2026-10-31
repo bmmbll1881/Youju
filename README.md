@@ -256,8 +256,13 @@ NAME               ALIAS              DOCS CHUNKS  VECTOR SPACE
 ```text
 证据：Q1 29%、Q2 32%、Q3 35%、Q4 31%（四个独立片段）
 答案：2025年第三季度毛利率为35%。 [S3]
-trace：compared 4 candidates on percent: 35%(S3)、32%(S2)、31%(S4)、29%(S1)
+      比较明细（毛利率，从高到低）：第三季度 35%，第二季度 32%，第四季度 31%，第一季度 29%。 [S3][S2][S4][S1]
+trace：compared 4 candidates on percent: 第三季度 35%(S3)、第二季度 32%(S2)、第四季度 31%(S4)、第一季度 29%(S1)
 ```
+
+答案分两行：**第一行是极值所在的原文整句**（保证可溯源），第二行是**全部候选的明细**。
+只给一个数字，用户无从判断"最高"是怎么得出来的——明细行让每个候选都能回查，
+而且明细里的每个数值仍来自原文，事实级校验照旧生效（不因为"可读化"放宽证据要求）。
 
 做法是确定性的，不用 LLM 分解：
 
@@ -277,6 +282,29 @@ trace：compared 4 candidates on percent: 35%(S3)、32%(S2)、31%(S4)、29%(S1)
   与具体句子的重合天然偏低。
 
 关闭方式：`RAG_ENABLE_COMPARISON=false`。
+
+## 两跳：先比较，再取该实体的另一个指标
+
+「毛利率最高的季度，营业收入是多少？」是**链式**问题：一跳答不完，
+而普通抽取式生成器只会挑"最相关的一句"，很容易挑到错误季度的营收。
+
+```text
+Q：毛利率最高的季度，营业收入是多少？
+A：2025年第三季度毛利率为35%。 [S3]          ← 第一跳：比较定实体
+   2025年第三季度营业收入为100万元。 [S3]      ← 第二跳：在该实体内取属性
+trace：compared 4 candidates on percent: … | hop2: 营业收入=100万(S3) on 第三季度
+```
+
+拆解规则刻意保守（`multihop.py`）：
+
+1. **前半句有极值词 + 后半句有「多少/什么」**才认作两跳；
+   「哪个季度毛利率最高？」只是单跳比较，「各季度营业收入分别是多少」是并列诉求，都不拆；
+2. 一次检索就够：比较类已把候选加深到 `RAG_COMPARISON_TOP_K`，极值所在片段通常就在里面；
+3. 第二跳只在**标签匹配的片段与句子**里取值（"第三季度"对"第三季度"），
+   标签缺失时退化为"只读第一跳命中的那个片段"——绝不跨实体串值；
+4. 任一步凑不齐证据就**拒答**，不退回单跳答案冒充完整回答。
+
+关闭方式：`RAG_ENABLE_MULTIHOP=false`（关闭后这类问题会退回普通单跳生成）。
 
 ## 答案校验：引用 + 事实级数字
 
@@ -298,7 +326,7 @@ trace：compared 4 candidates on percent: 35%(S3)、32%(S2)、31%(S4)、29%(S1)
 
 做法：在**答案与证据两侧**都抽「属性 ↔ 数值」对再按属性对齐；中文数字（三年/三十日）归一化；
 `100万元` ≡ `100万` 但 `8元` ≠ `8万元`。属性词抽不准时**退回存在性检查**，
-宁可漏报也不误报——32 条用例验证过没有把正确答案判失败。
+宁可漏报也不误报——39 条用例验证过没有把正确答案判失败。
 
 ## 嵌入模型（可切换，默认本机 Ollama）
 
@@ -356,6 +384,7 @@ uv run react-agent doctor
 | `RAG_ENABLE_VECTOR_CACHE` | `true` | 按索引版本缓存向量矩阵，避免每次查询重读全表 |
 | `RAG_ENABLE_COMPARISON` | `true` | 跨片段比较（哪个季度最高）；关闭后这类问题退回普通生成 |
 | `RAG_COMPARISON_TOP_K` | `12` | 比较类问题的候选深度（同时作用于检索与融合） |
+| `RAG_ENABLE_MULTIHOP` | `true` | 两跳（先比较定实体、再取另一属性）；关闭后退回单跳生成 |
 | `RAG_EMBEDDING_FALLBACK` | `deterministic` | 远端嵌入不可用时自动降级为本地向量（`error` 则直接报错） |
 | `RAG_EVIDENCE_MIN_SCORE` | 按后端自适应 | 确定性 0.12 / 语义 0.20；两种向量空间量纲不同，不能共用一个阈值 |
 | `RAG_EVIDENCE_MIN_MARGIN` | 按后端自适应 | Top-1 与其余候选的平均分差下限：确定性 0.06 / 语义 0.14；用于拒绝"都沾边但都不对题" |
@@ -370,7 +399,7 @@ uv run pytest -q               # 建议分别在 packages/agent 与 packages/rag
 cd packages/agent; $env:RAG_INTEGRATION='1'; uv run pytest tests/test_mcp_bridge.py -k integration
 ```
 
-质量基线（**36 条端到端用例**，路由 / 答案 / 引用三项指标）：
+质量基线（**39 条端到端用例**，路由 / 答案 / 引用三项指标）：
 
 ```text
 uv run react-agent eval                     # 全部用例
@@ -380,10 +409,12 @@ uv run react-agent eval --json              # 机器可读，便于 CI 比对
 
 判分口径（`evidence_reflective_rag.scoring`，与 demo 回归测试共用）：答案按**事实集合**
 比较——行序与引用编号允许变化（多句合成按要素顺序输出，引用编号随检索排序变化），
-但每条事实必须一字不差、且各带一个引用。这样既不会因排序差异假失败，也不会漏掉真实回归。
+但每条事实必须一字不差、且各带至少一个引用（比较明细行可以覆盖多个片段）。
+这样既不会因排序差异假失败，也不会漏掉真实回归。
 
-当前：确定性嵌入 **36/36**；`packages/agent` **160 passed / 1 skipped**
-（跳过的是需 `RAG_INTEGRATION=1` 的真集成用例），`packages/rag` **299 passed**。
+当前：**39/39**（Ollama `qwen3-embedding:0.6b` 与确定性嵌入各跑一遍）；`packages/agent`
+**160 passed / 1 skipped**（跳过的是需 `RAG_INTEGRATION=1` 的真集成用例），
+`packages/rag` **323 passed**。
 
 三种会话后端都有单测覆盖：`test_budget.py` / `test_lock.py` 覆盖 Redis 路径，
 `test_memory_budget.py` 覆盖内存路径，`test_sqlite_budget.py` 覆盖 SQLite 路径（跨实例持久化）。

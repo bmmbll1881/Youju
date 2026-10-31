@@ -6,7 +6,12 @@
 
 import pytest
 
-from evidence_reflective_rag.scoring import answer_matches, split_answer
+from evidence_reflective_rag.scoring import (
+    answer_matches,
+    citations_complete,
+    rows_of,
+    split_answer,
+)
 
 
 def test_split_answer_separates_facts_and_citations():
@@ -34,9 +39,31 @@ def test_answer_matches_requires_every_fact_to_carry_a_citation():
     assert not answer_matches("A。 [S1]\nB。", "A。 [S1]\nB。 [S2]")
 
 
-def test_answer_matches_rejects_duplicated_citations():
-    """一条事实重复引用两次不能冒充两条。"""
+def test_answer_matches_counts_facts_not_citations():
+    """同一句写两遍仍然是两条事实，不能靠重复引用冒充。"""
     assert not answer_matches("A。 [S1]\nA。 [S1]", "A。 [S1]")
+
+
+def test_rows_of_pairs_each_fact_with_its_own_citations():
+    """行级配对：比较明细行会引用多个片段，事实与引用必须按行绑定。"""
+    rows = rows_of("第三季度毛利率为35%。 [S3]\n比较明细：第三季度 35%，第二季度 32%。 [S3][S2]")
+    assert rows == [
+        ("第三季度毛利率为35%。", ["S3"]),
+        ("比较明细：第三季度 35%，第二季度 32%。", ["S3", "S2"]),
+    ]
+
+
+def test_answer_matches_accepts_multi_citation_rows():
+    """明细行覆盖多个来源是合法形态：引用总数可以多于事实条数。"""
+    expected = "第三季度毛利率为35%。 [S1]\n比较明细：第三季度 35%，第二季度 32%。 [S2]"
+    actual = "第三季度毛利率为35%。 [S3]\n比较明细：第三季度 35%，第二季度 32%。 [S3][S1]"
+    assert answer_matches(actual, expected)
+
+
+def test_citations_complete_requires_a_citation_on_every_row():
+    assert citations_complete("A。 [S1]\nB。 [S2][S3]")
+    assert not citations_complete("A。 [S1]\nB。")
+    assert not citations_complete(None)
 
 
 def test_answer_matches_is_exact_on_fact_text():

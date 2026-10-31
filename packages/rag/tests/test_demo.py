@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from demo.cases import answer_matches, cases, document_map, split_answer
+from demo.cases import answer_matches, cases, citations_complete, document_map, split_answer
 from demo.seed_demo import DEMO_DIR, DOCUMENTS, seed_demo
 from evidence_reflective_rag.config import Settings
 from evidence_reflective_rag.container import Container
@@ -36,13 +36,28 @@ def test_expected_answers_come_from_the_documents(case):
         assert case["expected_answer"] is None
         return
 
-    facts, citations = split_answer(case["expected_answer"])
+    facts, _ = split_answer(case["expected_answer"])
     assert facts, f"case {case['id']} 的 expected_answer 解析不出事实"
     source = _document_text(case["knowledge_base"])
     for fact in facts:
-        assert fact in source, f"case {case['id']} 的预期事实在源文档中不存在：{fact}"
+        assert _is_traceable(fact, source), f"case {case['id']} 的预期事实在源文档中不存在：{fact}"
     assert case["expected_citations"], f"case {case['id']} 缺少 expected_citations"
-    assert len(citations) == len(facts), f"case {case['id']} 每句事实都应带一个引用"
+    assert citations_complete(case["expected_answer"]), f"case {case['id']} 每句事实都应带引用"
+
+
+def _is_traceable(fact: str, source: str) -> bool:
+    """预期事实能否追溯到源文档。
+
+    普通答案是原文整句，直接子串匹配即可；比较类的明细行是**组合出来**的
+    （"第三季度 35%，第二季度 32%…"），逐字不可能出现在文档里，
+    但其中每个数值都必须原样存在——否则明细就成了编造。
+    """
+    if fact in source:
+        return True
+    if not fact.startswith("比较明细"):
+        return False
+    values = re.findall(r"\d+(?:\.\d+)?%?", fact)
+    return bool(values) and all(value in source for value in values)
 
 
 def _deterministic_settings(data_dir):
@@ -90,6 +105,35 @@ def test_demo_seed_is_reusable_and_follows_case_routes(tmp_path):
         else:
             assert report is not None
             assert report.failure_type.value == case["expected_failure_type"]
+
+
+def test_seed_adds_a_new_demo_document_without_clearing_the_data_dir(tmp_path, monkeypatch):
+    """演示文档变多时不该逼用户删库重建：缺哪个补哪个，已有索引原样保留。
+
+    现实里这条踩过两次：新增 quarterly_metrics.md 后 ``--rebuild`` 之外的所有路径
+    都会因为"清单键集合不一致"直接报错，只能删 data/rag 重来。
+    """
+    from demo import seed_demo as seed_module
+
+    data_dir = tmp_path / "additive-data"
+    settings = _deterministic_settings(data_dir)
+    full = dict(seed_module.DOCUMENTS)
+    partial = {key: value for key, value in full.items() if key != "quarterly"}
+
+    monkeypatch.setattr(seed_module, "DOCUMENTS", partial)
+    first = seed_demo(data_dir, settings=settings)
+    assert set(first["knowledge_bases"]) == set(partial)
+
+    monkeypatch.setattr(seed_module, "DOCUMENTS", full)
+    second = seed_demo(data_dir, settings=settings)
+
+    assert set(second["knowledge_bases"]) == set(full)
+    # 已有的库不动：补建只处理缺的那一个
+    for key in partial:
+        assert (
+            second["knowledge_bases"][key]["index_version_id"]
+            == first["knowledge_bases"][key]["index_version_id"]
+        )
 
 
 def test_rebuild_picks_up_edited_demo_documents(tmp_path, monkeypatch):

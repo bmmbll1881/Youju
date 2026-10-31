@@ -385,34 +385,46 @@
       "knowledge_base": "quarterly",
       "question": "哪个季度毛利率最高？",
       "expected_route": "success",
-      "expected_answer": "2025年第三季度毛利率为35%。 [S1]",
+      "expected_answer": "2025年第三季度毛利率为35%。 [S1]\n比较明细（毛利率，从高到低）：第三季度 35%，第二季度 32%，第四季度 31%，第一季度 29%。 [S2][S3][S4][S1]",
       "expected_citations": [
-        "S1"
+        "S1",
+        "S2",
+        "S3",
+        "S4"
       ],
       "agent_task": "根据文档回答：哪个季度毛利率最高？",
-      "note": "跨片段比较：四个季度各一条证据，需比较后取极值"
+      "note": "跨片段比较：四个季度各一条证据，答案给结论 + 全部候选明细（可读化）",
+      "min_top_k": 4
     },
     {
       "id": "quarterly_lowest_margin",
       "knowledge_base": "quarterly",
       "question": "哪个季度毛利率最低？",
       "expected_route": "success",
-      "expected_answer": "2025年第一季度毛利率为29%。 [S1]",
+      "expected_answer": "2025年第一季度毛利率为29%。 [S1]\n比较明细（毛利率，从低到高）：第一季度 29%，第四季度 31%，第二季度 32%，第三季度 35%。 [S2][S3][S4][S1]",
       "expected_citations": [
-        "S1"
+        "S1",
+        "S2",
+        "S3",
+        "S4"
       ],
-      "agent_task": "根据文档回答：哪个季度毛利率最低？"
+      "agent_task": "根据文档回答：哪个季度毛利率最低？",
+      "min_top_k": 4
     },
     {
       "id": "quarterly_highest_revenue",
       "knowledge_base": "quarterly",
       "question": "哪个季度营业收入最高？",
       "expected_route": "success",
-      "expected_answer": "2025年第三季度营业收入为100万元。 [S1]",
+      "expected_answer": "2025年第三季度营业收入为100万元。 [S1]\n比较明细（营业收入，从高到低）：第三季度 100万，第四季度 95万，第二季度 90万，第一季度 80万。 [S2][S3][S4][S1]",
       "expected_citations": [
-        "S1"
+        "S1",
+        "S2",
+        "S3",
+        "S4"
       ],
-      "agent_task": "根据文档回答：哪个季度营业收入最高？"
+      "agent_task": "根据文档回答：哪个季度营业收入最高？",
+      "min_top_k": 4
     },
     {
       "id": "quarterly_second_quarter_margin",
@@ -425,6 +437,45 @@
       ],
       "agent_task": "根据文档回答：2025年第二季度毛利率是多少？",
       "note": "普通取值问题，不能被比较分支误触发"
+    },
+    {
+      "id": "quarterly_two_hop_margin_revenue",
+      "knowledge_base": "quarterly",
+      "question": "毛利率最高的季度，营业收入是多少？",
+      "expected_route": "success",
+      "expected_answer": "2025年第三季度毛利率为35%。 [S1]\n2025年第三季度营业收入为100万元。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "min_top_k": 4,
+      "agent_task": "根据文档回答：毛利率最高的那个季度，营业收入是多少？",
+      "note": "两跳：先比较毛利率定季度，再取该季度营业收入（同一片段内）"
+    },
+    {
+      "id": "quarterly_two_hop_profit_revenue",
+      "knowledge_base": "quarterly",
+      "question": "哪个季度净利润最高，它的营业收入是多少？",
+      "expected_route": "success",
+      "expected_answer": "2025年第三季度净利润为20万元。 [S1]\n2025年第三季度营业收入为100万元。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "min_top_k": 4,
+      "agent_task": "根据文档回答：哪个季度净利润最高？该季度营业收入是多少？",
+      "note": "两跳：第一跳带“哪个”，第二跳用“它的”回指，必须在同一季度内取值"
+    },
+    {
+      "id": "quarterly_two_hop_lowest_margin_revenue",
+      "knowledge_base": "quarterly",
+      "question": "哪个季度毛利率最低，它的营业收入是多少？",
+      "expected_route": "success",
+      "expected_answer": "2025年第一季度毛利率为29%。 [S1]\n2025年第一季度营业收入为80万元。 [S1]",
+      "expected_citations": [
+        "S1"
+      ],
+      "min_top_k": 4,
+      "agent_task": "根据文档回答：哪个季度毛利率最低？该季度营业收入是多少？",
+      "note": "两跳 + 反向极值：最低季度取营业收入，防止把最高季度的值带出来"
     }
   ]
 }

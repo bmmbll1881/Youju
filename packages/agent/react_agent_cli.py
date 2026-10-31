@@ -634,7 +634,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
 
     from evidence_reflective_rag.config import Settings as RagSettings
     from evidence_reflective_rag.container import Container
-    from evidence_reflective_rag.scoring import answer_matches, split_answer
+    from evidence_reflective_rag.scoring import answer_matches, citations_complete
 
     cases = json.loads(cases_path.read_text(encoding="utf-8"))["cases"]
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -677,8 +677,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
 
         route_ok = run.route.value == case["expected_route"]
         answer_ok = answer_matches(run.answer, case["expected_answer"])
-        facts, citations = split_answer(run.answer)
-        citation_ok = bool(facts) and len(citations) == len(facts)
+        citation_ok = citations_complete(run.answer)
         if case["expected_route"] != "success":
             # 拒答用例没有答案，引用项不适用，跟随答案项判定
             citation_ok = answer_ok

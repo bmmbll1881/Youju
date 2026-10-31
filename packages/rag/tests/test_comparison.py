@@ -62,9 +62,43 @@ def test_detect_ignores_non_comparison_questions(question):
 def test_compare_picks_the_maximum_and_cites_it():
     result = compare("哪个季度毛利率最高？", QUARTERS)
     assert result is not None
-    assert result.answer == "2025年第三季度毛利率为35%。 [S3]"
+    assert result.headline == "2025年第三季度毛利率为35%。 [S3]"
     assert result.winner.citation == "S3"
     assert len(result.ranked) == 4
+
+
+def test_answer_keeps_the_conclusion_line_and_adds_a_readable_breakdown():
+    """只给一个数字，用户无法判断"最高"是怎么得出来的：必须附全部候选与来源。"""
+    result = compare("哪个季度毛利率最高？", QUARTERS)
+    assert result is not None
+    lines = result.answer.splitlines()
+    assert lines[0] == "2025年第三季度毛利率为35%。 [S3]"
+    assert lines[1].startswith("比较明细（毛利率，从高到低）：")
+    assert "第三季度 35%" in lines[1]
+    assert "第一季度 29%" in lines[1]
+    # 明细行要把四个来源都标出来，读到任何一个数字都能回查原文
+    for citation in ("S1", "S2", "S3", "S4"):
+        assert f"[{citation}]" in lines[1]
+
+
+def test_breakdown_orders_lowest_first_for_min_questions():
+    result = compare("哪个季度毛利率最低？", QUARTERS)
+    assert result is not None
+    assert "（毛利率，从低到高）" in result.answer.splitlines()[1]
+    assert result.answer.splitlines()[1].index("第一季度 29%") < result.answer.splitlines()[
+        1
+    ].index("第三季度 35%")
+
+
+def test_breakdown_drops_labels_when_they_are_not_unique():
+    """标签重复（两个"第三季度"）时明细行会自相矛盾，这时只列数值。"""
+    hits = [
+        _hit("第三季度毛利率为35%。", 1),
+        _hit("第三季度毛利率为31%。", 2),
+    ]
+    result = compare("哪一季度毛利率最高？", hits)
+    assert result is not None
+    assert "第三季度 35%" not in result.answer
 
 
 def test_compare_picks_the_minimum():
@@ -118,9 +152,15 @@ def test_compare_ignores_facts_whose_attribute_is_not_in_the_question():
 
 
 def test_compare_sentence_is_a_whole_original_sentence():
-    """答案必须是原文整句，否则引用校验与事实校验都无从下手。"""
+    """结论行必须是原文整句，否则引用校验与事实校验都无从下手。"""
     result = compare("哪个季度毛利率最高？", QUARTERS)
     assert result is not None
-    sentence = result.answer.rsplit(" [S", 1)[0]
+    sentence = result.headline.rsplit(" [S", 1)[0]
     assert sentence in QUARTERS[2].text
     assert sentence.startswith("2025年第三季度")
+
+
+def test_compare_uses_trace_describe_for_the_same_candidates():
+    result = compare("哪个季度毛利率最高？", QUARTERS)
+    assert result is not None
+    assert "第三季度 35%(S3)" in describe(result)

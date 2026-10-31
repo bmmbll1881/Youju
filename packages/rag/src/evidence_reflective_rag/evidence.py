@@ -1,6 +1,7 @@
 import re
 
 from .comparison import detect as detect_comparison
+from .multihop import detect as detect_multihop
 from .schemas import (
     EvidenceDecision,
     EvidenceDecisionType,
@@ -95,15 +96,12 @@ class EvidenceGate:
         # 早期版本取"全部命中的最高分"，会被语料里某条无关但字面重合的片段抬高，
         # 导致库外问题也能过门控（实测"质保期"类问题 top1 只有 0.11，但别的片段有 0.15）。
         top_score = hits[0].dense_score
-        # 比较类问题放宽分数门槛；是否真的可比由比较器判断（它凑不齐两个取值就不会作答），
-        # 因此这里放低门槛不会让"库外问题"蒙混过关。
+        # 比较类/两跳问题放宽分数门槛：这类问题带“哪个/最高”等泛化词，
+        # 与具体句子的字面/语义相似度天然偏低。是否真的可比由比较器判断
+        # （凑不齐两个取值就不会作答），所以放低门槛不会让“库外问题”蒙混过关。
+        asks_comparison = detect_comparison(question) is not None or detect_multihop(question)
         threshold = self.min_score
-        if self.comparison_min_score is not None and detect_comparison(question) is not None:
-            threshold = min(threshold, self.comparison_min_score)
-        # 比较类问题放宽分数门槛；是否真的可比由比较器判断（它凑不齐两个取值就不会作答），
-        # 因此这里放低门槛不会让"库外问题"蒙混过关。
-        threshold = self.min_score
-        if self.comparison_min_score is not None and detect_comparison(question) is not None:
+        if self.comparison_min_score is not None and asks_comparison:
             threshold = min(threshold, self.comparison_min_score)
         confidence = min(max(top_score, 0.0), 1.0)
         if question:
@@ -144,13 +142,14 @@ class EvidenceGate:
                     confidence=confidence,
                 )
 
-        if top_score < self.min_score:
+        if top_score < threshold:
             return EvidenceDecision(
                 decision=EvidenceDecisionType.RETRY,
-                reason=f"best dense score {top_score:.3f} is below threshold {self.min_score:.3f}",
+                reason=f"best dense score {top_score:.3f} is below threshold {threshold:.3f}",
                 missing_facts=["retrieved chunks are not relevant enough for the question"],
                 confidence=confidence,
             )
+
         # 分差门槛：Top-1 必须明显好于其余候选。
         # 语义嵌入下"主题相关但没答到"的问题，Top-1 与其余分数几乎持平
         # （库外问题实测分差 ≤0.12，正常问题 ≥0.16），这一条能把它们区分开。
@@ -159,7 +158,7 @@ class EvidenceGate:
         # 1) 并列多诉求（"毛利率和研发费用分别是多少"，实测 0.409/0.408/0.408）；
         # 2) 跨片段比较（"哪个季度毛利率最高"，四个季度各一条，分差 0.04）。
         # 前者交给句子级要素选择兜底，后者交给比较器判断，门控只管"有没有证据"。
-        needs_many_hits = bool(split_aspects(question)) or detect_comparison(question) is not None
+        needs_many_hits = bool(split_aspects(question)) or asks_comparison
         if self.min_margin > 0 and len(hits) > 1 and not needs_many_hits:
             rest_mean = sum(hit.dense_score for hit in hits[1:]) / (len(hits) - 1)
             margin = top_score - rest_mean

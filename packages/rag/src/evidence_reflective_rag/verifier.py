@@ -77,7 +77,7 @@ def _split_sentences(answer: str) -> list[str]:
 
     merged: list[str] = []
     for sentence in sentences:
-        if merged and re.fullmatch(r"(?:\[S\d+\])+", sentence):
+        if merged and re.fullmatch(r"(?:\s*\[S\d+\])+", sentence):
             merged[-1] = f"{merged[-1]}{sentence}"
         else:
             merged.append(sentence)

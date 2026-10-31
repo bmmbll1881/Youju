@@ -1,4 +1,4 @@
-"""跨片段比较（多跳的一类）：把"哪个季度毛利率最高"这类问题答成一句可溯源的原句。
+"""跨片段比较（多跳的一类）：把"哪个季度毛利率最高"这类问题答成可读、可溯源的结论。
 
 为什么需要单独一层：抽取式生成器只会"挑最相关的整句"，它不理解"最高/最低"。
 证据里同时有 Q1 29%、Q2 32%、Q3 35% 时，它可能挑到 Q3（碰巧），也可能挑到 Q1（主题最相关），
@@ -9,10 +9,12 @@
 1. 识别比较意图（最高/最低/最大/最小…）与"哪个/哪一"这类选择疑问；
 2. 在检索到的候选片段上抽"属性 ↔ 数值"对（复用 :mod:`factcheck` 的抽取器）；
 3. 只保留属性出现在问题里的那些对，按同一单位分组（百分号与金额不可混比）；
-4. 组内比较取极值，把**该值所在的原句**配上 ``[Sx]`` 作为答案；
+4. 组内比较取极值，把**该值所在的原句**配上 ``[Sx]`` 作为首行结论；
 5. 可比项少于 2 个就放弃，交回普通生成流程——宁可答不出，也不要假装比较过。
 
-答案仍然由原文整句构成，因此引用校验与事实级数字校验都照常生效。
+答案对用户是两行：结论（原文整句）+ 明细（全部候选按序排列，引用统一放行尾）。
+明细不能省——只给一个数字，用户无从判断"最高"是怎么得出来的；而且明细里的每个值
+仍然来自原文，事实级校验照旧生效，不会因为"可读化"放宽证据要求。
 """
 
 from __future__ import annotations
@@ -34,6 +36,15 @@ _UNIT_PATTERN = re.compile(r"^(\d+(?:\.\d+)?)(万亿|万|亿|%)?$")
 #: 句子切分（与 factcheck 保持一致的粗粒度）
 _SENTENCE_SPLIT = re.compile(r"(?<=[。！？；])|\n")
 
+#: 实体标签：明细行靠它区分"哪个候选"。按特异性从高到低尝试。
+_LABEL_PATTERNS = (
+    re.compile(r"第[一二三四1234]季度"),
+    re.compile(r"[Qq][1-4]"),
+    re.compile(r"(?:19|20)\d{2}年度?"),
+    re.compile(r"\d+月份?"),
+    re.compile(r"\d+年"),
+)
+
 
 @dataclass(frozen=True)
 class ComparisonIntent:
@@ -44,41 +55,81 @@ class ComparisonIntent:
 
 @dataclass(frozen=True)
 class ComparedItem:
-    """一个可比较项：值、原句、引用编号。"""
+    """一个可比较项：值、原句、引用编号、实体标签。"""
 
     attribute: str
     value: float
     display: str
     sentence: str
     citation: str
+    label: str = ""
 
 
 @dataclass(frozen=True)
 class ComparisonResult:
-    """比较结果：答案句 + 依据（依据写进 trace，不塞进答案）。"""
+    """比较结果：面向用户的两行答案 + 结构化依据。
+
+    ``answer`` 是给用户看的（结论行 + 明细行），``ranked`` 是给 trace/测试看的。
+    """
 
     answer: str
     winner: ComparedItem
     ranked: tuple[ComparedItem, ...]
+    attribute: str = ""
+    direction: str = "max"
 
     @property
     def citation(self) -> str:
         return self.winner.citation
+
+    @property
+    def headline(self) -> str:
+        """结论行：极值所在的原文整句 + 引用。"""
+        return f"{self.winner.sentence} [{self.winner.citation}]"
+
+    @property
+    def detail(self) -> str:
+        """明细行：全部候选按序排列（不含内嵌引用，引用统一放在行尾）。"""
+        order = "从高到低" if self.direction == "max" else "从低到高"
+        body = "，".join(_render_item(item) for item in self.ranked)
+        label = self.attribute or "候选"
+        return f"比较明细（{label}，{order}）：{body}。"
+
+    @property
+    def citations(self) -> tuple[str, ...]:
+        """明细行覆盖到的全部引用（按排序去重）。"""
+        seen: list[str] = []
+        for item in self.ranked:
+            if item.citation not in seen:
+                seen.append(item.citation)
+        return tuple(seen)
 
 
 def detect(question: str) -> ComparisonIntent | None:
     """判断问题是否在要求"跨多个取值做极值比较"。"""
     if not question:
         return None
-    if not _EXTREMUM.search(question):
+    direction = detect_direction(question)
+    if direction is None:
         return None
     # "最高"必须配"哪个/哪一"才是挑一项；"最高值是多少"属于普通取值问题
     if not _SELECTION.search(question):
         return None
-    return ComparisonIntent(direction="min" if _MIN_WORDS.search(question) else "max")
+    return ComparisonIntent(direction=direction)
 
 
-def _parse_value(token: str) -> tuple[float, str] | None:
+def detect_direction(text: str) -> str | None:
+    """只看极值词判断方向（不做"哪个"检查）。
+
+    多跳问句的前半句（"毛利率最高的季度"）没有"哪个"，但仍是在做极值比较，
+    所以单独暴露出来给 :mod:`multihop` 用。
+    """
+    if not text or not _EXTREMUM.search(text):
+        return None
+    return "min" if _MIN_WORDS.search(text) else "max"
+
+
+def parse_value(token: str) -> tuple[float, str] | None:
     """把数值 token 解析成（可比较的数值, 单位桶）。无法解析返回 None。"""
     match = _UNIT_PATTERN.match(token)
     if not match:
@@ -96,45 +147,94 @@ def _parse_value(token: str) -> tuple[float, str] | None:
     return number * scale, bucket
 
 
-def _sentences(text: str) -> list[str]:
+def sentences_of(text: str) -> list[str]:
+    """按句末标点/换行切句（比较与多跳共用同一口径）。"""
     return [part.strip() for part in _SENTENCE_SPLIT.split(text) if part and part.strip()]
 
 
-def _sentence_for(sentences: list[str], display: str) -> str | None:
-    """找到包含该数值的那句原文。"""
+def sentence_containing(sentences: list[str], display: str) -> str | None:
+    """找到包含该数值的那句原文——答案是原文整句，不能是拼出来的片段。"""
     for sentence in sentences:
         if display in sentence:
             return sentence
     return None
 
 
-def compare(question: str, hits: list) -> ComparisonResult | None:
-    """在候选片段上做极值比较。
+def label_for(sentence: str) -> str:
+    """抽取实体标签（季度/年份/月份），用于明细行区分候选。抽不到返回空串。"""
+    for pattern in _LABEL_PATTERNS:
+        match = pattern.search(sentence)
+        if match:
+            return match.group(0)
+    return ""
+
+
+def _render_item(item: ComparedItem) -> str:
+    return f"{item.label} {item.display}" if item.label else item.display
+
+
+def _labeled_uniquely(ranked: tuple[ComparedItem, ...]) -> bool:
+    """标签必须齐全且互不相同，否则明细行反而更难读（"第三季度 35%，第三季度 32%"）。"""
+    labels = [item.label for item in ranked]
+    return all(labels) and len(set(labels)) == len(labels)
+
+
+def _strip_labels(ranked: tuple[ComparedItem, ...]) -> tuple[ComparedItem, ...]:
+    return tuple(
+        ComparedItem(
+            attribute=item.attribute,
+            value=item.value,
+            display=item.display,
+            sentence=item.sentence,
+            citation=item.citation,
+            label="",
+        )
+        for item in ranked
+    )
+
+
+def _render(winner: ComparedItem, ranked, attribute: str, direction: str) -> str:
+    """结论行 + 明细行（明细行末尾挂上它覆盖到的全部引用）。"""
+    provisional = ComparisonResult(
+        answer="", winner=winner, ranked=ranked, attribute=attribute, direction=direction
+    )
+    # 引用紧邻书写（"[S1][S2]"）：校验器按句号切句后会把它们并回上一句；
+    # 带空格的 "[S1] [S2]" 不是单个"纯引用片段"，会被当成无引用的断言。
+    citations = "".join(f"[{citation}]" for citation in provisional.citations)
+    return f"{provisional.headline}\n{provisional.detail} {citations}"
+
+
+def compare_with_direction(
+    attribute_scope: str,
+    direction: str,
+    hits: list,
+) -> ComparisonResult | None:
+    """按给定方向做极值比较，属性必须出现在 ``attribute_scope`` 里。
 
     Args:
-        question: 用户问题
+        attribute_scope: 用于筛属性的文本（通常就是问题；多跳时是前半句）
+        direction: ``"max"`` 或 ``"min"``
         hits: ``EvidenceSet.hits``（顺序决定 ``[S1]``… 的编号）
 
     Returns:
-        比较结果；不可比（无触发词、可比项不足、单位不一致）时返回 ``None``。
+        比较结果；可比项不足或单位不可比时返回 ``None``。
     """
-    intent = detect(question)
-    if intent is None:
+    if not attribute_scope or direction not in {"max", "min"}:
         return None
 
     # 单位桶 -> 属性 -> 可比较项
     groups: dict[tuple[str, str], list[ComparedItem]] = {}
     for index, hit in enumerate(hits, start=1):
         citation = f"S{index}"
-        sentences = _sentences(hit.text)
+        sentences = sentences_of(hit.text)
         for fact in extract_facts(hit.text):
-            if not fact.attribute or fact.attribute not in question:
+            if not fact.attribute or fact.attribute not in attribute_scope:
                 continue
-            parsed = _parse_value(fact.value)
+            parsed = parse_value(fact.value)
             if parsed is None:
                 continue
             value, bucket = parsed
-            sentence = _sentence_for(sentences, fact.value)
+            sentence = sentence_containing(sentences, fact.value)
             if not sentence:
                 continue
             groups.setdefault((bucket, fact.attribute), []).append(
@@ -144,6 +244,7 @@ def compare(question: str, hits: list) -> ComparisonResult | None:
                     display=fact.value,
                     sentence=sentence,
                     citation=citation,
+                    label=label_for(sentence),
                 )
             )
 
@@ -166,18 +267,30 @@ def compare(question: str, hits: list) -> ComparisonResult | None:
     if len(unique) < 2:
         return None
 
-    ranked = sorted(unique, key=lambda item: item.value, reverse=intent.direction == "max")
+    ranked = tuple(sorted(unique, key=lambda item: item.value, reverse=direction == "max"))
+    if not _labeled_uniquely(ranked):
+        ranked = _strip_labels(ranked)
     winner = ranked[0]
     return ComparisonResult(
-        answer=f"{winner.sentence} [{winner.citation}]",
+        answer=_render(winner, ranked, winner.attribute, direction),
         winner=winner,
-        ranked=tuple(ranked),
+        ranked=ranked,
+        attribute=winner.attribute,
+        direction=direction,
     )
 
 
+def compare(question: str, hits: list) -> ComparisonResult | None:
+    """在候选片段上做极值比较（对外主入口）。"""
+    intent = detect(question)
+    if intent is None:
+        return None
+    return compare_with_direction(question, intent.direction, hits)
+
+
 def describe(result: ComparisonResult) -> str:
-    """把比较依据压成一行，写进 trace 供排查（不放进答案）。"""
-    detail = "、".join(f"{item.display}({item.citation})" for item in result.ranked)
+    """把比较依据压成一行，写进 trace 供排查（与答案的明细行同源）。"""
+    detail = "、".join(f"{_render_item(item)}({item.citation})" for item in result.ranked)
     unit = "percent" if "%" in result.winner.display else "currency"
     return f"compared {len(result.ranked)} candidates on {unit}: {detail}"
 
@@ -187,6 +300,12 @@ __all__ = [
     "ComparisonIntent",
     "ComparisonResult",
     "compare",
+    "compare_with_direction",
     "describe",
     "detect",
+    "detect_direction",
+    "label_for",
+    "parse_value",
+    "sentence_containing",
+    "sentences_of",
 ]

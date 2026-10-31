@@ -95,7 +95,6 @@ class Settings(BaseSettings):
 
     # 功能开关
     enable_reflection: bool = True
-    enable_memory: bool = False
 
     # MCP 工具配置：知识库别名与默认知识库，供 Agent 侧免传 UUID 使用
     kb_aliases: str = ""

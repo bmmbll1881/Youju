@@ -42,7 +42,8 @@
       "expected_route": "abstain",
       "expected_answer": null,
       "expected_citations": [],
-      "expected_failure_type": "insufficient_coverage"
+      "expected_failure_type": "insufficient_coverage",
+      "expected_failure_reason": "2027年第一季度"
     },
     {
       "id": "contract_termination",
@@ -84,7 +85,8 @@
       "expected_route": "abstain",
       "expected_answer": null,
       "expected_citations": [],
-      "expected_failure_type": "insufficient_coverage"
+      "expected_failure_type": "insufficient_coverage",
+      "expected_failure_reason": "specific value"
     },
     {
       "id": "contract_penalty_ratio",
@@ -95,7 +97,8 @@
       "expected_citations": [],
       "expected_failure_type": "insufficient_coverage",
       "agent_task": "合同约定的违约金比例是多少？",
-      "note": "拒答正例：文档只写了'未约定具体赔偿金额'，任何具体比例都属于编造"
+      "note": "拒答正例：文档只写了'未约定具体赔偿金额'，任何具体比例都属于编造",
+      "expected_failure_reason": "specific value"
     },
     {
       "id": "finance_gross_margin",
@@ -304,7 +307,8 @@
       "expected_citations": [],
       "expected_failure_type": "insufficient_coverage",
       "agent_task": "2024年第一季度营业收入是多少？",
-      "note": "文档只有2024年年度数据，缺 Q1 证据 → 时间约束拒答"
+      "note": "文档只有2024年年度数据，缺 Q1 证据 → 时间约束拒答",
+      "expected_failure_reason": "2024年第一季度"
     },
     {
       "id": "finance_margin_and_rnd",

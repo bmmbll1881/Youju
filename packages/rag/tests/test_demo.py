@@ -110,6 +110,18 @@ def test_demo_seed_is_reusable_and_follows_case_routes(tmp_path):
         else:
             assert report is not None
             assert report.failure_type.value == case["expected_failure_type"]
+            expected_reason = case.get("expected_failure_reason")
+            if expected_reason:
+                # 拒答必须说清"缺什么"，而不是只给一个失败类型
+                assert report.detail and expected_reason in report.detail, (
+                    f"{case['question']} 的失败原因里没有 {expected_reason!r}：{report.detail!r}"
+                )
+            expected_reason = case.get("expected_failure_reason")
+            if expected_reason:
+                # 拒答必须说清"缺什么"，而不是只给一个失败类型
+                assert report.detail and expected_reason in report.detail, (
+                    f"{case['question']} 的失败原因里没有 {expected_reason!r}：{report.detail!r}"
+                )
 
 
 def test_seed_adds_a_new_demo_document_without_clearing_the_data_dir(tmp_path, monkeypatch):

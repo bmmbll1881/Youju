@@ -493,7 +493,7 @@ uv run pytest -q               # 建议分别在 packages/agent 与 packages/rag
 cd packages/agent; $env:RAG_INTEGRATION='1'; uv run pytest tests/test_mcp_bridge.py -k integration
 ```
 
-质量基线（**48 条端到端用例**，路由 / 答案 / 引用三项指标）：
+质量基线（**48 条端到端用例**，路由 / 答案 / 引用 / 原因 四项指标）：
 
 ```text
 uv run react-agent eval                     # 全部用例
@@ -501,10 +501,17 @@ uv run react-agent eval --filter finance --verbose
 uv run react-agent eval --json              # 机器可读，便于 CI 比对
 ```
 
+> 评测与服务共用同一个 SQLite 库（单写者）：**跑评测前先停掉 `react-agent serve`**，
+> 否则两边抢写锁，评测会在每次写入上等 30 秒，看起来像"卡住"。
+
 判分口径（`evidence_reflective_rag.scoring`，与 demo 回归测试共用）：答案按**事实集合**
 比较——行序与引用编号允许变化（多句合成按要素顺序输出，引用编号随检索排序变化），
 但每条事实必须一字不差、且各带至少一个引用（比较明细行可以覆盖多个片段）。
 这样既不会因排序差异假失败，也不会漏掉真实回归。
+
+**原因**这一项针对拒答用例：拒答不能只给一个失败类型（"证据不足"），
+必须说清缺什么——用例用 `expected_failure_reason` 声明期望的原因片段，
+评测会检查它确实出现在失败报告里。
 
 当前：**48/48**（Ollama `qwen3-embedding:0.6b` 与确定性嵌入各跑一遍）；`packages/agent`
 **160 passed / 1 skipped**（跳过的是需 `RAG_INTEGRATION=1` 的真集成用例），

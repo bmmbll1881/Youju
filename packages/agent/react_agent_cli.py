@@ -682,6 +682,14 @@ def _cmd_eval(args: argparse.Namespace) -> int:
             # 拒答用例没有答案，引用项不适用，跟随答案项判定
             citation_ok = answer_ok
 
+        # 拒答原因：说清"缺什么"，而不只是失败类型。成功用例要求"没有失败报告"。
+        report = container_for(top_k).repository.get_failure_report(run.id)
+        expected_reason = case.get("expected_failure_reason")
+        if expected_reason:
+            reason_ok = bool(report and report.detail and expected_reason in report.detail)
+        else:
+            reason_ok = (report is None) if case["expected_route"] == "success" else True
+
         results.append(
             {
                 "id": case["id"],
@@ -690,6 +698,9 @@ def _cmd_eval(args: argparse.Namespace) -> int:
                 "route_ok": route_ok,
                 "answer_ok": answer_ok,
                 "citation_ok": citation_ok,
+                "reason_ok": reason_ok,
+                "expected_failure_reason": expected_reason,
+                "failure_reason": report.detail if report else None,
                 "question": case["question"],
                 "expected_answer": case["expected_answer"],
                 "answer": run.answer,
@@ -702,6 +713,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     route_ok_count = sum(1 for item in results if item.get("route_ok"))
     answer_ok_count = sum(1 for item in results if item.get("answer_ok"))
     citation_ok_count = sum(1 for item in results if item.get("citation_ok"))
+    reason_ok_count = sum(1 for item in results if item.get("reason_ok"))
 
     def bucket(route: str) -> tuple[int, int]:
         items = [item for item in results if item.get("expected_route") == route]
@@ -716,6 +728,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         "route_accuracy": f"{route_ok_count}/{total}",
         "answer_accuracy": f"{answer_ok_count}/{total}",
         "citation_accuracy": f"{citation_ok_count}/{total}",
+        "reason_accuracy": f"{reason_ok_count}/{total}",
         "answerable": f"{answerable_ok}/{answerable_total}",
         "abstain": f"{abstain_ok}/{abstain_total}",
         "provider": settings.embedding_provider,
@@ -746,9 +759,13 @@ def _cmd_eval(args: argparse.Namespace) -> int:
                 print(f"                实际 {item['answer']}")
             if not item["citation_ok"]:
                 print("         引用 每条事实都应带一个引用")
+            if not item["reason_ok"]:
+                print(f"         原因 期待包含 {item.get('expected_failure_reason')!r}")
+                print(f"                实际 {item.get('failure_reason')!r}")
         print(
             f"通过 {len(passed)}/{total} | 路由 {summary['route_accuracy']} | "
-            f"答案 {summary['answer_accuracy']} | 引用 {summary['citation_accuracy']}"
+            f"答案 {summary['answer_accuracy']} | 引用 {summary['citation_accuracy']} | "
+            f"原因 {summary['reason_accuracy']}"
         )
         print(
             f"可答用例 {summary['answerable']} | 拒答用例 {summary['abstain']} "

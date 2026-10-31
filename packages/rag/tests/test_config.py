@@ -6,10 +6,10 @@ from evidence_reflective_rag.config import Settings
 
 def test_environment_variables_override_defaults(monkeypatch):
     monkeypatch.setenv("RAG_RETRIEVE_TOP_K", "9")
-    monkeypatch.setenv("RAG_ENABLE_MEMORY", "true")
+    monkeypatch.setenv("RAG_ENABLE_RERANK", "false")
     settings = Settings()
     assert settings.retrieve_top_k == 9
-    assert settings.enable_memory is True
+    assert settings.enable_rerank is False
     assert settings.rrf_k == 60
 
 

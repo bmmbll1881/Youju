@@ -122,6 +122,72 @@ class Repository:
         )
         return self.get_document(i)
 
+    # 知识库生命周期
+    def knowledge_base_stats(self, kb_id: str) -> dict[str, int]:
+        """统计一个知识库的文档/索引/问答记录数量（供管理命令展示）。"""
+        document_count = self.db.fetch_one(
+            "SELECT COUNT(*) AS n FROM documents WHERE knowledge_base_id=?", (kb_id,)
+        )["n"]
+        index_count = self.db.fetch_one(
+            "SELECT COUNT(*) AS n FROM index_versions WHERE knowledge_base_id=?", (kb_id,)
+        )["n"]
+        run_count = self.db.fetch_one(
+            "SELECT COUNT(*) AS n FROM runs WHERE knowledge_base_id=?", (kb_id,)
+        )["n"]
+        chunk_count = self.db.fetch_one(
+            "SELECT COUNT(*) AS n FROM chunks WHERE index_version_id IN "
+            "(SELECT id FROM index_versions WHERE knowledge_base_id=?)",
+            (kb_id,),
+        )["n"]
+        # 活跃索引的片段数才是"当前实际检索规模"，历史版本只是没被清理
+        active_id = self.resolve_active_index(kb_id)
+        active_chunks = (
+            self.db.fetch_one(
+                "SELECT COUNT(*) AS n FROM chunks WHERE index_version_id=?", (active_id,)
+            )["n"]
+            if active_id
+            else 0
+        )
+        return {
+            "documents": document_count,
+            "index_versions": index_count,
+            "chunks": chunk_count,
+            "active_chunks": active_chunks,
+            "runs": run_count,
+        }
+
+    def delete_knowledge_base(self, kb_id: str) -> dict[str, object] | None:
+        """删除知识库及其文档、索引、问答与失败记录（外键级联）。
+
+        对象文件**不在这里删**：``objects/<sha256>`` 是内容寻址的，可能被其它知识库的文档
+        共享。这里只返回"删除后不再被引用的 sha256"，由调用方决定是否回收磁盘。
+
+        Returns:
+            删除统计；知识库不存在时返回 ``None``。
+        """
+        knowledge_base = self.get_knowledge_base(kb_id)
+        if knowledge_base is None:
+            return None
+
+        stats = self.knowledge_base_stats(kb_id)
+        documents = self.list_documents(kb_id)
+        orphan_shas: list[str] = []
+        for document in documents:
+            remaining = self.db.fetch_one(
+                "SELECT COUNT(*) AS n FROM documents WHERE content_sha256=? AND knowledge_base_id!=?",
+                (document.content_sha256, kb_id),
+            )["n"]
+            if not remaining:
+                orphan_shas.append(document.content_sha256)
+
+        self.db.execute("DELETE FROM knowledge_bases WHERE id=?", (kb_id,))
+        return {
+            "id": kb_id,
+            "name": knowledge_base.name,
+            **stats,
+            "object_shas": orphan_shas,
+        }
+
     # Run
 
     def create_run(self, k, q):

@@ -939,3 +939,82 @@ metrics 累计      多次 run 累加；与单次 usage 口径一致
 ```
 
 **验证**：RAG 243 passed、Agent **146** passed/1 skipped、真实 MCP 集成 PASSED、ruff 全过。
+
+---
+
+### 2026-10-31 · A17 知识库管理 CLI + 长会话摘要
+
+**1. 「长会话摘要」修的是两个真缺陷**
+
+**(a) 压缩参数传反了（只在长会话触发，最隐蔽）**
+
+`HistoryManager` 调 `compress_conversation(history, llm, self.task, build_system_prompt(), ...)`，
+而函数签名是 `(messages, llm_call, system_msg, initial_task, ...)`——因此压缩后：
+
+```text
+[system: "2025年第三季度营业收入是多少"]      <- 任务被当成系统提示词
+[user:   "<整段 ReAct 系统提示词>"]           <- 系统提示词降级成用户消息
+[assistant: Summary of earlier conversation]
+[最近 N 条]
+```
+
+模型不再受系统提示约束（它成了普通用户内容），而 system 只剩一句任务。日志里没有任何异常。
+修法：参数全部改为**关键字传**（`system_msg=` / `keep_recent=`），`initial_task` 由内部取
+第一条 user 消息推导，签名上就不可能再传错。
+
+**(b) 摘要内容不保留结论，窗口还会切断问答**
+
+- 摘要提示词原来是"用户目标 / 已读文件 / 已写文件 / 失败原因 / 未完成"，**没有"已确认的结论"**，
+  压缩后模型会忘掉答过的数字，或重复检索同一个问题。现在新增该小节，并要求**保留引用编号
+  （如 `[S1]`）与数字原样**。
+- `messages[-keep_recent:]` 按条数硬切，会以 assistant（半句结论）或工具 observation 开头。
+  现在窗口**向前对齐到用户提问**。
+- 摘要落盘时系统提示词原样放回 system 位；摘要长度上限 2000 字符。
+
+**(c) 压缩被反复触发 → 重复付费**
+
+压缩本身是一次 LLM 调用。实测一次 3 步问答触发了 **3 次压缩**（`usage.calls=6`，其中 3 次是摘要），
+成本里近一半是重复的摘要费。原因：`save()` 每步都调 `_compress_if_needed`，而压缩后历史
+仍可能超限。现在加了**节流**：记录上次压缩后的消息条数，只有增长 ≥2 条才允许再压。
+
+真实长会话验证（把 `CONTEXT_TOKEN_LIMIT` 压到 200 强制触发）：
+
+```text
+[轮1] 2025年第三季度营业收入是多少？ -> 2025年第三季度营业收入为100万元，净利润为20万元。 [S1]
+[轮2] 那毛利率呢？                 -> 2025年第三季度毛利率为35%。 [S1]
+[轮3] 再告诉我研发费用。            -> 2025年第三季度研发费用为 8 万元。[S1]
+context_compressed: condensed=3 kept=3 summary_chars=931
+```
+
+**2. 知识库管理 CLI**
+
+```text
+react-agent kb list              # 名称 / 别名 / 文档数 / 活跃片段 / 向量空间
+react-agent kb info <name>       # 文档明细 + 索引版本（* = 活跃）
+react-agent kb delete <name> [--yes]
+```
+
+- `Repository.delete_knowledge_base()`：DB 靠外键级联（文档/片段/索引版本/问答/失败报告），
+  返回删除统计与"删除后不再被引用的 sha256"。
+- **对象文件只删孤儿**：`objects/<sha256>` 是内容寻址的，两个库导入同一份内容时共享，
+  删一个不能动那份文件（有专门的回归测试）。
+- **清单同步**：删除后移除 `runtime_manifest.json` 里的条目，否则 `eval` 与联调 Demo 会找已删的库。
+- **不加 `--yes` 只预览**并返回非 0，符合破坏性操作的默认安全姿势。
+- CLI 里新增 `_open_rag_container()`：`ingest` 之前手写 `Settings(embedding_provider=os.getenv(...))`，
+  与 serve 是两套配置，可能把新文档建到不同向量空间；现在统一走 `Settings(data_dir=...)`。
+- 表格按**显示宽度**补空格（CJK 占 2 列），否则中文库名会错位。
+- `CHUNKS` 用**活跃索引**片段数；`kb info` 另给"含历史版本共 N"——早期两者混用会显示 26 而实际检索 13。
+
+顺带：降级检索现在会把**原因**写进 stderr（`backend@base_url` + 异常，按来源去重）。
+之前只标记 `degraded_embedding=True`，排查时不知道是服务没起、超时还是模型缺失。
+
+**验证**
+
+```text
+RAG    pytest                 248 passed（+5：统计口径 / 级联 / 孤儿对象 / 不存在 / 不越界）
+Agent  pytest                 160 passed, 1 skipped（+14：压缩结构/引用/窗口/节流、kb list/info/delete）
+真实 MCP 集成                 PASSED
+长会话真实链路                3/3 轮答对，压缩事件含 condensed/kept/summary_chars
+kb 删除实测                   预览拦截 → 确认删除 → 对象 2→1、清单条目移除
+ruff format/check             All checks passed
+```

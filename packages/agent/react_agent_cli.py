@@ -62,6 +62,70 @@ def _resolve_kb_name(kb_arg: str | None) -> str:
     return aliases.get(reference, reference)
 
 
+def _open_rag_container(data_dir: Path):
+    """按项目配置打开 RAG 容器。
+
+    **不要**在这里手写 ``Settings(embedding_provider=os.getenv(...))``：那会和 serve
+    用两套配置，导入的文档可能落到不同的向量空间（例如确定性 384 维 vs 语义 1024 维）。
+    """
+    from evidence_reflective_rag.config import Settings
+    from evidence_reflective_rag.container import Container
+
+    container = Container(Settings(data_dir=data_dir))
+    container.initialize()
+    return container
+
+
+def _load_manifest(data_dir: Path) -> dict:
+    """读取运行时清单（记录 alias -> 知识库/索引 id），缺失时返回空结构。"""
+    path = data_dir / "runtime_manifest.json"
+    if not path.exists():
+        return {"knowledge_bases": {}}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {"knowledge_bases": {}}
+
+
+def _alias_by_kb_name(data_dir: Path) -> dict[str, str]:
+    """反向索引：知识库名称 -> 配置里的别名。"""
+    manifest = _load_manifest(data_dir)
+    return {
+        entry["name"]: alias
+        for alias, entry in (manifest.get("knowledge_bases") or {}).items()
+        if entry.get("name")
+    }
+
+
+def _display_width(text: str) -> int:
+    """按终端显示宽度计算：CJK 字符占 2 列，否则表格会错位。"""
+    import unicodedata
+
+    return sum(2 if unicodedata.east_asian_width(ch) in {"W", "F"} else 1 for ch in str(text))
+
+
+def _pad(text: object, width: int) -> str:
+    """左对齐补空格到指定显示宽度。"""
+    value = str(text)
+    return value + " " * max(0, width - _display_width(value))
+
+
+def _vector_space(version) -> str:
+    """把索引的向量空间压成一行，便于人眼比较。"""
+    if version is None:
+        return "无活跃索引"
+    config = version.config or {}
+    backend = str(config.get("embedding_backend") or "?")
+    # 确定性后端没有"模型"，只记录算法；把 qwen 的模型名显示出来会误导人
+    model = config.get("embedding_algorithm") if backend == "deterministic" else None
+    parts = [
+        backend,
+        str(model or config.get("embedding_model") or "-"),
+        f"{config.get('embedding_dimensions') or '?'}d",
+    ]
+    return " / ".join(parts)
+
+
 def _ensure_seeded(project: Path, data_dir: Path) -> bool:
     """数据目录未初始化时，复用 RAG 侧唯一的 seed 逻辑建演示库。
 
@@ -198,18 +262,8 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
 
     # 确保 rag 包可导入（workspace 已 editable 安装；此处再兜底一次）。
     sys.path.insert(0, str(project / "src"))
-    from evidence_reflective_rag.config import Settings
-    from evidence_reflective_rag.container import Container
-
-    settings = Settings(
-        data_dir=data_dir,
-        embedding_provider=os.getenv("RAG_EMBEDDING_PROVIDER", "deterministic"),
-        retrieve_top_k=1,
-        llm_api_key=None,
-        enable_reflection=True,
-    )
-    container = Container(settings)
-    container.initialize()
+    # 与 serve 用同一套配置：否则导入的文档可能落到与既有索引不同的向量空间
+    container = _open_rag_container(data_dir)
 
     kb_name = _resolve_kb_name(args.kb)
     repository = container.repository
@@ -358,6 +412,159 @@ def _embedding_section(line, data_dir: Path | None) -> None:
             f"与当前配置不一致；检索会沿用索引自身的向量空间。"
         )
     print("  [WARN] 想让新配置生效需重建索引：uv run react-agent reindex")
+
+
+def _cmd_kb_list(args: argparse.Namespace) -> int:
+    """列出所有知识库：别名、文档/片段数、活跃索引的向量空间。"""
+    _bootstrap_env()
+    from config import config
+
+    data_dir = config.rag_mcp_data_dir
+    if data_dir is None:
+        print("[react-agent] 未启用 RAG 或数据目录未推导出来")
+        return 2
+    if not (data_dir / "evidence_reflective_rag.sqlite3").exists():
+        print("[react-agent] 还没有知识库，先跑 `react-agent serve` 或 `react-agent ingest`")
+        return 0
+
+    container = _open_rag_container(data_dir)
+    knowledge_bases = container.repository.list_knowledge_bases()
+    if not knowledge_bases:
+        print("[react-agent] 没有知识库，先跑 `react-agent ingest <path>`")
+        return 0
+
+    aliases = _alias_by_kb_name(data_dir)
+    print(f"{_pad('NAME', 18)} {_pad('ALIAS', 18)} {'DOCS':>4} {'CHUNKS':>6}  VECTOR SPACE")
+    for knowledge_base in knowledge_bases:
+        stats = container.repository.knowledge_base_stats(knowledge_base.id)
+        index_id = container.repository.resolve_active_index(knowledge_base.id)
+        version = container.repository.get_index_version(index_id) if index_id else None
+        print(
+            f"{_pad(knowledge_base.name, 18)} {_pad(aliases.get(knowledge_base.name, '-'), 18)} "
+            f"{stats['documents']:>4} {stats['active_chunks']:>6}  {_vector_space(version)}"
+        )
+    print(
+        "\n提示：`react-agent kb info <name>` 看文档明细；`react-agent kb delete <name> --yes` 删除"
+    )
+    return 0
+
+
+def _cmd_kb_info(args: argparse.Namespace) -> int:
+    """查看单个知识库的文档与索引版本。"""
+    _bootstrap_env()
+    from config import config
+
+    data_dir = config.rag_mcp_data_dir
+    if data_dir is None:
+        print("[react-agent] 未启用 RAG 或数据目录未推导出来")
+        return 2
+
+    container = _open_rag_container(data_dir)
+    repository = container.repository
+    name = _resolve_kb_name(args.name)
+    knowledge_base = repository.find_knowledge_base_by_name(name) or repository.get_knowledge_base(
+        args.name
+    )
+    if knowledge_base is None:
+        known = ", ".join(kb.name for kb in repository.list_knowledge_bases()) or "（无）"
+        print(f"[react-agent] 未找到知识库：{args.name}\n可用：{known}")
+        return 2
+
+    stats = repository.knowledge_base_stats(knowledge_base.id)
+    print(f"[react-agent] {knowledge_base.name}  ({knowledge_base.id})")
+    print(
+        f"  文档 {stats['documents']} · 活跃片段 {stats['active_chunks']}"
+        f"（含历史版本共 {stats['chunks']}）· 索引版本 {stats['index_versions']}"
+        f" · 问答记录 {stats['runs']}"
+    )
+
+    print("- 文档")
+    documents = repository.list_documents(knowledge_base.id)
+    if not documents:
+        print("  （无）")
+    for document in documents:
+        print(
+            f"  {document.filename:<28} {document.status.value:<8} "
+            f"sha={document.content_sha256[:8]}  {document.created_at:%Y-%m-%d %H:%M}"
+        )
+
+    print("- 索引版本")
+    for version in repository.list_index_versions(knowledge_base.id):
+        active = repository.resolve_active_index(knowledge_base.id) == version.id
+        mark = "*" if active else " "
+        print(
+            f" {mark}{version.id[:20]} {version.status.value:<9} "
+            f"{version.chunk_count:>5} 片段  {_vector_space(version)}"
+        )
+    return 0
+
+
+def _cmd_kb_delete(args: argparse.Namespace) -> int:
+    """删除知识库：DB 记录（级联）+ 不再被引用的对象文件 + 运行时清单条目。"""
+    _bootstrap_env()
+    from config import config
+
+    data_dir = config.rag_mcp_data_dir
+    if data_dir is None:
+        print("[react-agent] 未启用 RAG 或数据目录未推导出来")
+        return 2
+
+    container = _open_rag_container(data_dir)
+    repository = container.repository
+    name = _resolve_kb_name(args.name)
+    knowledge_base = repository.find_knowledge_base_by_name(name) or repository.get_knowledge_base(
+        args.name
+    )
+    if knowledge_base is None:
+        print(f"[react-agent] 未找到知识库：{args.name}")
+        return 2
+
+    stats = repository.knowledge_base_stats(knowledge_base.id)
+    print(
+        f"[react-agent] 准备删除：{knowledge_base.name}\n"
+        f"  文档 {stats['documents']} · 片段 {stats['chunks']} · "
+        f"索引版本 {stats['index_versions']} · 问答记录 {stats['runs']}"
+    )
+    if not args.yes:
+        print("  这是不可逆操作。确认请加 --yes：")
+        print(f"    react-agent kb delete {knowledge_base.name} --yes")
+        return 1
+
+    result = repository.delete_knowledge_base(knowledge_base.id)
+    if result is None:  # 极小概率：预览后被并发删除
+        print("[react-agent] 知识库已不存在")
+        return 2
+
+    removed = 0
+    for sha in result.get("object_shas", []):
+        path = data_dir / "objects" / str(sha)[:2] / str(sha)
+        try:
+            if path.exists():
+                path.unlink()
+                removed += 1
+        except OSError as error:  # 文件被占用时不必让整个删除失败
+            print(f"  [warn] 删除对象失败 {path.name}：{error}")
+
+    # 同步运行时清单：否则 eval / 联调 Demo 还会去找这个已经不存在的库
+    manifest = _load_manifest(data_dir)
+    entries = manifest.get("knowledge_bases") or {}
+    dropped = [
+        alias for alias, entry in entries.items() if entry.get("name") == knowledge_base.name
+    ]
+    for alias in dropped:
+        entries.pop(alias, None)
+    if dropped:
+        (data_dir / "runtime_manifest.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+
+    print(
+        f"[react-agent] 已删除 {knowledge_base.name}："
+        f"文档 {stats['documents']} · 索引 {stats['index_versions']} · "
+        f"回收对象文件 {removed} 个" + (f" · 清单条目 {', '.join(dropped)}" if dropped else "")
+    )
+    print("提示：若服务正在运行，重启后生效。")
+    return 0
 
 
 def _cmd_reindex(args: argparse.Namespace) -> int:
@@ -676,6 +883,18 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--kb", default=None, help="知识库别名或名称（默认取 RAG_MCP_DEFAULT_KB）")
     ingest.add_argument("--rebuild", action="store_true", help="无新增文档时也强制重建索引")
     ingest.set_defaults(func=_cmd_ingest)
+
+    kb = sub.add_parser("kb", help="知识库管理：list / info / delete")
+    kb_commands = kb.add_subparsers(dest="kb_command", required=True)
+    kb_list = kb_commands.add_parser("list", help="列出所有知识库与向量空间")
+    kb_list.set_defaults(func=_cmd_kb_list)
+    kb_info = kb_commands.add_parser("info", help="查看某个知识库的文档与索引")
+    kb_info.add_argument("name", help="知识库名称或别名")
+    kb_info.set_defaults(func=_cmd_kb_info)
+    kb_delete = kb_commands.add_parser("delete", help="删除知识库（文档/索引/问答记录）")
+    kb_delete.add_argument("name", help="知识库名称或别名")
+    kb_delete.add_argument("--yes", action="store_true", help="确认删除（不加则只预览）")
+    kb_delete.set_defaults(func=_cmd_kb_delete)
 
     reindex = sub.add_parser("reindex", help="用当前嵌入配置重建索引（换模型后必做）")
     reindex.add_argument("--kb", default=None, help="只重建指定知识库（别名或名称）")

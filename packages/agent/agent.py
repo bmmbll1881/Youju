@@ -195,6 +195,8 @@ class HistoryManager:
         self.llm_call = llm_call
         self.session_id = session_id
         self.current_step: int | None = None
+        # 上一次压缩后的消息条数：用于节流，避免同一次 run 里每步都压缩一次（每次都调 LLM 花钱）
+        self._last_compressed_len: int | None = None
 
     async def load(self) -> list[dict]:
         """
@@ -255,30 +257,41 @@ class HistoryManager:
         return history
 
     async def _compress_if_needed(self, history: list[dict]) -> list[dict]:
-        """如果需要压缩则压缩，并发出事件。"""
-        if should_compress(history, CONTEXT_TOKEN_LIMIT):
-            old_cnt = len(history)
-            try:
-                history = await compress_conversation(
-                    history,
-                    self.llm_call,
-                    self.task,
-                    build_system_prompt(),
-                    CONTEXT_KEEP_RECENT_MESSAGES,
-                    session_id=self.session_id,
-                    step=self.current_step,
-                )
-                new_cnt = len(history)
-                await self.emit(
-                    "context_compressed",
-                    {"before": old_cnt, "after": new_cnt},
-                )
-            except Exception as error:
-                # 压缩失败时降级，保留原历史
-                await self.emit(
-                    "context_compression_error",
-                    {"error": str(error)},
-                )
+        """如果需要压缩则压缩，并发出事件。
+
+        **节流**：压缩本身是一次 LLM 调用（有成本）。如果刚压缩过、消息又没怎么增长就再压一次，
+        同一次 run 的每一步都会多付一次摘要费（实测一次问答触发了 3 次压缩）。
+        消息数比上次压缩后多出 2 条以上才允许再压。
+        """
+        if not should_compress(history, CONTEXT_TOKEN_LIMIT):
+            return history
+        if self._last_compressed_len is not None and len(history) <= self._last_compressed_len + 1:
+            return history
+        old_cnt = len(history)
+        try:
+            # 参数必须关键字传：早期这里把 task 传给了 system_msg、把系统提示词
+            # 传给了 initial_task，压缩后系统提示词变成一条 user 消息（长会话才触发）
+            history = await compress_conversation(
+                history,
+                self.llm_call,
+                system_msg=build_system_prompt(),
+                keep_recent=CONTEXT_KEEP_RECENT_MESSAGES,
+                session_id=self.session_id,
+                step=self.current_step,
+            )
+            new_cnt = len(history)
+            if new_cnt < old_cnt:
+                self._last_compressed_len = new_cnt
+            await self.emit(
+                "context_compressed",
+                {"before": old_cnt, "after": new_cnt},
+            )
+        except Exception as error:
+            # 压缩失败时降级，保留原历史
+            await self.emit(
+                "context_compression_error",
+                {"error": str(error)},
+            )
         return history
 
 

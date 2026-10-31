@@ -35,6 +35,7 @@ react-rag-agent/
     │   ├── budget.py             # 会话预算/历史/锁：memory（默认）/ sqlite / redis
     │   ├── metrics.py            # 进程内运行指标（/metrics）
     │   ├── usage.py              # token 计量与成本估算（contextvar 归属当前 run）
+    │   ├── context.py            # 长会话压缩：结构化摘要 + 引用保留 + 节流
     │   ├── api.py / agent.py / tools.py / mcp_client.py ...
     │   ├── demo/  docs/  evaluation/  tests/
     │   └── README.md
@@ -173,6 +174,48 @@ uv run react-agent serve                       # 导入后重启服务加载新�
 - 导入时会按**当前嵌入配置**（默认 Ollama qwen3-embedding:0.6b）建向量；换模型后记得
   `react-agent reindex`，否则新文档与旧索引不在同一向量空间。
 
+## 管理知识库
+
+```powershell
+uv run react-agent kb list              # 名字、别名、文档数、活跃片段数、向量空间
+uv run react-agent kb info contract     # 文档明细 + 索引版本（* 标记当前活跃）
+uv run react-agent kb delete mykb       # 预览：会删什么
+uv run react-agent kb delete mykb --yes # 确认删除
+```
+
+`kb list` 实测：
+
+```text
+NAME               ALIAS              DOCS CHUNKS  VECTOR SPACE
+财务报告           financial_report      1      9  ollama / qwen3-embedding:0.6b / 1024d
+合同条款           contract              1     13  ollama / qwen3-embedding:0.6b / 1024d
+```
+
+删除的语义（都验证过）：
+
+- **不加 `--yes` 只预览**，返回码非 0，数据不动；
+- DB 记录靠外键级联删除（文档、片段、索引版本、问答与失败报告）；
+- **对象文件只删没人引用的**：两个知识库导入同一份内容时共享 `objects/<sha256>`，
+  删其中一个不会动那份文件；
+- 同步移除 `runtime_manifest.json` 里的条目，否则 `eval` 与联调 Demo 还会去找已删的库；
+- `CHUNKS` 显示的是**活跃索引**的片段数（历史版本仍在库里，`kb info` 会单独标出总数）。
+
+## 长会话
+
+超过 `CONTEXT_TOKEN_LIMIT` 时，早期对话会被压成结构化摘要，保留最近 `CONTEXT_KEEP_RECENT_MESSAGES` 条原文。
+
+摘要按小节组织，其中 **"已确认的结论"要求保留原文引用编号**（如 `[S1]`）与数字——否则压缩后
+模型会忘掉答过什么，或者重复检索同一个问题。
+
+三个实现细节（都踩过坑）：
+
+- 参数**强制关键字传**。早期调用方把 `system_msg` 与初始任务传反了，压缩后系统提示词变成
+  一条 user 消息、任务变成 system 提示词——只在长会话触发，日志看不出异常，模型行为却跑偏。
+- 保留窗口**向前对齐到用户提问**。按条数硬切会让窗口以 assistant 或工具输出开头，
+  模型读到没有提问的残句。
+- 压缩**有节流**：压缩本身是一次 LLM 调用，刚压过、消息没长多少时跳过。
+  实测一次 3 步问答曾触发 3 次压缩，成本里近一半是重复的摘要费。
+
 ## 检索策略（Dense + BM25 + RRF）
 
 默认开启**混合检索**：同一份 chunks 上并行跑两路召回，再用 RRF 融合排序。
@@ -285,8 +328,8 @@ uv run react-agent eval --json              # 机器可读，便于 CI 比对
 比较——行序与引用编号允许变化（多句合成按要素顺序输出，引用编号随检索排序变化），
 但每条事实必须一字不差、且各带一个引用。这样既不会因排序差异假失败，也不会漏掉真实回归。
 
-当前：确定性嵌入 **32/32**、Ollama 语义嵌入 **32/32**；`packages/agent` **146 passed / 1 skipped**
-（跳过的是需 `RAG_INTEGRATION=1` 的真集成用例），`packages/rag` **243 passed**。
+当前：确定性嵌入 **32/32**、Ollama 语义嵌入 **32/32**；`packages/agent` **160 passed / 1 skipped**
+（跳过的是需 `RAG_INTEGRATION=1` 的真集成用例），`packages/rag` **248 passed**。
 
 三种会话后端都有单测覆盖：`test_budget.py` / `test_lock.py` 覆盖 Redis 路径，
 `test_memory_budget.py` 覆盖内存路径，`test_sqlite_budget.py` 覆盖 SQLite 路径（跨实例持久化）。

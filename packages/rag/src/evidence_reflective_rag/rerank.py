@@ -79,8 +79,7 @@ class Reranker:
         for offset, hit in enumerate(tail, start=len(reordered) + 1):
             reordered.append(hit.model_copy(update={"rank": offset, "rerank_score": 0.0}))
 
-        return RetrievalResult(
-            index_version_id=result.index_version_id,
-            hits=reordered,
-            query=result.query,
-        )
+        # 只替换 hits：用 model_copy 保留 index_version_id / query / degraded_embedding /
+        # embedding_backend 等字段。重建对象会静默丢掉这些元信息（曾导致降级标记消失、
+        # 门控退回语义阈值而误拒答）。
+        return result.model_copy(update={"hits": reordered})

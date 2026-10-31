@@ -23,6 +23,8 @@ class RagGraphState(TypedDict, total=False):
     answer: str | None
     round: int
     retrieval_rounds: int
+    degraded_embedding: bool
+    embedding_backend: str | None
     reflection_rounds: int
     queries: list[str]
     retrieval_results: list[Any]
@@ -97,11 +99,18 @@ def build_rag_graph(components, checkpointer=None):
             "round": round_number,
             "retrieval_rounds": round_number,
             "retrieval_results": all_results,
+            "degraded_embedding": result.degraded_embedding,
+            "embedding_backend": result.embedding_backend,
             "evidence": components.evidence_builder.build(result),
         }
 
     def evidence_gate(state):
-        decision = components.gate.evaluate(state["evidence"], question=state["question"])
+        # 阈值必须与检索**实际使用的向量空间**一致：语义向量余弦 0.4-0.9、字符 n-gram
+        # 只有 0.05-0.5，共用一个绝对值会把正确证据判成"不足"（配置与索引不一致、
+        # 或远端不可用降级时都会发生）。
+        resolver = getattr(components, "gate_resolver", None)
+        gate = resolver(state.get("embedding_backend")) if resolver else components.gate
+        decision = gate.evaluate(state["evidence"], question=state["question"])
         _trace(
             repository,
             state["run_id"],

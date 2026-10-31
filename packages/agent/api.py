@@ -1,5 +1,7 @@
 import asyncio
 import json
+import re
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -27,6 +29,7 @@ from errors import classify_error
 from knowledge_backend import McpKnowledgeBackend
 from logger import log_event
 from mcp_client import client_from_config
+from metrics import METRICS
 
 
 class TaskRequest(BaseModel):
@@ -69,10 +72,61 @@ app = FastAPI(title="Text ReAct Agent", lifespan=lifespan)
 app.include_router(openai_compat.router)
 
 
+@app.middleware("http")
+async def _record_metrics(request, call_next):
+    """记录每个请求的耗时与状态码；``/metrics`` 自身不计入，避免自噪声。"""
+    route = _metric_route(request.url.path)
+    if route is None:
+        return await call_next(request)
+    METRICS.begin()
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        METRICS.finish(route, 500, (time.perf_counter() - started) * 1000, error_kind="unhandled")
+        raise
+    METRICS.finish(route, response.status_code, (time.perf_counter() - started) * 1000)
+    return response
+
+
+def _metric_route(path: str) -> str | None:
+    """把真实路径归一到指标路由，控制指标基数。"""
+    if path == "/metrics":
+        return None
+    if path.startswith("/v1/"):
+        return "/v1/*"
+    if path in {"/invoke", "/stream", "/health", "/ui"}:
+        return path
+    return "other"
+
+
+def _error_kind(status: int, detail: str) -> str:
+    """从分类结果里提炼一个稳定的错误种类，便于在 /metrics 里聚合。
+
+    括号里的内容（HTTP 401/403、具体 URL、超时数值）都是动态的，留着会让指标基数
+    随输入膨胀，所以统一剥掉。
+    """
+    text = re.split(r"[（(：:]", detail, maxsplit=1)[0].strip()
+    return f"{status}:{text[:24]}" if text else f"{status}:unknown"
+
+
 @app.get("/health")
 async def health():
     """存活与 MCP 依赖状态；``mcp`` 取值 ready / disabled / error: ...。"""
     return {"status": "ok", "mcp": getattr(app.state, "mcp_status", "disabled")}
+
+
+@app.get("/metrics")
+async def metrics():
+    """运行指标快照（进程内，多 worker 各自独立）。"""
+    snapshot = METRICS.snapshot()
+    snapshot["config"] = {
+        "mcp": getattr(app.state, "mcp_status", "disabled"),
+        "session_backend": app_config.session_backend,
+        "max_concurrent_runs": MAX_CONCURRENT_RUNS,
+        "rag_mcp_enabled": RAG_MCP_ENABLED,
+    }
+    return snapshot
 
 
 @app.post(
@@ -95,6 +149,7 @@ async def invoke(task_request: TaskRequest):
         return {"session_id": task_request.session_id, "result": result}
     except Exception as exc:
         status, detail = classify_error(exc)
+        METRICS.note_error(_error_kind(status, detail))
         raise HTTPException(status_code=status, detail=detail) from exc
 
 
@@ -114,6 +169,7 @@ async def _send_final_result(agent_task: asyncio.Task, format_sse) -> AsyncItera
     except Exception as exc:
         # 捕获普通异常（如 MaxStepsExceeded 等），并给出可操作的分类提示
         status, detail = classify_error(exc)
+        METRICS.note_error(_error_kind(status, detail))
         yield format_sse("error", {"status": status, "detail": detail})
 
 

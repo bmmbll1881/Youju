@@ -180,3 +180,72 @@ def test_gate_margin_check_can_be_disabled():
 def test_gate_rejects_invalid_margin():
     with pytest.raises(ValueError, match="min_margin"):
         EvidenceGate(min_margin=1.5)
+
+
+def test_gate_threshold_follows_the_vector_space_actually_used(tmp_path):
+    """阈值必须按检索实际用的向量空间取，而不是按当前配置的 provider。
+
+    配置成语义后端、索引却是确定性建的时候，用 0.20 会把 0.14 的正确证据判成不足。
+    """
+    from evidence_reflective_rag.config import Settings
+    from evidence_reflective_rag.container import Container
+
+    semantic_container = Container(
+        Settings(
+            data_dir=tmp_path / "semantic",
+            embedding_provider="ollama",
+            embedding_model="qwen3-embedding:0.6b",
+            embedding_dimensions=1024,
+            llm_api_key=None,
+        )
+    )
+    deterministic_gate = semantic_container.evidence_gate_for("deterministic")
+    semantic_gate = semantic_container.evidence_gate_for("ollama")
+
+    assert deterministic_gate.min_score < semantic_gate.min_score, (
+        semantic_container.settings.embedding_provider,
+        semantic_container.settings.evidence_min_score,
+        semantic_container.settings.embedding_dimensions,
+    )
+    assert deterministic_gate.min_margin < semantic_gate.min_margin
+
+    # 证据里带值，避免触发"值型问题必须有值"这条独立规则
+    hits = [
+        _hit("chk_a", 0.14, 1).model_copy(update={"text": "2025年第三季度营业收入为100万元。"}),
+        _hit("chk_b", 0.05, 2),
+    ]
+    question = "2025年第三季度营业收入是多少？"
+    decision_under_semantic = semantic_gate.evaluate(_evidence(hits), question=question)
+    decision_under_deterministic = deterministic_gate.evaluate(_evidence(hits), question=question)
+    assert decision_under_semantic.decision is EvidenceDecisionType.RETRY
+    assert decision_under_deterministic.decision is EvidenceDecisionType.ANSWER
+
+
+def test_gate_for_unknown_backend_falls_back_to_main_gate(container):
+    assert container.evidence_gate_for(None) is container.evidence_gate
+    assert container.evidence_gate_for("openai-compatible") is container.evidence_gate
+
+
+def test_gate_skips_margin_check_for_multi_aspect_questions():
+    """并列诉求本来就要求多个片段同时相关，分数天然接近，不能按"谁一枝独秀"判。"""
+    hits = [
+        _hit("chk_a", 0.409, 1).model_copy(update={"text": "2025年第三季度毛利率为35%。"}),
+        _hit("chk_b", 0.408, 2).model_copy(update={"text": "2025年第三季度研发费用为8万元。"}),
+        _hit("chk_c", 0.408, 3),
+    ]
+    decision = EvidenceGate(min_score=0.12, min_margin=0.14).evaluate(
+        _evidence(hits), question="毛利率和研发费用分别是多少？"
+    )
+    assert decision.decision is EvidenceDecisionType.ANSWER
+
+
+def test_gate_still_applies_margin_to_single_aspect_questions():
+    hits = [
+        _hit("chk_a", 0.409, 1).model_copy(update={"text": "2025年第三季度毛利率为35%。"}),
+        _hit("chk_b", 0.408, 2),
+        _hit("chk_c", 0.408, 3),
+    ]
+    decision = EvidenceGate(min_score=0.12, min_margin=0.14).evaluate(
+        _evidence(hits), question="2025年第三季度毛利率是多少？"
+    )
+    assert decision.decision is EvidenceDecisionType.RETRY

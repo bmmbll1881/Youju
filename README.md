@@ -33,6 +33,7 @@ react-rag-agent/
     │   ├── react_agent_cli.py    # react-agent 命令：serve / ask / ingest / doctor
     │   ├── config.py             # 配置 + 路径自动推导 + 会话后端选择
     │   ├── budget.py             # 会话预算/历史/锁：memory（默认）/ sqlite / redis
+    │   ├── metrics.py            # 进程内运行指标（/metrics）
     │   ├── api.py / agent.py / tools.py / mcp_client.py ...
     │   ├── demo/  docs/  evaluation/  tests/
     │   └── README.md
@@ -103,6 +104,26 @@ curl -X POST http://127.0.0.1:8000/v1/chat/completions -H "Content-Type: applica
 - RAG 引用信息放在自定义字段 `react_agent`（`citations` / `run_id` / `status`），
   兼容前端会忽略，内置 UI 会展示；流式结束还会带 `elapsed_ms`。
 - `usage` 的 token 数暂为 0（LLM 的 token 统计目前只写日志，未回流到事件流）。
+- **多轮对话**：同一会话内每轮提问都会写进历史，模型能看到完整上下文；省略式追问
+  （"那净利润呢""这个条款呢"）会先补全成独立问题再检索。实测：
+
+  ```text
+  [轮1] 2025年第三季度营业收入是多少？ -> 2025年第三季度营业收入为100万元，净利润为20万元。 [S1]
+  [轮2] 那净利润呢？                  -> 2025年第三季度净利润为20万元。 [S1]
+  ```
+
+## 运行指标
+
+```text
+curl http://127.0.0.1:8000/metrics
+```
+
+返回进程内快照：`requests_total`、按路由与状态码分类的计数、延迟分位（p50/p95/p99/max）、
+`in_flight`、`error_kinds`（缺 Key / 鉴权失败 / 限流 / 网络不可达…），以及 `config`
+（MCP 状态、会话后端、并发上限）。
+
+两点说明：`/metrics` 自身不计数（避免看指标污染指标）；**多 worker 时指标按进程独立**，
+与 sqlite 会话锁同理——要汇总需要各 worker 各自暴露，或改用 Redis 后端。
 
 ## 导入自己的文档
 
@@ -139,8 +160,13 @@ uv run react-agent serve                       # 导入后重启服务加载新�
 - **值型问题必须有值**：问"比例是多少／地址是什么"时，**最相关的那条**证据里必须出现数字、
   地址要素或百分号，否则直接拒答（语义相似只能说明"主题相关"，不能说明"答到了"）；
   "是否约定…金额"这类是非问句不套用该规则。
-- **门控阈值按嵌入后端自适应**：字符 n-gram 的余弦只有 0.05–0.5，语义向量在 0.4–0.9，
-  共用一个绝对值必然误判（实测库外问题在 n-gram 下最高 0.112，故确定性阈值取 0.12）。
+- **门控阈值跟着"实际使用的向量空间"走**：字符 n-gram 的余弦只有 0.05–0.5，语义向量在
+  0.4–0.9，共用一个绝对值必然误判（实测库外问题在 n-gram 下最高 0.112，故确定性阈值取 0.12）。
+  注意这里的依据是**索引记录的后端**，不是当前配置：`.env` 写着 ollama、索引却是确定性建的
+  时候，仍按确定性阈值判，否则正确证据会被判成"不足"。
+- **并列诉求不吃分差门槛**："毛利率和研发费用分别是多少"本来就需要多个片段同时相关，
+  分数天然接近（实测 0.409/0.408/0.408），按"谁一枝独秀"判会误拒答；这类问题交给
+  句子级要素选择来兜底。
 - **嵌入不可用自动降级**：远端（Ollama/云端）取不到向量时，查询与片段一起改用本地确定性向量，
   本次检索标记 `degraded_embedding` 并写进 trace 与 MCP 返回；质量下降但服务不中断。
 - 关闭方式：`RAG_ENABLE_HYBRID_SEARCH=false`（回退纯 Dense）。
@@ -215,15 +241,20 @@ uv run pytest -q               # 建议分别在 packages/agent 与 packages/rag
 cd packages/agent; $env:RAG_INTEGRATION='1'; uv run pytest tests/test_mcp_bridge.py -k integration
 ```
 
-质量基线（**26 条端到端用例**，路由 + 答案双指标）：
+质量基线（**32 条端到端用例**，路由 / 答案 / 引用三项指标）：
 
 ```text
-uv run react-agent eval                 # 全部用例
+uv run react-agent eval                     # 全部用例
 uv run react-agent eval --filter finance --verbose
+uv run react-agent eval --json              # 机器可读，便于 CI 比对
 ```
 
-当前：确定性嵌入 **26/26**、Ollama 语义嵌入 **26/26**；`packages/agent` **117 passed / 1 skipped**
-（跳过的是需 `RAG_INTEGRATION=1` 的真集成用例），`packages/rag` **207 passed**。
+判分口径（`evidence_reflective_rag.scoring`，与 demo 回归测试共用）：答案按**事实集合**
+比较——行序与引用编号允许变化（多句合成按要素顺序输出，引用编号随检索排序变化），
+但每条事实必须一字不差、且各带一个引用。这样既不会因排序差异假失败，也不会漏掉真实回归。
+
+当前：确定性嵌入 **32/32**、Ollama 语义嵌入 **32/32**；`packages/agent` **130 passed / 1 skipped**
+（跳过的是需 `RAG_INTEGRATION=1` 的真集成用例），`packages/rag` **243 passed**。
 
 三种会话后端都有单测覆盖：`test_budget.py` / `test_lock.py` 覆盖 Redis 路径，
 `test_memory_budget.py` 覆盖内存路径，`test_sqlite_budget.py` 覆盖 SQLite 路径（跨实例持久化）。

@@ -21,7 +21,7 @@ from dataclasses import dataclass
 
 from .bm25 import BM25Index, tokenize
 from .schemas import EvidenceSet
-from .textutil import normalize_temporal_text, temporal_constraints
+from .textutil import normalize_temporal_text, split_aspects, temporal_constraints
 
 _RE_HEADING = re.compile(r"(?m)^\s*#{1,6}\s+.*$")
 #: 中文句末标点，或后接空白/行尾的英文 .!?（负向回顾避免切在 "U.S." 这类缩写内部）
@@ -29,11 +29,6 @@ _SENTENCE_END = re.compile(r"[。！？]|(?<![A-Za-z]\.[A-Za-z])[.!?](?:\s+|$)")
 #: Markdown 列表/序号/引用/表格前缀，属于版式噪声而非事实内容
 _RE_LIST_MARKER = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*|\|)")
 _RE_TABLE_RULE = re.compile(r"^[\s|:-]+$")
-
-#: 问题里表示"并列多个诉求"的连接词（营业收入和净利润 / 毛利率与研发费用 / A、B）
-_ASPECT_SEP = re.compile(r"以及|和|与|及|、")
-#: 切出来的要素里需要去掉的疑问尾巴
-_ASPECT_TAIL = re.compile(r"(分别是多少|分别是|各是多少|是多少|为多少|多少|是什么|吗|呢|？|\?)+$")
 
 #: 追加句子至少要比已选句子多覆盖这么多个问题词元。
 #: 取 2 而不是 1：中文 bigram 会跨词边界产生"定提"（约定|提前）这类假重合，
@@ -64,30 +59,6 @@ def split_sentences(text: str) -> list[str]:
         if tail:
             sentences.append(tail)
     return sentences
-
-
-def split_aspects(question: str) -> list[str]:
-    """把"并列多诉求"的问题拆成要素列表，例如"营收和净利润是多少" -> [营收, 净利润]。
-
-    只在连接词两侧都有实际内容（≥2 字）时切分，避免"参与""和尚"这类词内误切；
-    最多保留 3 个要素，超出部分不拆（真正复杂的问题应交给多轮/多跳方案）。
-    """
-    cleaned = question.strip().rstrip("？?。 ")
-    parts: list[str] = []
-    start = 0
-    for match in _ASPECT_SEP.finditer(cleaned):
-        left = cleaned[start : match.start()]
-        if len(left.strip()) >= 2 and len(cleaned) - match.end() >= 2:
-            parts.append(left.strip())
-            start = match.end()
-    parts.append(cleaned[start:].strip())
-
-    aspects: list[str] = []
-    for part in parts:
-        aspect = _ASPECT_TAIL.sub("", part).strip("，,、 ")
-        if len(aspect) >= 2:
-            aspects.append(aspect)
-    return aspects if 2 <= len(aspects) <= 3 else []
 
 
 @dataclass

@@ -218,7 +218,12 @@ class HistoryManager:
             ]
         if not any(m.get("role") == "system" for m in history):
             history.insert(0, {"role": "system", "content": build_system_prompt()})
-        return history
+
+        # 已有的历史里**没有**本轮问题，必须追加：否则多轮对话的第二个问题根本进不了
+        # messages，模型只能看到上一轮问答然后"接着聊"，答案与本轮提问无关。
+        # 落地一次，保证即使本轮推理中途失败，用户的问题也不会丢。
+        history.append({"role": "user", "content": self.task})
+        return await self.save(history)
 
     async def append_and_save(
         self,

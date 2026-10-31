@@ -799,3 +799,85 @@ Agent  pytest        117 passed, 1 skipped
 react-agent eval     26/26（Ollama 语义）；确定性路径 26/26 且不回归
 ruff                 All checks passed
 ```
+
+---
+
+### 2026-10-31 · A15 产品级收口：多轮对话、评测体系、向量空间门控、运行指标
+
+**1. 多轮对话此前是坏的（产品级阻断缺陷）**
+
+`HistoryManager.load()` 在会话已有历史时**直接返回旧历史**，本轮 `task` 从未被追加。
+实测（注入假 LLM 观察 messages）：
+
+```text
+轮1: ['第一个问题：营业收入是多少']
+轮2: ['第一个问题：营业收入是多少', 'Thought: ...Final Answer: ok']   # 本轮问题不见了
+```
+
+后果：Web UI 里问第二个问题，模型只看得到上一轮问答然后"接着聊"，答案与本轮提问无关，
+且日志无任何异常。现在每轮 `load()` 都会把当前问题追加并立即落盘（即使本轮推理失败也不丢），
+多轮 messages 依次为 `[Q1, A1, Q2, A2, Q3]`，每轮只追加一次。
+
+配套：提示词新增"追问改写"规则——省略式/含指代的追问（"那净利润呢""这个条款呢"）先补全成
+独立、含主体与时间的问题再调 `knowledge_search`。真实端到端验证：
+
+```text
+[轮1] 2025年第三季度营业收入是多少？ -> 2025年第三季度营业收入为100万元，净利润为20万元。 [S1]
+[轮2] 那净利润呢？                  -> 2025年第三季度净利润为20万元。 [S1]
+```
+
+**2. 评测体系：32 条用例 + 事实集合判分 + 三项指标**
+
+- 新增 6 条并列多诉求用例（毛利率+研发、应收+销售费用、现金流+存货、首付+交付、
+  保密期+合同期、仲裁+知识产权），用例支持 `min_top_k` 字段声明前提。
+- 判分下沉到 `evidence_reflective_rag/scoring.py`（eval 与 demo 回归共用）：
+  按**事实集合**比较，行序与引用编号允许变化，但每条事实必须一字不差且各带一个引用。
+  早期写死字符串相等，会让"引用编号随排序变化"变成假失败。
+- `react-agent eval` 输出路由/答案/引用三项指标 + 可答/拒答分类，新增 `--json` 便于 CI 比对。
+
+**3. 门控阈值必须跟着"实际使用的向量空间"走**
+
+扩用例时发现 3 条成功用例在"配置=ollama、索引=确定性"场景下被误拒答。根因有两层：
+
+1. 阈值取的是**当前配置**的 provider（0.20），而检索按**索引 provenance** 走确定性向量（0.14）；
+2. `rerank()` 重建了 `RetrievalResult`，把 `degraded_embedding` / `embedding_backend` 静默丢掉，
+   降级标记在融合/重排链路上一再消失。
+
+修法：`RetrievalResult` 增加 `embedding_backend`（来自索引 provenance），graph 用
+`container.evidence_gate_for(backend)` 选阈值；`rerank` 改为 `model_copy(update={"hits": ...})`
+只换顺序、保留元信息；多轮融合按"任一轮降级即整体降级"聚合标记。
+同时并列诉求问题**豁免分差门槛**——多诉求本就需要多个片段同时相关，分数天然接近
+（实测 0.409/0.408/0.408），按"谁一枝独秀"判会误拒答。
+
+修正后：配置/索引不一致场景 **32/32**，降级场景 **32/32**。
+
+**4. 运行指标 `/metrics`**
+
+新增 `metrics.py`：进程内、有界内存（每路由最近 500 个延迟样本）、线程安全。
+中间件记录路由/状态码/耗时，错误分类处记录 `error_kinds`，`/metrics` 自身不计数。
+
+```json
+{"uptime_seconds": 3.4, "requests_total": 2, "in_flight": 0,
+ "requests": [{"route": "/invoke", "class": "2xx", "status": 200, "count": 1}],
+ "latency_ms": {"/invoke": {"p50": 1566.5, "p95": 1566.5, "max": 1566.5, "samples": 1}},
+ "config": {"mcp": "ready", "session_backend": "memory", "max_concurrent_runs": 10}}
+```
+
+错误种类做了归一化（剥掉括号里的 HTTP 码/URL），避免指标基数随输入膨胀。
+
+**5. 过程中修掉的自造缺陷**
+
+- 插入中间件时把 `@app.get("/health")` 贴到了中间件函数上，`/health` 变成 422（被 `/metrics` 实测抓到）；
+- `eval` 正常路径的 result dict 没有 `status` 键，非 JSON 输出分支 `KeyError`；
+- `cat >>` 重复追加导致 `test_evidence.py` / `test_rerank.py` 出现同名测试（F811），已去重。
+
+**验证**
+
+```text
+RAG    pytest                 243 passed（+16：scoring 11、门控/rerank 4、判分相关 1）
+Agent  pytest                 130 passed, 1 skipped（+9：多轮 4、指标 9，含重构）
+真实 MCP 集成 (RAG_INTEGRATION=1)  PASSED
+react-agent eval              32/32（Ollama 语义）· 32/32（确定性）
+真实多轮端到端                轮1 营收 100 万 → 轮2 "那净利润呢" → 净利润 20 万 [S1]
+ruff format/check             All checks passed
+```

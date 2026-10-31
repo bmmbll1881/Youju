@@ -122,6 +122,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         f"(session_backend={config.session_backend}, rag_mcp={config.rag_mcp_enabled})"
     )
     print(f"[react-agent] 内置 Web UI:  http://{args.host}:{args.port}/ui")
+    print(f"[react-agent] OpenAI 接口: http://{args.host}:{args.port}/v1")
+    print(f"[react-agent] 运行指标:    http://{args.host}:{args.port}/metrics")
     print(
         f"[react-agent] OpenAI 兼容接口: http://{args.host}:{args.port}/v1"
         "  （可接入 Open WebUI 等前端）"
@@ -390,7 +392,11 @@ def _cmd_reindex(args: argparse.Namespace) -> int:
 
 
 def _cmd_eval(args: argparse.Namespace) -> int:
-    """用 demo/cases.json 跑一遍端到端评测：路由 + 答案双指标。"""
+    """跑 demo/cases.json 端到端评测：路由、答案、引用三项指标。
+
+    判分口径与 demo 回归测试一致（``evidence_reflective_rag.scoring``）：
+    答案按**事实集合**比较，引用编号随排序变化不计入差异，但每句事实都必须带引用。
+    """
     _bootstrap_env()
     from config import config
 
@@ -408,6 +414,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
 
     from evidence_reflective_rag.config import Settings as RagSettings
     from evidence_reflective_rag.container import Container
+    from evidence_reflective_rag.scoring import answer_matches, split_answer
 
     cases = json.loads(cases_path.read_text(encoding="utf-8"))["cases"]
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -415,37 +422,112 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         cases = [case for case in cases if args.filter in case["id"]]
 
     settings = RagSettings(data_dir=data_dir)
-    print(
-        f"[react-agent] 评测 {len(cases)} 条 | 嵌入 {settings.embedding_provider} / "
-        f"{settings.embedding_model} / {settings.embedding_dimensions} 维"
-    )
-    container = Container(settings)
-    container.initialize()
+    if not args.json:
+        print(
+            f"[react-agent] 评测 {len(cases)} 条 | 嵌入 {settings.embedding_provider} / "
+            f"{settings.embedding_model} / {settings.embedding_dimensions} 维 | "
+            f"top_k {settings.retrieve_top_k}"
+        )
 
-    route_ok = answer_ok = 0
+    # 多句答案的用例声明了 min_top_k；按需建独立容器，避免把演示默认值当成通用前提
+    containers: dict[int, Container] = {}
+
+    def container_for(top_k: int) -> Container:
+        if top_k not in containers:
+            containers[top_k] = Container(settings.model_copy(update={"retrieve_top_k": top_k}))
+            containers[top_k].initialize()
+        return containers[top_k]
+
+    results: list[dict] = []
     for case in cases:
         entry = manifest["knowledge_bases"].get(case["knowledge_base"])
         if entry is None:
-            print(f"  [skip] {case['id']}：清单里没有知识库 {case['knowledge_base']}")
+            results.append({"id": case["id"], "status": "skipped", "reason": "知识库缺失"})
             continue
-        run = asyncio.run(container.agent.query(entry["knowledge_base_id"], case["question"]))
-        same_route = run.route.value == case["expected_route"]
-        same_answer = (run.answer or "").strip() == (case["expected_answer"] or "").strip()
-        route_ok += same_route
-        answer_ok += same_answer
-        if same_route and same_answer:
-            if args.verbose:
-                print(f"  [pass] {case['id']}")
-            continue
-        print(f"  [FAIL] {case['id']}")
-        print(f"         route 期待 {case['expected_route']} / 实际 {run.route.value}")
-        if not same_answer:
-            print(f"         answer 期待 {case['expected_answer']}")
-            print(f"                实际 {run.answer}")
 
-    total = len(cases)
-    print(f"路由准确率 {route_ok}/{total} | 答案准确率 {answer_ok}/{total}")
-    return 0 if route_ok == total and answer_ok == total else 1
+        top_k = max(int(case.get("min_top_k", 1)), int(settings.retrieve_top_k or 1))
+        run = asyncio.run(
+            container_for(top_k).agent.query(entry["knowledge_base_id"], case["question"])
+        )
+
+        route_ok = run.route.value == case["expected_route"]
+        answer_ok = answer_matches(run.answer, case["expected_answer"])
+        facts, citations = split_answer(run.answer)
+        citation_ok = bool(facts) and len(citations) == len(facts)
+        if case["expected_route"] != "success":
+            # 拒答用例没有答案，引用项不适用，跟随答案项判定
+            citation_ok = answer_ok
+
+        results.append(
+            {
+                "id": case["id"],
+                "expected_route": case["expected_route"],
+                "route": run.route.value,
+                "route_ok": route_ok,
+                "answer_ok": answer_ok,
+                "citation_ok": citation_ok,
+                "question": case["question"],
+                "expected_answer": case["expected_answer"],
+                "answer": run.answer,
+                "run_id": run.id,
+            }
+        )
+
+    passed = [item for item in results if item.get("route_ok") and item.get("answer_ok")]
+    total = len(results)
+    route_ok_count = sum(1 for item in results if item.get("route_ok"))
+    answer_ok_count = sum(1 for item in results if item.get("answer_ok"))
+    citation_ok_count = sum(1 for item in results if item.get("citation_ok"))
+
+    def bucket(route: str) -> tuple[int, int]:
+        items = [item for item in results if item.get("expected_route") == route]
+        ok = sum(1 for item in items if item.get("route_ok") and item.get("answer_ok"))
+        return ok, len(items)
+
+    answerable_ok, answerable_total = bucket("success")
+    abstain_ok, abstain_total = bucket("abstain")
+    summary = {
+        "total": total,
+        "passed": len(passed),
+        "route_accuracy": f"{route_ok_count}/{total}",
+        "answer_accuracy": f"{answer_ok_count}/{total}",
+        "citation_accuracy": f"{citation_ok_count}/{total}",
+        "answerable": f"{answerable_ok}/{answerable_total}",
+        "abstain": f"{abstain_ok}/{abstain_total}",
+        "provider": settings.embedding_provider,
+        "model": settings.embedding_model,
+        "dimensions": settings.embedding_dimensions,
+    }
+
+    if args.json:
+        print(json.dumps({"summary": summary, "results": results}, ensure_ascii=False, indent=2))
+    else:
+        for item in results:
+            if item.get("status") == "skipped":
+                print(f"  [skip] {item['id']}：{item['reason']}")
+                continue
+            if item["route_ok"] and item["answer_ok"]:
+                if args.verbose:
+                    print(f"  [pass] {item['id']}")
+                continue
+            print(f"  [FAIL] {item['id']}")
+            if not item["route_ok"]:
+                print(f"         route 期待 {item['expected_route']} / 实际 {item['route']}")
+            if not item["answer_ok"]:
+                print(f"         answer 期待 {item['expected_answer']}")
+                print(f"                实际 {item['answer']}")
+            if not item["citation_ok"]:
+                print("         引用 每条事实都应带一个引用")
+        print(
+            f"通过 {len(passed)}/{total} | 路由 {summary['route_accuracy']} | "
+            f"答案 {summary['answer_accuracy']} | 引用 {summary['citation_accuracy']}"
+        )
+        print(
+            f"可答用例 {summary['answerable']} | 拒答用例 {summary['abstain']} "
+            f"| 嵌入 {summary['provider']}/{summary['model']}"
+        )
+
+    return 0 if len(passed) == total else 1
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
@@ -540,6 +622,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     print("- 接口入口")
     print("  [INFO] 内置 Web UI           GET  /ui")
     print("  [INFO] OpenAI 模型列表       GET  /v1/models")
+    print("  [INFO] 运行指标              GET  /metrics")
     print("  [INFO] OpenAI 聊天接口       POST /v1/chat/completions（支持 stream）")
 
     print("结论：" + ("全部就绪" if ok else "存在未通过项，请按上面提示修复"))
@@ -578,6 +661,7 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate = sub.add_parser("eval", help="跑 demo/cases.json 评测（路由 + 答案）")
     evaluate.add_argument("--filter", default=None, help="只跑 id 含该子串的用例")
     evaluate.add_argument("--verbose", action="store_true", help="打印每条通过用例")
+    evaluate.add_argument("--json", action="store_true", help="输出机器可读 JSON（便于 CI 比对）")
     evaluate.set_defaults(func=_cmd_eval)
 
     doctor = sub.add_parser("doctor", help="自检配置与依赖")

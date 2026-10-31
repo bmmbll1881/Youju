@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from demo.cases import cases, document_map
+from demo.cases import answer_matches, cases, document_map, split_answer
 from demo.seed_demo import DEMO_DIR, DOCUMENTS, seed_demo
 from evidence_reflective_rag.config import Settings
 from evidence_reflective_rag.container import Container
@@ -36,11 +36,13 @@ def test_expected_answers_come_from_the_documents(case):
         assert case["expected_answer"] is None
         return
 
-    fragment = _CITATION.sub("", case["expected_answer"]).strip()
-    assert fragment in _document_text(case["knowledge_base"]), (
-        f"case {case['id']} 的 expected_answer 在源文档中不存在：{fragment}"
-    )
+    facts, citations = split_answer(case["expected_answer"])
+    assert facts, f"case {case['id']} 的 expected_answer 解析不出事实"
+    source = _document_text(case["knowledge_base"])
+    for fact in facts:
+        assert fact in source, f"case {case['id']} 的预期事实在源文档中不存在：{fact}"
     assert case["expected_citations"], f"case {case['id']} 缺少 expected_citations"
+    assert len(citations) == len(facts), f"case {case['id']} 每句事实都应带一个引用"
 
 
 def _deterministic_settings(data_dir):
@@ -62,15 +64,22 @@ def test_demo_seed_is_reusable_and_follows_case_routes(tmp_path):
     assert repeated_manifest == manifest
     assert set(manifest["knowledge_bases"]) == EXPECTED_ALIASES
 
-    container = Container(settings)
-    container.initialize()
-
+    # 多句答案的用例需要更多候选片段（min_top_k），单引用用例仍在 top_k=1 下验证
+    containers = {}
     for case in cases():
+        top_k = case.get("min_top_k", 1)
+        if top_k not in containers:
+            containers[top_k] = Container(settings.model_copy(update={"retrieve_top_k": top_k}))
+            containers[top_k].initialize()
+        container = containers[top_k]
+
         kb_id = manifest["knowledge_bases"][case["knowledge_base"]]["knowledge_base_id"]
         run = asyncio.run(container.agent.query(kb_id, case["question"]))
 
         assert run.route.value == case["expected_route"], case["question"]
-        assert run.answer == case["expected_answer"], case["question"]
+        assert answer_matches(run.answer, case["expected_answer"]), (
+            f"{case['question']} -> {run.answer!r}"
+        )
 
         traces = container.repository.list_traces(run.id)
         assert any(trace.stage == "retrieval" for trace in traces)

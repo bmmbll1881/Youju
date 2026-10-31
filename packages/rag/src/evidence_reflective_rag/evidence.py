@@ -7,6 +7,7 @@ from .schemas import (
     RetrievalResult,
 )
 from .textutil import normalize_temporal_text as _normalize_temporal_text
+from .textutil import split_aspects
 from .textutil import temporal_constraints as _temporal_constraints
 
 #: 是非问句（"是否约定…金额"）。它们问的是"有没有"，不是"具体是多少"，
@@ -136,7 +137,11 @@ class EvidenceGate:
         # 分差门槛：Top-1 必须明显好于其余候选。
         # 语义嵌入下"主题相关但没答到"的问题，Top-1 与其余分数几乎持平
         # （库外问题实测分差 ≤0.12，正常问题 ≥0.16），这一条能把它们区分开。
-        if self.min_margin > 0 and len(hits) > 1:
+        #
+        # 但并列多诉求问题（"毛利率和研发费用分别是多少"）本来就需要**多个**片段各自
+        # 相关，分数天然接近（实测 0.409/0.408/0.408），套用分差会把正确答案判成证据不足。
+        # 这类问题改由"句子级要素选择"兜底：能不能凑齐每个要素，由生成端判断。
+        if self.min_margin > 0 and len(hits) > 1 and not split_aspects(question):
             rest_mean = sum(hit.dense_score for hit in hits[1:]) / (len(hits) - 1)
             margin = top_score - rest_mean
             if margin < self.min_margin:

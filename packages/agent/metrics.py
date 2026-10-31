@@ -1,0 +1,102 @@
+"""进程内运行指标：让"服务现在怎么样"不再只能靠翻日志。
+
+设计取舍：
+
+* **进程内、无依赖**：不引入 Prometheus 客户端或时序库。个人自部署场景下，
+  起一个额外的 exporter 比指标本身更麻烦；需要接监控时把这个快照丢给 exporter 即可。
+* **有界内存**：延迟样本只保留最近 ``_MAX_SAMPLES`` 次，避免长跑进程内存缓慢增长。
+* **按路由归一**：``/v1/chat/completions`` 等固定路径直接统计；带参数的路径归到父路径，
+  防止指标基数随用户输入膨胀。
+
+注意：多 worker 部署时指标是**各自进程独立**的（与 sqlite 会话锁同理）。
+要汇总就看每个 worker 的 ``/metrics``，或改用 Redis 方案。
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections import Counter, deque
+from typing import Any
+
+#: 每个路由保留的延迟样本数
+_MAX_SAMPLES = 500
+#: 延迟分位计算用到的分位点
+_PERCENTILES = (50, 95, 99)
+
+
+class Metrics:
+    """线程安全的最小指标集合：请求计数、状态码分布、延迟分位、错误分类。"""
+
+    def __init__(self, max_samples: int = _MAX_SAMPLES) -> None:
+        self._lock = threading.Lock()
+        self._started_at = time.time()
+        self._requests: Counter[tuple[str, str, int]] = Counter()
+        self._errors: Counter[str] = Counter()
+        self._latencies: dict[str, deque[float]] = {}
+        self._max_samples = max_samples
+        self._in_flight = 0
+
+    def begin(self) -> None:
+        with self._lock:
+            self._in_flight += 1
+
+    def finish(
+        self, route: str, status_code: int, duration_ms: float, error_kind: str = ""
+    ) -> None:
+        with self._lock:
+            self._in_flight = max(0, self._in_flight - 1)
+            self._requests[(route, _method_bucket(status_code), status_code)] += 1
+            if error_kind:
+                self._errors[error_kind] += 1
+            samples = self._latencies.setdefault(route, deque(maxlen=self._max_samples))
+            samples.append(duration_ms)
+
+    def note_error(self, kind: str) -> None:
+        """记录一次错误分类结果（缺 Key / 鉴权失败 / 限流 / 网络……）。"""
+        with self._lock:
+            self._errors[kind] += 1
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            requests = [
+                {"route": route, "class": klass, "status": status, "count": count}
+                for (route, klass, status), count in sorted(self._requests.items())
+            ]
+            latencies = {
+                route: _percentiles(list(samples))
+                for route, samples in sorted(self._latencies.items())
+            }
+            total = sum(self._requests.values())
+            errors = dict(self._errors)
+            in_flight = self._in_flight
+        return {
+            "uptime_seconds": round(time.time() - self._started_at, 1),
+            "requests_total": total,
+            "in_flight": in_flight,
+            "requests": requests,
+            "latency_ms": latencies,
+            "error_kinds": errors,
+        }
+
+
+def _method_bucket(status_code: int) -> str:
+    """把状态码归到 2xx/4xx/5xx，便于快速看健康度。"""
+    return f"{status_code // 100}xx"
+
+
+def _percentiles(samples: list[float]) -> dict[str, float]:
+    if not samples:
+        return {}
+    ordered = sorted(samples)
+    result: dict[str, float] = {}
+    for point in _PERCENTILES:
+        index = min(len(ordered) - 1, max(0, round((point / 100) * (len(ordered) - 1))))
+        result[f"p{point}"] = round(ordered[index], 1)
+    result["max"] = round(ordered[-1], 1)
+    result["samples"] = len(ordered)
+    return result
+
+
+#: 进程级单例，API 与测试共用
+METRICS = Metrics()

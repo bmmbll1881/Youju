@@ -58,6 +58,13 @@ class Container:  # 方便集中导入
             min_score=_resolve_min_score(self.settings),
             min_margin=_resolve_min_margin(self.settings),
         )
+        # 阈值必须跟着**实际使用的向量空间**走（索引 provenance 优先于当前配置）：
+        # 配置是语义后端、索引是确定性建的情况下，沿用 0.20/0.14 会把 0.14 的正确证据
+        # 判成"不足"，服务没挂但答不出来（实测 3 条成功用例被误拒答）。
+        self.deterministic_gate = EvidenceGate(
+            min_score=_DEFAULT_MIN_SCORE["deterministic"],
+            min_margin=_DEFAULT_MIN_MARGIN["deterministic"],
+        )
         self.answer_generator = ExtractiveAnswerClient(
             max_sentences=self.settings.answer_max_sentences,
             min_score=self.settings.answer_min_score,
@@ -89,6 +96,7 @@ class Container:  # 方便集中导入
             retriever=self.retriever,
             evidence_builder=self.evidence_builder,
             gate=self.evidence_gate,
+            gate_resolver=self.evidence_gate_for,
             generator=self.answer_generator,
             verifier=self.verifier,
             failure_attributor=self.failure_attributor,
@@ -98,6 +106,16 @@ class Container:  # 方便集中导入
             reranker=self.reranker if self.settings.enable_rerank else None,
         )
         self.agent = RagGraphService(self.components)
+
+    def evidence_gate_for(self, backend: str | None) -> EvidenceGate:
+        """按检索**实际使用的嵌入后端**返回门控。
+
+        优先用确定性阈值的条件：实际后端是 ``deterministic``（无论来自索引 provenance，
+        还是远端不可用后的降级）。其余情况沿用主门控（语义后端或显式配置的阈值）。
+        """
+        if backend == "deterministic":
+            return self.deterministic_gate
+        return self.evidence_gate
 
     def initialize(self):
         """初始化所有组件（建表、创建目录等）"""

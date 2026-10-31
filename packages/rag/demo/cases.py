@@ -11,6 +11,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from evidence_reflective_rag.scoring import answer_matches, split_answer
+
 CASES_PATH = Path(__file__).resolve().parent / "cases.json"
 
 
@@ -54,6 +56,16 @@ def load_dataset(path: Path | None = None) -> dict[str, Any]:
             raise ValueError(f"case {case['id']} 为 success 但缺少 expected_answer")
         if case["expected_route"] != "success" and case.get("expected_answer"):
             raise ValueError(f"case {case['id']} 非 success 却给了 expected_answer")
+        min_top_k = case.get("min_top_k", 1)
+        if not isinstance(min_top_k, int) or min_top_k < 1:
+            raise ValueError(f"case {case['id']} 的 min_top_k 必须是 >=1 的整数")
+        if case["expected_route"] == "success":
+            facts, _ = split_answer(case["expected_answer"])
+            if len(facts) > 1 and min_top_k < len(facts):
+                # 多句答案需要足够的候选片段才能凑齐，否则用例的前提不成立
+                raise ValueError(
+                    f"case {case['id']} 有 {len(facts)} 句答案，但 min_top_k 只有 {min_top_k}"
+                )
     return data
 
 
@@ -82,3 +94,15 @@ def case_by_id(case_id: str) -> dict[str, Any]:
         if case["id"] == case_id:
             return case
     raise KeyError(f"unknown case id: {case_id}")
+
+
+# 判分逻辑在包内（evidence_reflective_rag.scoring），这里再导出给 demo/测试使用。
+__all__ = [
+    "answer_matches",
+    "case_by_id",
+    "cases",
+    "document_map",
+    "documents",
+    "load_dataset",
+    "split_answer",
+]

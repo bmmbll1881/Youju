@@ -161,6 +161,9 @@ class RetrievalResult(BaseModel):
     query: str = ""
     #: True 表示远端嵌入不可用、本次检索临时改用本地确定性向量（质量下降但可用）
     degraded_embedding: bool = False
+    #: 本次检索**实际使用**的嵌入后端（来自索引 provenance，可能与当前配置不同）。
+    #: 门控阈值必须按它取：配置是语义后端、索引是确定性向量时，用 0.20 会误杀 0.14 的正确证据。
+    embedding_backend: str | None = None
 
 
 class EvidenceSet(BaseModel):

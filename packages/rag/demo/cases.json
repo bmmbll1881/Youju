@@ -295,6 +295,85 @@
       "expected_failure_type": "insufficient_coverage",
       "agent_task": "2024年第一季度营业收入是多少？",
       "note": "文档只有2024年年度数据，缺 Q1 证据 → 时间约束拒答"
+    },
+    {
+      "id": "finance_margin_and_rnd",
+      "knowledge_base": "financial_report",
+      "question": "2025年第三季度毛利率和研发费用分别是多少？",
+      "expected_route": "success",
+      "expected_answer": "2025年第三季度毛利率为35%。 [S1]\n2025年第三季度研发费用为8万元。 [S2]",
+      "expected_citations": [
+        "S1",
+        "S2"
+      ],
+      "min_top_k": 3,
+      "agent_task": "根据文档回答：2025年第三季度毛利率和研发费用分别是多少？"
+    },
+    {
+      "id": "finance_receivable_and_sales",
+      "knowledge_base": "financial_report",
+      "question": "公司应收账款余额和销售费用分别是多少？",
+      "expected_route": "success",
+      "expected_answer": "截至2025年9月30日，公司应收账款余额为30万元。 [S1]\n2025年第三季度销售费用为12万元。 [S2]",
+      "expected_citations": [
+        "S1",
+        "S2"
+      ],
+      "min_top_k": 3,
+      "agent_task": "根据文档回答：公司应收账款余额和销售费用分别是多少？"
+    },
+    {
+      "id": "finance_cashflow_and_inventory",
+      "knowledge_base": "financial_report",
+      "question": "2025年第三季度经营活动现金流净额和存货周转天数分别是多少？",
+      "expected_route": "success",
+      "expected_answer": "2025年第三季度经营活动现金流净额为15万元。 [S1]\n2025年第三季度存货周转天数为45天。 [S2]",
+      "expected_citations": [
+        "S1",
+        "S2"
+      ],
+      "min_top_k": 3,
+      "agent_task": "根据文档回答：2025年第三季度经营活动现金流净额和存货周转天数分别是多少？"
+    },
+    {
+      "id": "contract_payment_and_delivery",
+      "knowledge_base": "contract",
+      "question": "首期款项金额和交付时间分别是什么？",
+      "expected_route": "success",
+      "expected_answer": "甲方应在合同签署后五个工作日内支付首期款项人民币50万元。 [S1]\n乙方应在2026年3月31日前完成交付。 [S2]",
+      "expected_citations": [
+        "S1",
+        "S2"
+      ],
+      "min_top_k": 3,
+      "agent_task": "根据文档回答：首期款项金额和交付时间分别是什么？"
+    },
+    {
+      "id": "contract_confidentiality_and_term",
+      "knowledge_base": "contract",
+      "question": "保密义务期限和合同有效期分别是多久？",
+      "expected_route": "success",
+      "expected_answer": "保密义务在合同终止后继续有效三年。 [S1]\n本合同有效期自2025年1月1日起至2027年12月31日止。 [S2]",
+      "expected_citations": [
+        "S1",
+        "S2"
+      ],
+      "min_top_k": 3,
+      "agent_task": "根据文档回答：保密义务期限和合同有效期分别是多久？"
+    },
+    {
+      "id": "contract_arbitration_and_ip",
+      "knowledge_base": "contract",
+      "question": "合同争议的仲裁机构和知识产权归属分别是什么？",
+      "expected_route": "success",
+      "expected_answer": "因本合同产生的争议提交上海仲裁委员会仲裁。 [S1]\n本合同项下产生的知识产权归甲方所有。 [S2]",
+      "expected_citations": [
+        "S1",
+        "S2"
+      ],
+      "min_top_k": 5,
+      "agent_task": "根据文档回答：合同争议的仲裁机构和知识产权归属分别是什么？",
+      "note": "仲裁段在确定性 n-gram 下被长句稀释（dense 为负），需要更深候选才能取到"
     }
   ]
 }

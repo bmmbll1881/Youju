@@ -144,6 +144,9 @@ class DenseRetriever:
             hits=hits,
             query=query,
             degraded_embedding=degraded,
+            embedding_backend="deterministic"
+            if degraded
+            else version.config.get("embedding_backend"),
         )
 
     def _degraded_score_chunks(self, index_id: str, dim: int, query_vector: list[float]):
@@ -426,6 +429,20 @@ class DenseRetriever:
             ),
             hits=hits,
             query="; ".join(r.query for r in results if r.query),
+            # 任一轮降级就整体标记为降级：下游门控要按降级后的向量空间取阈值，
+            # 否则融合一次就把标记丢掉，语义阈值会误杀确定性分数（实测 3 条被误拒答）。
+            degraded_embedding=any(getattr(r, "degraded_embedding", False) for r in results),
+            embedding_backend=next(
+                (
+                    "deterministic"
+                    if getattr(r, "degraded_embedding", False)
+                    else getattr(r, "embedding_backend", None)
+                    for r in results
+                    if getattr(r, "degraded_embedding", False)
+                    or getattr(r, "embedding_backend", None)
+                ),
+                None,
+            ),
         )
 
     def fuse_query_results(

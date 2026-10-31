@@ -72,3 +72,24 @@ def test_rerank_rejects_invalid_parameters():
         Reranker(top_n=0)
     with pytest.raises(ValueError, match="weights"):
         Reranker(weights=(0.0, 0.0, 0.0, 0.0))
+
+
+def test_rerank_preserves_retrieval_metadata():
+    """重排只能换顺序，不能把降级标记/向量空间丢掉。
+
+    早期版本重建了 RetrievalResult，``degraded_embedding`` 与 ``embedding_backend``
+    静默变成默认值，门控于是按语义阈值去卡确定性分数，正确证据被误判为不足。
+    """
+    result = RetrievalResult(
+        index_version_id="idx_1",
+        hits=[_hit("c1", "合同有效期自2025年1月1日起。", 1, dense=0.14)],
+        query="合同有效期",
+        degraded_embedding=True,
+        embedding_backend="deterministic",
+    )
+    reranked = Reranker().rerank("合同有效期", result)
+
+    assert reranked.degraded_embedding is True
+    assert reranked.embedding_backend == "deterministic"
+    assert reranked.index_version_id == "idx_1"
+    assert reranked.query == "合同有效期"

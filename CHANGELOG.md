@@ -31,6 +31,9 @@
 - [x] 阶段三：回归护栏与清理（#2 #3）—— 见下节
 - [x] 阶段四：可观测性补齐（#5）+ 收口验证 —— 见下节
 
+> 审计结论：6 项里 5 项已修（#1 #2 #3 #4 #5），#6（序列/趋势问句无执行器）作为下一轮候选，
+> 已在"遗留"里写明取舍理由。
+
 ### 阶段四：可观测性补齐（#5）与收口
 
 **#5 `/metrics` 看不到知识库侧的结果**：之前只统计 Agent 自身的 HTTP 路由，
@@ -54,7 +57,7 @@ RAG 服务在另一个进程里，它的 trace 这里看不到——Agent 手里
 **涉及文件**：`agent/metrics.py`（新增 `note_knowledge` 与 `knowledge` 段）、
 `agent/agent.py`（知识库结果入指标）、`README.md`（`/metrics` 说明）。
 
-**收口验证**：`packages/rag` 424+ passed、`packages/agent` 161 passed / 1 skipped、
+**收口验证**：`packages/rag` 424 passed、`packages/agent` 162 passed / 1 skipped、
 `react-agent eval` 48/48（路由 / 答案 / 引用 / 原因 四项全对）、ruff check + format 全过、
 端到端 HTTP 与 CLI 均验证过（新原因字段随事件与响应透出）。
 

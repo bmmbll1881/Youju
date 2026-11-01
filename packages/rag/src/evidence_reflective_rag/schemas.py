@@ -213,7 +213,7 @@ class FailureReport(BaseModel):
     failure_type: FailureType
     root_cause: str
     #: 具体原因（这一次的门控判断 / 校验问题），不是按类型写死的通用文案。
-    #: 例如"no evidence for 研发费用 on 第三季度"、"the follow-up asks for 2024 …"
+    #: 例如「no evidence for 研发费用 on 第三季度」、"the follow-up asks for 2024 …"
     detail: str | None = None
     evidence_chunk_ids: list[str] = []
     verifier_issue_ids: list[str] = []

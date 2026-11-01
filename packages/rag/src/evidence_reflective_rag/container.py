@@ -72,7 +72,7 @@ class Container:  # 方便集中导入
         )
         # 阈值必须跟着**实际使用的向量空间**走（索引 provenance 优先于当前配置）：
         # 配置是语义后端、索引是确定性建的情况下，沿用 0.20/0.14 会把 0.14 的正确证据
-        # 判成"不足"，服务没挂但答不出来（实测 3 条成功用例被误拒答）。
+        # 判成「不足」，服务没挂但答不出来（实测 3 条成功用例被误拒答）。
         self.deterministic_gate = EvidenceGate(
             min_score=_DEFAULT_MIN_SCORE["deterministic"],
             min_margin=_DEFAULT_MIN_MARGIN["deterministic"],

@@ -139,7 +139,7 @@ class Repository:
             "(SELECT id FROM index_versions WHERE knowledge_base_id=?)",
             (kb_id,),
         )["n"]
-        # 活跃索引的片段数才是"当前实际检索规模"，历史版本只是没被清理
+        # 活跃索引的片段数才是「当前实际检索规模」，历史版本只是没被清理
         active_id = self.resolve_active_index(kb_id)
         active_chunks = (
             self.db.fetch_one(
@@ -160,7 +160,7 @@ class Repository:
         """删除知识库及其文档、索引、问答与失败记录（外键级联）。
 
         对象文件**不在这里删**：``objects/<sha256>`` 是内容寻址的，可能被其它知识库的文档
-        共享。这里只返回"删除后不再被引用的 sha256"，由调用方决定是否回收磁盘。
+        共享。这里只返回「删除后不再被引用的 sha256」，由调用方决定是否回收磁盘。
 
         Returns:
             删除统计；知识库不存在时返回 ``None``。

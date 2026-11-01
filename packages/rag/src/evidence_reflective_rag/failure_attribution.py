@@ -163,7 +163,7 @@ class FailureAttributor:
 
         ``detail`` 是**这一次**的具体原因（门控判断或校验问题原文）。
         ``root_cause`` 保持按类型写死的通用表述——两者分工不同：
-        前者告诉调用方"到底缺什么"，后者用于聚合统计。
+        前者告诉调用方「到底缺什么」，后者用于聚合统计。
         """
         failure_type = attribution.failure_type
         return FailureReport(

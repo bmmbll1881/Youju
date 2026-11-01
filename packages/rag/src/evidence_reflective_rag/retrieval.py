@@ -114,11 +114,11 @@ class DenseRetriever:
             query_vectors = await client.embed([query])
         except EmbeddingProviderUnavailable as error:
             # 远端嵌入（Ollama / 云端）不可用时默认降级：把查询与片段**都**用本地确定性
-            # 向量重算，保证向量空间一致；这只是"能答"，检索质量会下降，因此打标记。
+            # 向量重算，保证向量空间一致；这只是「能答」，检索质量会下降，因此打标记。
             if getattr(self.settings, "embedding_fallback", "deterministic") != "deterministic":
                 raise
             # 降级原因必须可见：否则调用方只看到 degraded_embedding=True，不知道是服务没起、
-            # 超时还是模型缺失。按"后端+地址"去重，避免每次查询刷屏。
+            # 超时还是模型缺失。按「后端+地址」去重，避免每次查询刷屏。
             key = f"{version.config.get('embedding_backend')}@{version.config.get('embedding_base_url')}"
             if key not in _DEGRADED_WARNINGS:
                 _DEGRADED_WARNINGS.add(key)

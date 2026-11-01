@@ -1,7 +1,7 @@
-"""Token 用量与成本计量：把"这次问答花了多少钱"变成可观测数据。
+"""Token 用量与成本计量：把「这次问答花了多少钱」变成可观测数据。
 
 为什么要单独一层：``call_llm`` 的返回类型是 ``str``（回答内容），大量调用方与测试依赖这个契约，
-不应该为了传 usage 改成元组。这里用 **contextvars** 把"当前这次 run 的计量器"挂在协程上下文上：
+不应该为了传 usage 改成元组。这里用 **contextvars** 把「当前这次 run 的计量器」挂在协程上下文上：
 
 * ``call_llm`` 每次拿到 ``usage`` 就 ``record_usage(...)``，不需要知道谁在跑；
 * ``run_agent`` 用 ``meter_run()`` 开一个计量器，每步读增量、结束时汇总；
@@ -91,14 +91,14 @@ class UsageMeter:
         }
 
     def delta_since(self, prompt_tokens: int, completion_tokens: int) -> tuple[int, int]:
-        """返回相对某个基点的增量（用于"本步花了多少"）。"""
+        """返回相对某个基点的增量（用于「本步花了多少」）。"""
         return (
             self.prompt_tokens - prompt_tokens,
             self.completion_tokens - completion_tokens,
         )
 
 
-#: 当前协程/任务上下文里的计量器；None 表示"没人记账"（例如单独调 call_llm 的脚本）
+#: 当前协程/任务上下文里的计量器；None 表示「没人记账」（例如单独调 call_llm 的脚本）
 _CURRENT_METER: ContextVar[UsageMeter | None] = ContextVar("react_agent_usage_meter", default=None)
 
 

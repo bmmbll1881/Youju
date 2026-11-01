@@ -116,7 +116,7 @@ def _vector_space(version) -> str:
         return "无活跃索引"
     config = version.config or {}
     backend = str(config.get("embedding_backend") or "?")
-    # 确定性后端没有"模型"，只记录算法；把 qwen 的模型名显示出来会误导人
+    # 确定性后端没有「模型」，只记录算法；把 qwen 的模型名显示出来会误导人
     model = config.get("embedding_algorithm") if backend == "deterministic" else None
     parts = [
         backend,
@@ -311,7 +311,7 @@ def _local_json(url: str, timeout: float = 2.0):
 
 
 def _active_index_embedding(data_dir: Path | None) -> list[tuple[str, str, int]]:
-    """读取现有活跃索引记录的向量空间，用于发现"改了配置但没重建索引"。"""
+    """读取现有活跃索引记录的向量空间，用于发现「改了配置但没重建索引」。"""
     import sqlite3
 
     if data_dir is None:
@@ -347,7 +347,7 @@ def _active_index_embedding(data_dir: Path | None) -> list[tuple[str, str, int]]
 
 
 def _embedding_section(line, data_dir: Path | None) -> None:
-    """打印嵌入后端、服务可达性与"配置/索引是否一致"。"""
+    """打印嵌入后端、服务可达性与「配置/索引是否一致」。"""
     print("- 嵌入后端（决定检索质量与建库耗时）")
     try:
         from evidence_reflective_rag.config import Settings as RagSettings
@@ -643,7 +643,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
 
     settings = RagSettings(data_dir=data_dir)
     if not args.json:
-        # 确定性后端没有"模型"，显示 qwen 的模型名会让人以为在用语义检索
+        # 确定性后端没有「模型」，显示 qwen 的模型名会让人以为在用语义检索
         model = (
             settings.embedding_model
             if settings.embedding_provider != "deterministic"
@@ -682,7 +682,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
             # 拒答用例没有答案，引用项不适用，跟随答案项判定
             citation_ok = answer_ok
 
-        # 拒答原因：说清"缺什么"，而不只是失败类型。成功用例要求"没有失败报告"。
+        # 拒答原因：说清「缺什么」，而不只是失败类型。成功用例要求「没有失败报告」。
         report = container_for(top_k).repository.get_failure_report(run.id)
         expected_reason = case.get("expected_failure_reason")
         if expected_reason:

@@ -6,7 +6,7 @@
 1. **参数用关键字传**。早期版本 ``compress_conversation(history, llm, task, system_prompt, ...)``
    的调用方把 ``system`` 与 ``initial_task`` 传反了，压缩后系统提示词变成一条 user 消息、
    任务变成 system 提示词——只在长会话触发，日志里看不出异常，模型行为却完全跑偏。
-2. **摘要必须保留"已经答过的结论"**。只写"用户目标 + 待办"会让压缩后的模型重复检索已答过的问题，
+2. **摘要必须保留「已经答过的结论」**。只写「用户目标 + 待办」会让压缩后的模型重复检索已答过的问题，
    或忘掉带引用编号的事实。
 3. **保留窗口要对齐到用户提问**。按条数硬切可能把 recent 窗口切在 assistant 或 observation 中间，
    留下半截工具输出，模型会读到没有上下文的残句。
@@ -28,7 +28,7 @@ LLMCallable = Callable[[list[dict[str, str]], str | None, str, int | None], Awai
 #: 摘要最大字符数（超过会被截断，避免摘要本身把上下文又撑爆）
 SUMMARY_MAX_CHARS = 2000
 
-#: 摘要提示词：分节写清楚，尤其要保留"已确认的结论与引用"
+#: 摘要提示词：分节写清楚，尤其要保留「已确认的结论与引用」
 SUMMARY_PROMPT = """请把下面的对话历史压缩成结构化摘要，供后续对话继续使用。
 
 必须包含以下小节：
@@ -65,7 +65,7 @@ def should_compress(messages: list[dict], limit: int) -> bool:
 
 
 def _first_user_message(messages: list[dict]) -> str:
-    """会话的第一条用户消息，作为压缩后要保留的"初始任务"。"""
+    """会话的第一条用户消息，作为压缩后要保留的「初始任务」。"""
     for message in messages:
         if message.get("role") == "user":
             return str(message.get("content", ""))

@@ -227,7 +227,7 @@ class HistoryManager:
             history.insert(0, {"role": "system", "content": build_system_prompt()})
 
         # 已有的历史里**没有**本轮问题，必须追加：否则多轮对话的第二个问题根本进不了
-        # messages，模型只能看到上一轮问答然后"接着聊"，答案与本轮提问无关。
+        # messages，模型只能看到上一轮问答然后「接着聊」，答案与本轮提问无关。
         # 落地一次，保证即使本轮推理中途失败，用户的问题也不会丢。
         history.append({"role": "user", "content": self.task})
         return await self.save(history)
@@ -414,14 +414,14 @@ async def _execute_action(
         return observation
 
     observation = format_observation(raw_output)
-    # 非 success 状态把约束写进历史，避免模型"顺手"用常识补齐证据缺口
+    # 非 success 状态把约束写进历史，避免模型「顺手」用常识补齐证据缺口
     constraint = constraint_for(raw_output)
     if constraint:
         observation = f"{observation}\n\n{constraint}"
     await emit("tool_call", {"tool_name": tool_name, "tool_input": tool_input})
     await emit("tool_output", {"output": observation, "duration_ms": _elapsed_ms(started_at)})
     if isinstance(raw_output, dict) and "status" in raw_output:
-        # 知识库侧结果进指标：只看 HTTP 200 看不出"答了还是拒了"，
+        # 知识库侧结果进指标：只看 HTTP 200 看不出「答了还是拒了」，
         # 拒答原因更是回答质量问题的那一半
         METRICS.note_knowledge(
             status=str(raw_output.get("status") or ""),
@@ -438,7 +438,7 @@ async def _execute_action(
                 "citations": raw_output.get("citations") or [],
                 "failure_type": raw_output.get("failure_type"),
                 # 服务端给出的具体原因（缺哪条证据、哪个时间对不上）：
-                # 拒答时用户要看到的是"到底缺什么"，不是笼统的"证据不足"
+                # 拒答时用户要看到的是「到底缺什么」，不是笼统的「证据不足」
                 "reason": raw_output.get("reason"),
             },
         )
@@ -501,7 +501,7 @@ async def _run_agent_inner(
                 step_completion_tokens = meter.completion_tokens
                 response_text = await llm_call(llm_messages, None, session_id, current_step)
                 await emit("llm_complete", {"duration_ms": _elapsed_ms(started_at)})
-                # 本步用量：让前端/客户端能实时看到"这一问花了多少"，而不只是等最终汇总
+                # 本步用量：让前端/客户端能实时看到「这一问花了多少」，而不只是等最终汇总
                 delta_prompt, delta_completion = meter.delta_since(
                     step_prompt_tokens, step_completion_tokens
                 )
@@ -573,7 +573,7 @@ async def run_agent(
     Args:
         usage_sink: 可选的 dict，函数返回/抛出前会把本次 run 的 token 与成本写进去
             （``prompt_tokens`` / ``completion_tokens`` / ``total_tokens`` / ``calls`` /
-            ``cost_cny``）。用"就地填充"而不是改返回值，避免破坏既有调用方。
+            ``cost_cny``）。用「就地填充」而不是改返回值，避免破坏既有调用方。
 
     用量通过 contextvar 归属当前 run，因此并发请求各自记账、互不影响；
     即使中途失败也会在 ``finally`` 里汇总，失败请求的成本同样可见。

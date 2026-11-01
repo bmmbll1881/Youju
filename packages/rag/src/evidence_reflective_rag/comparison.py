@@ -1,20 +1,19 @@
-"""跨片段比较（多跳的一类）：把"哪个季度毛利率最高"这类问题答成可读、可溯源的结论。
+"""跨片段比较（多跳的一类）：把「哪个季度毛利率最高」这类问题答成可读、可溯源的结论。
 
-为什么需要单独一层：抽取式生成器只会"挑最相关的整句"，它不理解"最高/最低"。
-证据里同时有 Q1 29%、Q2 32%、Q3 35% 时，它可能挑到 Q3（碰巧），也可能挑到 Q1（主题最相关），
-而且**无法解释比较依据**。
+抽取式生成器只选「最相关的一句」，不理解「最高/最低」：证据同时含 Q1 29%、Q2 32%、Q3 35% 时，
+它可能选中 Q3（碰巧），也可能选中 Q1（主题最相关），且无法说明比较依据。
 
 这里的做法完全确定性、可解释：
 
-1. 识别比较意图（最高/最低/最大/最小…）与"哪个/哪一"这类选择疑问；
-2. 在检索到的候选片段上抽"属性 ↔ 数值"对（复用 :mod:`factcheck` 的抽取器）；
+1. 识别比较意图（最高/最低/最大/最小…）与「哪个/哪一」这类选择疑问；
+2. 在检索到的候选片段上抽「属性 ↔ 数值」对（复用 :mod:`factcheck` 的抽取器）；
 3. 只保留属性出现在问题里的那些对，按同一单位分组（百分号与金额不可混比）；
 4. 组内比较取极值，把**该值所在的原句**配上 ``[Sx]`` 作为首行结论；
 5. 可比项少于 2 个就放弃，交回普通生成流程——宁可答不出，也不要假装比较过。
 
 答案对用户是两行：结论（原文整句）+ 明细（全部候选按序排列，引用统一放行尾）。
-明细不能省——只给一个数字，用户无从判断"最高"是怎么得出来的；而且明细里的每个值
-仍然来自原文，事实级校验照旧生效，不会因为"可读化"放宽证据要求。
+明细不能省——只给一个数字，用户无从判断「最高」是怎么得出来的；而且明细里的每个值
+仍然来自原文，事实级校验照旧生效，不会因为「可读化」放宽证据要求。
 """
 
 from __future__ import annotations
@@ -41,7 +40,7 @@ _SENTENCE_SPLIT = re.compile(r"(?<=[。！？；])|\n")
 
 @dataclass(frozen=True)
 class ComparisonIntent:
-    """一次比较请求。属性词不在这里固定，而是"证据里抽到的属性必须出现在问题里"。"""
+    """一次比较请求。属性词不在这里固定，而是「证据里抽到的属性必须出现在问题里」。"""
 
     direction: str  # "max" | "min"
 
@@ -99,22 +98,22 @@ class ComparisonResult:
 
 
 def detect(question: str) -> ComparisonIntent | None:
-    """判断问题是否在要求"跨多个取值做极值比较"。"""
+    """判断问题是否在要求「跨多个取值做极值比较」。"""
     if not question:
         return None
     direction = detect_direction(question)
     if direction is None:
         return None
-    # "最高"必须配"哪个/哪一"才是挑一项；"最高值是多少"属于普通取值问题
+    # 「最高」必须配「哪个/哪一」才是挑一项；「最高值是多少」属于普通取值问题
     if not _SELECTION.search(question):
         return None
     return ComparisonIntent(direction=direction)
 
 
 def detect_direction(text: str) -> str | None:
-    """只看极值词判断方向（不做"哪个"检查）。
+    """只看极值词判断方向（不做「哪个」检查）。
 
-    多跳问句的前半句（"毛利率最高的季度"）没有"哪个"，但仍是在做极值比较，
+    多跳问句的前半句（「毛利率最高的季度」）没有「哪个」，但仍是在做极值比较，
     所以单独暴露出来给 :mod:`multihop` 用。
     """
     if not text or not _EXTREMUM.search(text):
@@ -135,7 +134,7 @@ def parse_value(token: str) -> tuple[float, str] | None:
     scale = _UNIT_SCALE.get(unit)
     if scale is None:
         return None
-    # 单位桶：百分比自成一体；金额按"元"折算后可以互比（万/亿）
+    # 单位桶：百分比自成一体；金额按「元」折算后可以互比（万/亿）
     bucket = "%" if unit == "%" else "currency"
     return number * scale, bucket
 
@@ -157,8 +156,8 @@ def label_for(sentence: str) -> str:
     """抽取实体标签（季度/产品/机构/年份），用于明细行区分候选。抽不到返回空串。
 
     具体优先级在 :mod:`entities` 里：季度 > 产品 > 机构 > 年份。
-    产品/机构标签是"比较多个公司、多个型号"这类问题的可读性前提——
-    只有年份标签时，明细行会变成一串重复的 "2025年"。
+    产品/机构标签是「比较多个公司、多个型号」这类问题的可读性前提——
+    只有年份标签时，明细行会变成一串重复的 「2025年」。
     """
     return _entity_label_for(sentence)
 
@@ -168,7 +167,7 @@ def _render_item(item: ComparedItem) -> str:
 
 
 def _labeled_uniquely(ranked: tuple[ComparedItem, ...]) -> bool:
-    """标签必须齐全且互不相同，否则明细行反而更难读（"第三季度 35%，第三季度 32%"）。"""
+    """标签必须齐全且互不相同，否则明细行反而更难读（「第三季度 35%，第三季度 32%」）。"""
     labels = [item.label for item in ranked]
     return all(labels) and len(set(labels)) == len(labels)
 
@@ -193,7 +192,7 @@ def _render(winner: ComparedItem, ranked, attribute: str, direction: str) -> str
         answer="", winner=winner, ranked=ranked, attribute=attribute, direction=direction
     )
     # 引用紧邻书写（"[S1][S2]"）：校验器按句号切句后会把它们并回上一句；
-    # 带空格的 "[S1] [S2]" 不是单个"纯引用片段"，会被当成无引用的断言。
+    # 带空格的 「[S1] [S2]「 不是单个」纯引用片段」，会被当成无引用的断言。
     citations = "".join(f"[{citation}]" for citation in provisional.citations)
     return f"{provisional.headline}\n{provisional.detail} {citations}"
 
@@ -207,7 +206,7 @@ def compare_with_direction(
 
     Args:
         attribute_scope: 用于筛属性的文本（通常就是问题；多跳时是前半句）
-        direction: ``"max"`` 或 ``"min"``
+        direction: ``「max「`` 或 ``」min」``
         hits: ``EvidenceSet.hits``（顺序决定 ``[S1]``… 的编号）
 
     Returns:

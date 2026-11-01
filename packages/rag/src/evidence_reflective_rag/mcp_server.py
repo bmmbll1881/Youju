@@ -224,8 +224,8 @@ def _shape_result(run: Run, knowledge_base: str) -> dict[str, Any]:
         "route": run.route.value if run.route else None,
         "run_id": run.id,
         "failure_type": report.failure_type.value if report else None,
-        # 具体原因：门控判断 / 校验问题原文（如"缺第三季度的研发费用"）。
-        # 调用方（Agent）据此向用户说明到底缺什么，而不是只说"证据不足"。
+        # 具体原因：门控判断 / 校验问题原文（如「缺第三季度的研发费用」）。
+        # 调用方（Agent）据此向用户说明到底缺什么，而不是只说「证据不足」。
         "reason": report.detail if report else None,
         "evidence": evidence,
         "message": _STATUS_MESSAGES.get(status, "unknown route"),

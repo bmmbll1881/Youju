@@ -24,7 +24,7 @@ _PROVENANCE_KEYS = (
 
 
 def _chunk_key(text: str) -> str:
-    """以文本哈希作为"这段内容是否已经算过向量"的键。"""
+    """以文本哈希作为「这段内容是否已经算过向量」的键。"""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -33,7 +33,7 @@ def _provenance(config: dict) -> tuple:
 
 
 def _expected_provenance(settings) -> tuple:
-    """按当前配置推导"将要写入索引"的向量空间，用于判断旧向量能否复用。
+    """按当前配置推导「将要写入索引」的向量空间，用于判断旧向量能否复用。
 
     只看配置而不是看实际调用结果：远端不可用时会降级，此时宁可重算也不复用，
     避免把两套向量混进同一个索引。

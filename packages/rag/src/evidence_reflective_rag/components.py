@@ -19,5 +19,5 @@ class RagComponents:
     settings: object
     #: 可选：RRF 融合后的多信号重排；None 表示不重排
     reranker: object | None = None
-    #: 按"实际使用的嵌入后端"解析门控（阈值随向量空间切换）；None 表示始终用 gate
+    #: 按「实际使用的嵌入后端」解析门控（阈值随向量空间切换）；None 表示始终用 gate
     gate_resolver: object | None = None

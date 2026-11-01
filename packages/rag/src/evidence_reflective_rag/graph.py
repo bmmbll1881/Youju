@@ -34,7 +34,7 @@ class RagGraphState(TypedDict, total=False):
     failure_report: Any
     reflection_plan: Any
     verification_report: Any
-    #: 派生结论行（差值与百分比）：校验时改走"从引用片段重算"
+    #: 派生结论行（差值与百分比）：校验时改走「从引用片段重算」
     derived_claims: list[str]
 
 
@@ -132,7 +132,7 @@ def build_rag_graph(components, checkpointer=None):
 
     def evidence_gate(state):
         # 阈值必须与检索**实际使用的向量空间**一致：语义向量余弦 0.4-0.9、字符 n-gram
-        # 只有 0.05-0.5，共用一个绝对值会把正确证据判成"不足"（配置与索引不一致、
+        # 只有 0.05-0.5，共用一个绝对值会把正确证据判成「不足」（配置与索引不一致、
         # 或远端不可用降级时都会发生）。
         resolver = getattr(components, "gate_resolver", None)
         gate = resolver(state.get("embedding_backend")) if resolver else components.gate
@@ -183,16 +183,16 @@ def build_rag_graph(components, checkpointer=None):
         }
 
     async def generation(state):
-        # 两跳（"毛利率最高的季度，营业收入是多少"）：先比较定实体，再取该实体的另一属性。
+        # 两跳（「毛利率最高的季度，营业收入是多少」）：先比较定实体，再取该实体的另一属性。
         # 只有两跳都拿到原文整句才算成功；缺任何一半都拒答——只答前半句等于没回答问题。
         hits = state["evidence"].hits
         answer = None
         short_circuit_reason = None
         derived_claims: list[str] = []
 
-        # 区间比较（"第三季度比第二季度增长多少"）：这是算术，不是检索。
+        # 区间比较（「第三季度比第二季度增长多少」）：这是算术，不是检索。
         # 两条原句各自带引用，差值/百分比作为**派生结论**单独一行——
-        # 它不在任何原文里，因此校验改走"从引用片段重算"（见 DeltaClaimVerifier）。
+        # 它不在任何原文里，因此校验改走「从引用片段重算」（见 DeltaClaimVerifier）。
         if getattr(settings, "enable_delta", True):
             delta_resolved = delta.resolve(state["question"], hits)
             if delta_resolved is not None:
@@ -255,7 +255,7 @@ def build_rag_graph(components, checkpointer=None):
                         else "the evidence does not support the first hop of a multi-hop question"
                     )
 
-        # 一句里同时挑多个极值（"毛利率最高、净利润最低的那个季度"）：没有唯一答案。
+        # 一句里同时挑多个极值（「毛利率最高、净利润最低的那个季度」）：没有唯一答案。
         # 这类问题以前会落到生成器手里，挑一条最相关的句子冒充结论——宁可拒答。
         if answer is None:
             ambiguity = multihop.ambiguous(state["question"])
@@ -269,7 +269,7 @@ def build_rag_graph(components, checkpointer=None):
                 answer = "证据不足。"
                 short_circuit_reason = ambiguity
 
-        # 跨片段比较（"哪个季度毛利率最高"）：抽取式生成器只会挑最相关的一句，
+        # 跨片段比较（「哪个季度毛利率最高」）：抽取式生成器只会挑最相关的一句，
         # 不会比较数值。这里先用确定性比较器试一次，成功就用它的原句 + 引用。
         comparison_result = None
         if answer is None and getattr(settings, "enable_comparison", True):
@@ -292,7 +292,7 @@ def build_rag_graph(components, checkpointer=None):
             and comparison.detect(state["question"])
         ):
             # 问题明确在要求比较，但证据里凑不齐两个可比取值：直接拒答。
-            # 不能退回"挑最相关的一句"——那会把某一个季度的数字说成"最高"。
+            # 不能退回「挑最相关的一句」——那会把某一个季度的数字说成「最高」。
             _trace(
                 repository,
                 state["run_id"],
@@ -302,7 +302,7 @@ def build_rag_graph(components, checkpointer=None):
             answer = "证据不足。"
         elif answer is None:
             answer = await components.generator.generate(state["question"], state["evidence"])
-        # 生成器找不到能回答问题的整句时会输出"证据不足。"。这属于拒答，
+        # 生成器找不到能回答问题的整句时会输出「证据不足。」。这属于拒答，
         # 不能当成 success 返回（早期版本会把它当作正常答案通过校验）。
         abstained = not answer or answer.strip().rstrip("。.") == "证据不足"
         _trace(
@@ -318,7 +318,7 @@ def build_rag_graph(components, checkpointer=None):
         )
         if abstained:
             # 两跳失败要说清是哪一跳、缺什么，否则失败报告只有一句
-            # "没有句子能回答问题"，排查时得把 trace 逐条翻回来。
+            # 「没有句子能回答问题」，排查时得把 trace 逐条翻回来。
             decision = EvidenceDecision(
                 decision=EvidenceDecisionType.RETRY,
                 reason=short_circuit_reason or "no retrieved sentence answers the question",

@@ -1,19 +1,18 @@
 """区间比较：把「A 比 B 增长多少」算成差值 + 百分比，并且能被独立重算。
 
-为什么单独一层：这不是"找一句话"，而是**算术**。抽取式生成器只会挑一句最相关的原句，
-它给不出差值；而差值又不存在于任何原文里——所以生成与校验必须成对设计：
+差值不属于原文，而是算术结果，因此生成与校验必须成对设计：
 
 * 生成：两条原句（各自带引用）+ 一行计算结论；
 * 校验：计算结论**不走字面匹配**，而是从引用片段里重新取两个值、重新算一遍，
   对不上就判 ``verification_failed``（见 :func:`verify_line`）。
 
-边界一次说清，宁可拒答也不给一个"看起来对"的数：
+边界一次说清，宁可拒答也不给一个「看起来对」的数：
 
 ============================  ==================================================
 情况                          处理
 ============================  ==================================================
 基期（B）为零                  不给百分比，注记「基期为零」
-基期（B）为负                  不给百分比，注记「基期为负」（负基期的"增长率"没有公认语义）
+基期（B）为负                  不给百分比，注记「基期为负」（负基期的「增长率」没有公认语义）
 两期相等                       输出「持平，差值为零」
 指标单位不同（% vs 金额）       拒答：百分比与金额不可相减
 A 与 B 是同一个实体            拒答：自己减自己没有意义
@@ -31,10 +30,10 @@ from . import comparison, entities
 from .comparison import ComparedItem
 from .factcheck import extract_facts
 
-#: "比 / 较 / 相比 / 对比"——没有比较词就不是区间比较
+#: 「比 / 较 / 相比 / 对比」——没有比较词就不是区间比较
 _COMPARATOR = re.compile(r"比|较|相比|对比")
-#: 增减方向词（也接受"高/低/多/少"，"A 比 B 高多少"同样要求差值）
-#: 注意"多少"里的 多/少 不是增减词，必须排除——否则"…营业收入是多少"会被当成区间比较
+#: 增减方向词（也接受「高/低/多/少」，「A 比 B 高多少」同样要求差值）
+#: 注意「多少」里的 多/少 不是增减词，必须排除——否则「…营业收入是多少」会被当成区间比较
 _GROWTH = re.compile(r"增长|增加|上升|提高|扩大|下降|减少|降低|收窄|缩小|高|低|多(?!少)|(?<!多)少")
 #: 取值意图
 _ASK = re.compile(r"多少|几|百分|幅度|率|差")
@@ -50,7 +49,7 @@ _TAIL = re.compile(
     r"。?$"
 )
 
-#: 单位 -> 倍率（用于把"10万元"折回与证据可比的基础数值）
+#: 单位 -> 倍率（用于把「10万元」折回与证据可比的基础数值）
 _UNIT_SCALE = {
     "万亿元": 1e12,
     "亿元": 1e8,
@@ -67,7 +66,7 @@ _PCT_ROUNDING_TOLERANCE = 0.02
 
 @dataclass(frozen=True)
 class DeltaPlan:
-    """一次区间比较请求：``left`` 是"比"之前的那个，``right`` 是基期。"""
+    """一次区间比较请求：``left`` 是「比」之前的那个，``right`` 是基期。"""
 
     question: str
     left: entities.Entity
@@ -89,7 +88,7 @@ class DeltaResult:
 
     @property
     def diff_text(self) -> str:
-        """差值只报绝对量：方向由"增长/下降"这个词表达，不要写成"下降 -10 万元"。"""
+        """差值只报绝对量：方向由「增长/下降」这个词表达，不要写成「下降 -10 万元」。"""
         unit, scale = _display_unit(self.left.display)
         return f"{_format_number(abs(self.diff) / scale)}{unit}"
 
@@ -163,10 +162,10 @@ def _display_unit(display: str) -> tuple[str, float]:
 
 
 def _select_pair(found: list[entities.Entity]) -> tuple[entities.Entity, entities.Entity] | None:
-    """挑出"要比的那两个实体"。
+    """挑出「要比的那两个实体」。
 
     按季度 > 产品 > 机构 > 年份找**同一类恰好两个**的实体：一句话里往往还带着年份
-    （"2025年第三季度比第二季度增长多少"），年份是上下文而不是比较对象。
+    （「2025年第三季度比第二季度增长多少」），年份是上下文而不是比较对象。
     """
     for kind in (entities.QUARTER, entities.PRODUCT, entities.ORG, entities.YEAR):
         raw = [entity for entity in found if entity.kind == kind]
@@ -178,7 +177,7 @@ def _select_pair(found: list[entities.Entity]) -> tuple[entities.Entity, entitie
         if len(candidates) == 2:
             return candidates[0], candidates[1]
         if len(candidates) == 1 and len(raw) >= 2:
-            # "第三季度比第三季度"：两侧是同一个实体。照样返回，让 compute 给出明确拒绝理由
+            # 「第三季度比第三季度」：两侧是同一个实体。照样返回，让 compute 给出明确拒绝理由
             return raw[0], raw[1]
         if len(candidates) > 2:
             return None
@@ -213,7 +212,7 @@ def _item_for(
     attribute: str,
     hits: list,
 ) -> ComparedItem | None:
-    """找到"这个实体 + 这个指标"的原句。"""
+    """找到「这个实体 + 这个指标」的原句。"""
     for index, hit in enumerate(hits, start=1):
         for sentence in comparison.sentences_of(hit.text):
             if not entities.matches(entity, sentence):
@@ -286,7 +285,7 @@ def _outcome(left: ComparedItem, right: ComparedItem, attribute: str) -> DeltaOu
         if right_value == 0:
             pct, note = None, "基期为零"
         elif right_value < 0:
-            # 负基期上算"增长率"没有公认口径：50 万对 -100 万，增长率是 -150% 还是 +150%？
+            # 负基期上算「增长率」没有公认口径：50 万对 -100 万，增长率是 -150% 还是 +150%？
             pct, note = None, "基期为负"
         else:
             pct, note = round(abs(diff) / abs(right_value) * 100, 2), ""
@@ -305,7 +304,7 @@ def _outcome(left: ComparedItem, right: ComparedItem, attribute: str) -> DeltaOu
     )
 
 
-#: "比第二名/次高/第二高…"——比较对象是**排名**而不是一个写出来的实体
+#: 「比第二名/次高/第二高…」——比较对象是**排名**而不是一个写出来的实体
 _RANK_SECOND = re.compile(r"第二名|第二高|第二低|次高|次低|排名第二|第二位|亚军")
 
 
@@ -320,8 +319,8 @@ class RankDeltaPlan:
 def detect_rank(question: str) -> RankDeltaPlan | None:
     """识别「X 最高的那个实体比第二名高多少」这类排名比较。
 
-    只在问句**没有点名具体实体**时才认：如果"比"的左侧已经写明了实体
-    （"第三季度比第二名…"），那要么是普通区间比较，要么本身就有歧义，
+    只在问句**没有点名具体实体**时才认：如果「比」的左侧已经写明了实体
+    （「第三季度比第二名…」），那要么是普通区间比较，要么本身就有歧义，
     交给确定性检测器各自判断，这里不抢。
     """
     text = (question or "").strip().rstrip("？?。！! ")
@@ -360,7 +359,7 @@ def resolve(question: str, hits: list) -> tuple[str, DeltaOutcome] | None:
     """区间比较的统一入口：先试排名比较（更具体），再试普通区间比较。
 
     Returns:
-        ``(kind, outcome)``；``kind`` 是 ``"rank"`` 或 ``"pair"``。
+        ``(kind, outcome)``；``kind`` 是 ``「rank「`` 或 ``」pair」``。
         不是区间比较问句返回 ``None``。
     """
     rank_plan = detect_rank(question)
@@ -448,7 +447,7 @@ def _value_in(chunk_text: str, entity_text: str, attribute: str) -> float | None
 def verify_line(sentence: str, chunk_text: str) -> list[str]:
     """从引用片段重算这行计算结论，返回问题列表（空 = 通过）。
 
-    这是"派生数值"的唯一可信校验方式：字面匹配天然查不到算出来的差值，
+    这是「派生数值」的唯一可信校验方式：字面匹配天然查不到算出来的差值，
     所以改成**用被引用的原文重新算一遍**。
     """
     problems: list[str] = []

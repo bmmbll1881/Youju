@@ -154,7 +154,7 @@ async def metrics():
     },
 )
 async def invoke(task_request: TaskRequest):
-    # usage 用"就地填充"传回：run_agent 的返回类型保持不变，调用方与测试都不受影响
+    # usage 用「就地填充」传回：run_agent 的返回类型保持不变，调用方与测试都不受影响
     usage: dict[str, Any] = {}
     try:
         async with _global_semaphore:

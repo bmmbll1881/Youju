@@ -1,25 +1,15 @@
-"""两跳问答：先做极值比较定实体，再把该实体的其他属性取出来。
+"""两跳问答：先比较定实体，再取该实体的其他属性。
 
-真实提问经常是"链式"的，抽取式生成器一跳解决不了：
+示例：``毛利率最高的季度，营业收入是多少``。第一跳在四个季度间比较毛利率得到第三季度，
+第二跳把范围限定在该实体的片段与句子中取营业收入。只检索一次，两步确定性计算，
+不做「改写查询再检索」。
 
-    毛利率最高的那个季度，营业收入是多少？
+拆解条件（保守，只覆盖有明确结构的问句）：
 
-第一跳（比较）：四个季度毛利率 29%/32%/35%/31% -> 第三季度；
-第二跳（取值）：把范围锁到"第三季度"，再取它**营业收入**那条原句。
-
-只用一次检索、两条确定性步骤，不额外做"查询改写再检索"：极值所在的片段通常
-就在候选里（比较类会加深到 ``comparison_top_k``），第二跳的取值必须来自
-"实体匹配的片段 + 实体匹配的句子"，这样不会把第四季度的营收当成第三季度的。
-
-拆解规则刻意保守：
-
-* 前半句有极值词、后半句有"多少/什么"，才认作两跳；
-* 后半句指向**多个实体**（"各/每个/所有/各个"）时不拆——那是并列多诉求；
-  但指向**多个属性**（"营业收入和净利润分别是多少"）要拆，这是合法的多属性第二跳；
-* 前半句出现两个极值（"毛利率最高、净利润最低的那个季度"）时不拆：一句里挑了两次，
-  谁赢谁输没有唯一答案；
-* 两跳中任一步凑不齐证据就放弃（``answer=None``），由调用方拒答，
-  绝不退回"挑个最相关的句子"，那会把某一个季度的数字冒充成答案。
+* 前半句含极值词、后半句含「多少/什么」；
+* 后半句指向多个实体（各/每个/所有）时不拆，那是并列诉求；指向多个属性时拆；
+* 前半句含两个极值时**不拆**，一句里挑了两次没有唯一答案；
+* 任一步凑不齐证据返回 ``answer=None``，由调用方拒答，不以单跳答案代替。
 """
 
 from __future__ import annotations
@@ -31,9 +21,9 @@ from . import comparison, entities
 from .comparison import ComparedItem, ComparisonResult
 from .factcheck import extract_facts
 
-#: 后半句的"取值"信号
+#: 后半句的「取值」信号
 _ASK = re.compile(r"是多少|为多少|多少|是什么|什么")
-#: 后半句指向多个实体（"各季度营业收入分别是多少"）：并列诉求，不是第二跳
+#: 后半句指向多个实体（「各季度营业收入分别是多少」）：并列诉求，不是第二跳
 _MULTI_ENTITY = re.compile(r"各|每个|所有|各个|每一个")
 #: 子句分隔
 _CLAUSE_SPLIT = re.compile(r"[，,；;]")
@@ -84,9 +74,9 @@ class MultiHopResult:
 def entity_tokens(text: str) -> list[str]:
     """时间实体的规范形式（季度 ``Q3``、年份 ``2025``），按出现位置排序。
 
-    别名必须归一：同一个季度在文档里可能写成 "第三季度"、"Q3"、"3季度"。
+    别名必须归一：同一个季度在文档里可能写成 「第三季度」、"Q3"、「3季度」。
     完整实体识别（含公司/产品）在 :mod:`entities`，这里只是它的时间子集，
-    保留给"第二跳时间冲突"这类只看时间的判断。
+    保留给「第二跳时间冲突」这类只看时间的判断。
     """
     return entities.tokens(text)
 
@@ -109,7 +99,7 @@ def _candidates(text: str):
     parts = [part.strip() for part in _CLAUSE_SPLIT.split(text) if part.strip()]
     for index in range(1, len(parts)):
         yield "，".join(parts[:index]), "，".join(parts[index:])
-    # 没有逗号时（"毛利率最高的季度营业收入是多少"）按最后一个"的"切
+    # 没有逗号时（「毛利率最高的季度营业收入是多少」）按最后一个「的」切
     cut = text.rfind("的")
     if cut > 0:
         yield text[:cut], text[cut + 1 :]
@@ -129,12 +119,12 @@ def detect(question: str) -> MultiHopPlan | None:
         if comparison.detect_direction(head) is None:
             continue
         if len(_EXTREMUM.findall(head)) > 1:
-            # "毛利率最高、净利润最低的那个季度"：一句里挑了两次，没有唯一答案
+            # 「毛利率最高、净利润最低的那个季度」：一句里挑了两次，没有唯一答案
             continue
         if not _ASK.search(tail) or _ASK.search(head):
             continue
         if _MULTI_ENTITY.search(tail):
-            # "各季度营业收入分别是多少"是并列实体，交给多句合成
+            # 「各季度营业收入分别是多少」是并列实体，交给多句合成
             continue
         return MultiHopPlan(
             question=text,
@@ -146,10 +136,10 @@ def detect(question: str) -> MultiHopPlan | None:
 
 
 def ambiguous(question: str) -> str | None:
-    """一句里同时挑了多个极值（"毛利率最高、净利润最低的那个季度"）。
+    """一句里同时挑了多个极值（「毛利率最高、净利润最低的那个季度」）。
 
     这类问题没有唯一答案：按毛利率挑是第三季度，按净利润挑也是第三季度只是巧合，
-    换个数据就分叉了。与其让抽取式生成器"挑一条最相关的句子"冒充回答，
+    换个数据就分叉了。与其让抽取式生成器「挑一条最相关的句子」冒充回答，
     不如明确拒答——返回的字符串就是写进失败报告的原因。
     """
     extrema = _EXTREMUM.findall(question or "")
@@ -162,7 +152,7 @@ def ambiguous(question: str) -> str | None:
 
 
 def _time_conflict(followup: str, winner: ComparedItem) -> str | None:
-    """第二跳显式写了别的时间（"2024年的营业收入"）时，不能拿胜出实体的值顶上去。"""
+    """第二跳显式写了别的时间（「2024年的营业收入」）时，不能拿胜出实体的值顶上去。"""
     followup_tokens = entity_tokens(followup)
     if not followup_tokens:
         return None
@@ -185,7 +175,7 @@ def _is_kind(token: str, kind: str) -> bool:
 def _requested_attributes(followup: str, pool: list[tuple[int, object]]) -> list[str]:
     """第二跳要取哪些属性：证据里抽到的属性词必须出现在后半句里。
 
-    多属性（"营业收入和净利润分别是多少"）按**用户提问顺序**返回，
+    多属性（「营业收入和净利润分别是多少」）按**用户提问顺序**返回，
     去重且只保留第一次出现的位置，保证答案行序稳定。
     """
     found: dict[str, int] = {}
@@ -241,13 +231,13 @@ def resolve(plan: MultiHopPlan, hits: list) -> MultiHopResult | None:
     pool = _pool(hits, winner, winner.citation)
     key = _primary_entity(winner)
     # 属性清单要看**全部证据**，取值只看实体匹配的片段：
-    # 否则"该季度没有这个指标"会被误报成"问题里没提到任何指标"。
+    # 否则「该季度没有这个指标」会被误报成「问题里没提到任何指标」。
     requested = _requested_attributes(plan.followup, list(enumerate(hits, start=1)))
     if not requested:
         return MultiHopResult(
             answer=None,
             first=first,
-            # 把原话带进 reason：不然"证据不足"里看不出到底要查什么
+            # 把原话带进 reason：不然「证据不足」里看不出到底要查什么
             reason=(
                 f"the follow-up ({plan.followup!r}) does not name any attribute "
                 "found in the evidence"
@@ -257,7 +247,7 @@ def resolve(plan: MultiHopPlan, hits: list) -> MultiHopResult | None:
     values: list[ComparedItem] = []
     missing: list[str] = []
     for attribute in requested:
-        # 第一跳那句话本身就答到了这个属性（"毛利率最高的季度，毛利率是多少"）
+        # 第一跳那句话本身就答到了这个属性（「毛利率最高的季度，毛利率是多少」）
         if attribute in winner.sentence:
             continue
         item = _find_value(attribute, pool, key, winner)
@@ -289,7 +279,7 @@ def _find_value(
     key: entities.Entity | None,
     winner: ComparedItem,
 ) -> ComparedItem | None:
-    """在片段池里找"同一实体 + 同一属性"的那句原句。"""
+    """在片段池里找「同一实体 + 同一属性」的那句原句。"""
     for index, hit in pool:
         for sentence in comparison.sentences_of(hit.text):
             if key and not _matches_entity(sentence, key):

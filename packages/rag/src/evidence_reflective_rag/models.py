@@ -35,7 +35,7 @@ def _open_url(request: Request, timeout: float):
 
     访问本机地址（Ollama / 本地 vLLM）时**绕过代理**：开发机常带
     ``HTTP_PROXY=http://127.0.0.1:xxxx``，``urlopen`` 会把 localhost 请求也转给代理，
-    结果是 502 Bad Gateway 而不是"连不上"，非常难排查。
+    结果是 502 Bad Gateway 而不是「连不上」，非常难排查。
     """
     host = (urlparse(request.full_url).hostname or "").lower()
     if host in _LOCAL_HOSTS:
@@ -194,7 +194,7 @@ class OpenAICompatibleEmbeddingClient:
         """尝试回退到 fallback 客户端，不允许回退则抛出异常"""
         if not self.allow_fallback or self.fallback is None:
             raise EmbeddingProviderUnavailable(message) from cause
-        # 静默降级最容易踩坑：用户以为用了语义模型，实际索引里是字符 n-gram 向量。
+        # 静默降级最容易踩注意：用户以为用了语义模型，实际索引里是字符 n-gram 向量。
         # 这里显式告警（只提示一次），索引 provenance 也会如实记录 deterministic。
         if not self._fallback_warned:
             self._fallback_warned = True
@@ -276,7 +276,7 @@ class OllamaEmbeddingClient:
         try:
             vectors = await asyncio.to_thread(self._embed_remote, texts)
         except (URLError, OSError, HTTPError, TimeoutError) as exc:
-            # 归一化成库内统一异常，检索层才能据此触发"降级为确定性向量"
+            # 归一化成库内统一异常，检索层才能据此触发「降级为确定性向量」
             raise EmbeddingProviderUnavailable(f"ollama embedding request failed: {exc}") from exc
         if any(len(vector) != self.dim for vector in vectors):
             raise ValueError("Ollama embedding dimension does not match configuration")

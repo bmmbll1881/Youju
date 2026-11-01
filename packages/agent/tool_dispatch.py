@@ -23,13 +23,13 @@ _PREVIEW_KEEP = 80
 _SHRINK_LEVELS: tuple[tuple[int, int], ...] = ((800, _EVIDENCE_KEEP), (400, 0), (120, 0))
 #: 最后兜底时保留的标量字段
 #: reason 是服务端给出的**具体**失败原因（缺哪条证据、哪个时间对不上），
-#: 预算紧张时也要留下——只留 failure_type 的话，模型只能说"证据不足"
+#: 预算紧张时也要留下——只留 failure_type 的话，模型只能说「证据不足」
 _SKELETON_KEYS = ("status", "route", "run_id", "failure_type", "reason", "citations", "message")
 _CITATIONS_KEEP = 6
 _MESSAGE_KEEP = 60
 
 #: 非 success 状态的运行时硬约束。写进下一轮的历史消息，而不是只依赖系统提示词——
-#: 提示词是概率性的，而"证据门控不被绕过"必须是确定性的。
+#: 提示词是概率性的，而「证据门控不被绕过」必须是确定性的。
 _STATUS_CONSTRAINTS: dict[str, str] = {
     "abstain": (
         "知识库返回 abstain（证据不足）。不得基于常识或推测补充答案；"

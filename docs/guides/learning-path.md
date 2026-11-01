@@ -5,6 +5,9 @@
 
 总投入约 **7–9 天**（每天 3–4 小时），碎片时间约两周。
 
+> **若已有一份 59 条问答的基础**（`qa.pdf`：Agent 22 条、RAG 26 条、通用 8 条、局限 3 条），
+> 先读 §0。那里把已覆盖的部分标为"快过/跳过"，只精读缺口，裁剪后约 **5 天**。
+
 ## 依赖关系
 
 ```text
@@ -20,6 +23,86 @@ S0 跑起来与地图        （先能在本机问出四类问题，否则后面
 
 S2/S3/S4 是**纵向依赖**（必须按序，后者用前者的产物）；S5、S6 与主干**横向并行**，
 可以穿插。不要把 S4 提前到 S2 之前——推理层读的是 `EvidenceSet`，不理解证据结构会读成天书。
+
+## 0. 已有基础盘点与裁剪（先读这一节）
+
+来源：`qa.pdf` 的 59 条问答（Agent 22 条、RAG 26 条、通用 8 条、局限 3 条）。
+它覆盖的是**合并前的旧仓库**（代码位置写作 `E:/PycharmProjects/text-ReAct-agent/...`），
+所以处置分三类：**跳过**（已掌握且未变）、**快过**（已掌握但要重锚代码位置）、
+**必读**（PDF 未覆盖，或已被实现推翻）。
+
+### 0.1 已掌握基线
+
+| PDF 章节 | 覆盖主题 | 对应阶段 | 处置 |
+|---|---|---|---|
+| 一、Agent（Q1–Q22） | `run_agent` 流程、步骤预算、`parser` 括号匹配、`safe_path`、Pydantic 校验、`to_thread`、Redis 预算/锁、上下文压缩、Thought 输出开关、防无限循环 | S1 / S5 | **快过**：结论仍成立，只需按 §0.4 重锚行号 |
+| 二、RAG（Q23–Q48） | 图流程、Gate 基本判定、Dense 检索、维度校验、多查询融合、Query Rewrite、引用校验、`[S1]` 映射、失败归因、拒答、索引版本、SHA-256 存储 | S2 / S3 | **前半快过，后半重点补**：见 §0.2 第 5–7 项 |
+| 三、通用（Q49–Q56） | ReAct vs Chain、BM25 vs Dense、Reranker、Recall@K、Faithfulness、Prompt Injection、asyncio 与线程池 | 背景知识 | **跳过** |
+| 四、局限（Q57–Q59） | Agent 5 条限制、RAG 8 条限制、下一步怎么改 | S7 | **必须重写**：其中 4 条已不成立（§0.3） |
+
+### 0.2 缺口清单（PDF 完全没覆盖，按面试价值排序）
+
+| # | 缺口 | 为什么面试会问 | 读哪里 |
+|---|---|---|---|
+| 1 | **推理层四件套**：跨片段比较 / 两跳 / 区间比较 / 排名比较 | 这是本项目最大的差异化——"不让模型算数"。PDF 零覆盖，只会讲抽取式生成会显得单薄 | `comparison.py`、`multihop.py`、`delta.py`、`graph.generation` |
+| 2 | **实体识别与粒度匹配** | 四件套都依赖它；`X200` ≡ `星辰 X200` ≠ `月华 X200` 是很好的细节题 | `entities.py` |
+| 3 | **事实级校验**（属性-数值绑定、中文数字归一） | PDF 的答案只到"数字在不在引用里"，而这层能抓 `毛利率 8 万元` 的张冠李戴 | `factcheck.py` |
+| 4 | **判分口径**（`rows_of`、多引用行、事实多重集） | 面试常问"你怎么证明改完没坏"，这是最硬的答案 | `scoring.py`、`docs/guides/testing.md` |
+| 5 | **混合检索 RRF 与两条分数分离** | PDF 第 58 条说"没有 BM25"，会与仓库自相矛盾 | `bm25.py`、`retrieval.py` 的融合段 |
+| 6 | **门控的完整判定链** | PDF 只有"阈值 + 最小命中数"，实际还有分差门槛、时间约束、值型检查、比较类豁免 | `evidence.py` |
+| 7 | **阈值自适应与嵌入降级** | "为什么阈值不能写死"是高频追问，答案在索引 provenance 而不是当前配置 | `container.py`、`retrieval.py` 降级路径 |
+| 8 | **失败原因贯通**（`detail` / `root_cause` / MCP `reason` / `/metrics`） | 体现"可诊断性"，也是"正确的拒答"的落地方式 | `failure_attribution.py`、`mcp_server._shape_result` |
+| 9 | **MCP 契约与五态 `status`** | PDF 只讲内部 `route`，没讲对外契约；`clarify` 被当成功是经典坑 | `mcp_server.py`、`knowledge_backend.py` |
+| 10 | **测试策略**（按域合并、AST 反冗余取证、覆盖率口径） | "为什么没删看似重复的用例"是检验工程判断的好题 | `docs/guides/testing.md` §8 |
+| 11 | **长会话摘要必须保留 `[S1]` 与数字** | PDF Q19 只说"保留哪些内容"，没说这条约束的后果 | `context.py` |
+
+### 0.3 陈旧答案校正表（照原文背会自相矛盾）
+
+| PDF | 原文结论 | 现在的实现 | 依据 |
+|---|---|---|---|
+| Q1、Q13 | 加载 **Redis** 历史、Redis 预算 | 默认 `memory` 后端，Redis 只是三种后端之一（memory / sqlite / redis）；仍是"本地 + 后端"两层 | `budget.py`、`config.py` |
+| Q58-① | "只有 Dense Retrieval，没有 BM25 和 Hybrid Search" | 默认开启混合检索（Dense + BM25 + RRF），`dense_score` 与 `fused_score` 分离 | `config.enable_hybrid_search=True` |
+| Q34 | 门控只由"Top-1 分数阈值 + 最小命中数"决定 | 还有分差门槛（`min_margin`）、时间约束、值型检查、比较类豁免；且比较类**不看**分数门槛 | `evidence.py`、`container.py` |
+| Q42 | verifier 只是规则检查，抓不到语义错误 | 仍是规则（这点没错），但新增了属性-数值绑定，能抓"数字对但配错属性" | `factcheck.py` |
+| Q58-③ | "默认答案是抽取式生成" | 单诉求仍是抽取；但比较/两跳/区间**不是**抽取一句，而是确定性执行器产出的多行结构 | `graph.generation` |
+| Q43/Q44 | 失败归因为 8 类失败类型 | 仍成立，但对外还要给**本次具体原因**（`detail` / `reason`），只说类型等于没答 | `failure_attribution.py` |
+| 全部 | 形如 `agent.py (line 340)` 的代码位置 | 合并进单仓库后行号全部失效 | 见 §0.4 |
+
+> 结论：这份 PDF 可以当**复习提纲**，但不能当**答案底稿**。上面 7 条里任意一条按原文回答，
+> 都会与仓库现实撞车——而面试官通常会顺着答案继续追问。
+
+### 0.4 路径与行号重锚
+
+| PDF 里的旧位置 | 现在的位置 |
+|---|---|
+| `E:/PycharmProjects/text-ReAct-agent/agent.py` | `packages/agent/agent.py` |
+| `.../parser.py`、`.../tools.py`、`.../budget.py`、`.../context.py` | `packages/agent/` 下同名文件 |
+| `E:/PycharmProjects/evidence-reflective-trace-rag/...` | `packages/rag/src/evidence_reflective_rag/` |
+
+行号一律重新定位，别抄 PDF 里的数字：
+
+```powershell
+grep -n "async def run_agent\|def _consume_step\|def _build_full_messages" packages/agent/agent.py
+grep -n "class AnswerParser\|class NumericConsistencyVerifier" packages/rag/src/evidence_reflective_rag/verifier.py
+grep -n "def build_rag_graph\|def generation" packages/rag/src/evidence_reflective_rag/graph.py
+```
+
+### 0.5 裁剪后的时间表
+
+| 阶段 | 原估 | 裁剪后 | 理由 |
+|---|---|---|---|
+| S0 | 0.5 天 | 0.5 天 | 不可省，四类问题要亲眼看一次 |
+| S1 | 1 天 | **0.5 天** | 链路已掌握，只做重锚 + 校验契约字段（`reason` 是新增的） |
+| S2 | 1–1.5 天 | **1 天** | 门控补全判定链；混合检索补 RRF |
+| S3 | 1–1.5 天 | **1 天** | `factcheck` 与 `scoring` 是缺口，其余快过 |
+| S4 | 2 天 | **2 天** | 全新增，**不可压缩**，这是面试主战场 |
+| S5 | 1 天 | **0.5 天** | Agent 侧已掌握，只补 `metrics`、`usage`、OpenAI 兼容层 |
+| S6 | 1 天 | **1 天** | 评测与回归，PDF 只提到召回率 |
+| S7 | 0.5–1 天 | **1 天** | 局限清单要重写，多做一遍自测 |
+| 合计 | 7–9 天 | **≈5 天** | |
+
+**建议起点**：直接从 §0.2 第 1 项（推理层）切入，用 S0 的四个问题对照代码；
+Agent 侧的 22 条等 S4 学完再回来重锚，那时才看得懂 `generation` 的四级优先级。
 
 ## S0 跑起来与地图（0.5 天）
 
@@ -264,16 +347,19 @@ BM25 与 RRF 融合、CJK bigram 切词。
 
 ## 时间分配建议
 
-| 阶段 | 时间 | 是否可跳过 |
+时间估算以 **§0.5 裁剪后的表**为准（已有 59 条问答基础时约 5 天；从零开始约 7–9 天）。
+下表只标注各阶段能否压缩：
+
+| 阶段 | 是否可压缩 | 压缩后的底线 |
 |---|---|---|
-| S0 | 0.5 天 | 不可 |
-| S1 | 1 天 | 不可 |
-| S2 | 1–1.5 天 | 不可 |
-| S3 | 1–1.5 天 | 不可 |
-| S4 | 2 天 | 不可（面试主战场） |
-| S5 | 1 天 | 可压缩到半天（只读 `agent.py` + `context.py`） |
-| S6 | 1 天 | 可压缩到半天（只跑评测与 CI） |
-| S7 | 0.5–1 天 | 不可 |
+| S0 | 不可 | — |
+| S1 | 可（1 天 → 0.5 天） | 至少要跑通一次 `abstain` 的 `[系统约束]` 注入 |
+| S2 | 可（1.5 天 → 1 天） | 至少改一次阈值看拒答 |
+| S3 | 可（1.5 天 → 1 天） | 至少构造一次"数字对但属性错"的反例 |
+| S4 | **不可** | 面试主战场，四件套缺一不可 |
+| S5 | 可（1 天 → 0.5 天） | 只读 `agent.py` + `context.py` + `metrics.py` |
+| S6 | 可（1 天 → 0.5 天） | 只跑评测与 CI 等价命令 |
+| S7 | 不可 | 局限清单必须按 §0.3 重写 |
 
 **常见的错误学法**（都会浪费时间）：
 

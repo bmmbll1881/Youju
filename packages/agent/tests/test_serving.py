@@ -7,6 +7,7 @@
 import asyncio
 import json
 import os
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -477,3 +478,75 @@ def test_from_env_requires_chat_url(monkeypatch):
 
     with pytest.raises(ValueError, match="CHAT_URL"):
         Config.from_env()
+
+
+# ---------------------------------------------------------------- OpenAI 兼容层
+
+
+def test_last_user_message_wins_and_falls_back_to_any_content():
+    """取最后一条用户消息；没有用户角色时退到最后一条非空消息。"""
+    from openai_compat import ChatMessage, _last_user_text
+
+    messages = [
+        ChatMessage(role="system", content="系统提示"),
+        ChatMessage(role="user", content="第一个问题"),
+        ChatMessage(role="assistant", content="回答"),
+        ChatMessage(role="user", content="  第二个问题  "),
+    ]
+    assert _last_user_text(messages) == "第二个问题"
+    assert _last_user_text([ChatMessage(role="assistant", content="只有回答")]) == "只有回答"
+    assert _last_user_text([ChatMessage(role="user", content="   ")]) == ""
+
+
+def test_session_id_prefers_body_then_header_then_random():
+    """会话 id：请求体 user > X-Session-Id 头 > 随机生成。"""
+    from openai_compat import ChatCompletionRequest, ChatMessage, _resolve_session
+
+    request_with_header = SimpleNamespace(headers={"X-Session-Id": "header-session"})
+    body = ChatCompletionRequest(
+        messages=[ChatMessage(role="user", content="hi")], user="body-session"
+    )
+    assert _resolve_session(request_with_header, body) == "body-session"
+
+    anonymous = ChatCompletionRequest(messages=[ChatMessage(role="user", content="hi")])
+    assert _resolve_session(request_with_header, anonymous) == "header-session"
+
+    bare_request = SimpleNamespace(headers={})
+    generated = _resolve_session(bare_request, anonymous)
+    assert generated.startswith("oa-")
+    assert len(generated) == len("oa-") + 12
+
+
+def test_stream_chunk_shape_matches_the_openai_contract():
+    """流式 chunk 必须是 choices[0].delta 形状，usage 与自定义字段在顶层。"""
+    from openai_compat import _chunk_payload
+
+    chunk = _chunk_payload(
+        "chatcmpl-x",
+        "model-x",
+        1700000000,
+        {"content": "你"},
+        extra={"knowledge_base": "contract"},
+        usage={"total_tokens": 3},
+    )
+
+    assert chunk["object"].endswith("chunk")
+    assert chunk["choices"][0]["delta"] == {"content": "你"}
+    assert chunk["choices"][0]["finish_reason"] is None
+    assert chunk["usage"] == {"total_tokens": 3}
+    assert chunk["react_agent"] == {"knowledge_base": "contract"}
+
+    finish = _chunk_payload("chatcmpl-x", "model-x", 1700000000, {}, finish_reason="stop")
+    assert finish["choices"][0]["finish_reason"] == "stop"
+    assert "usage" not in finish and "react_agent" not in finish
+
+
+def test_usage_snapshot_is_reshaped_for_openai_clients():
+    from openai_compat import _openai_usage
+
+    assert _openai_usage({"prompt_tokens": 10, "completion_tokens": 5}) == {
+        "prompt_tokens": 10,
+        "completion_tokens": 5,
+        "total_tokens": 15,
+    }
+    assert _openai_usage({}) == {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}

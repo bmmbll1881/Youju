@@ -94,6 +94,11 @@ uv run ruff check . && uv run ruff format --check .
 当前 **48/48**（语义嵌入与确定性嵌入各跑一遍）。评测与服务共用同一个 SQLite 库（单写者），
 **跑评测前先停掉 `serve`**。
 
+> **两套测试要分目录跑，不要从仓库根一次跑两个目录**：`demo`、`evaluation` 是包内目录，
+> 只有以该包为 rootdir 时才是顶层模块；两套里还有同名文件（`test_serving.py`、
+> `test_evaluation.py`）。根目录一次跑会得到 4 个 `ModuleNotFoundError`，
+> 那是加载方式问题，不是代码坏了。
+
 ## 文档
 
 | 文档 | 内容 |

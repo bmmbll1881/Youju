@@ -114,7 +114,12 @@ uv run pytest tests -q --cov=. --cov-report=term-missing
 ```
 
 基线数字的取数方式：测试数取自 `pytest --collect-only -q` 的最后一行；覆盖率取自
-`--cov-report=term` 的 `TOTAL` 行。**改动代码后同步更新** `docs/requirements.md`、
+`--cov-report=term` 的 `TOTAL` 行。
+
+> **必须分目录跑**：`packages/rag` 与 `packages/agent` 各有 `demo/`、`evaluation/` 与同名测试文件
+> （`test_serving.py`、`test_evaluation.py`）。从仓库根一次跑两个目录会报 4 个
+> `ModuleNotFoundError: No module named 'demo' / 'evaluation'`——这是 pytest 的模块解析方式导致的，
+> 不是代码问题。CI 同样是分两步跑。**改动代码后同步更新** `docs/requirements.md`、
 `README.md` 与本节三处的数字——它们曾经各写一份、彼此矛盾。
 
 覆盖率洼地（已知，暂不补）：`reflection.py`、`mcp_client.py`、`openai_compat.py`。

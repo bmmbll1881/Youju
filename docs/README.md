@@ -17,7 +17,8 @@ docs/
 ├── guides/                   # 使用说明
 │   ├── usage.md              # 安装、启动、调用、配置、排障
 │   ├── testing.md            # 测试结构、判分口径、评测与 CI
-│   └── learning-path.md      # 学习计划（L0–L7，按依赖顺序，含过关检验）
+│   ├── learning-path.md      # 学习计划（L0–L6，按依赖顺序，含过关检验）
+│   └── walkthrough-l0-l1.md  # L0/L1 逐步指导：读哪几行、预期看到什么、验收答案
 └── progress.md               # 阶段记录：A1..A25 的时间线（追加式）
 ```
 

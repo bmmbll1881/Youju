@@ -56,7 +56,6 @@ class EvidenceGate:
         min_hits: int = 1,
         enable_value_check: bool = True,
         min_margin: float = 0.0,
-        comparison_min_score: float | None = None,
     ):
         if not 0.0 <= min_score <= 1.0:
             raise ValueError("min_score must be within [0, 1]")
@@ -64,15 +63,10 @@ class EvidenceGate:
             raise ValueError("min_hits must be at least 1")
         if not 0.0 <= min_margin <= 1.0:
             raise ValueError("min_margin must be within [0, 1]")
-        if comparison_min_score is not None and not 0.0 <= comparison_min_score <= 1.0:
-            raise ValueError("comparison_min_score must be within [0, 1]")
         self.min_score = min_score
         self.min_hits = min_hits
         self.enable_value_check = enable_value_check
         self.min_margin = min_margin
-        #: 比较类问题（「哪个季度毛利率最高」）的门槛：这类问题带「哪个/最高」等泛化词，
-        #: 与具体句子的字面/语义相似度天然偏低，用普通阈值会一律判「证据不足」。
-        self.comparison_min_score = comparison_min_score
 
     def evaluate(
         self,
@@ -98,17 +92,14 @@ class EvidenceGate:
         # 早期版本取「全部命中的最高分」，会被语料里某条无关但字面重合的片段抬高，
         # 导致库外问题也能过门控（实测「质保期」类问题 top1 只有 0.11，但别的片段有 0.15）。
         top_score = hits[0].dense_score
-        # 比较/两跳/区间比较放宽分数门槛：这类问题带“哪个/最高/比…增长”等泛化词，
-        # 与具体句子的字面/语义相似度天然偏低。是否真的可比由比较器判断
-        # （凑不齐两个取值就不会作答），所以放低门槛不会让“库外问题”蒙混过关。
+        # 比较/两跳/区间比较不套用余弦分数门槛：这类问题带「哪个/最高/比…增长」等泛化词，
+        # 与具体句子的相似度天然偏低，而且归一化余弦可能为负——任何正阈值都会误杀。
+        # 相关性由确定性比较器判定：凑不齐两个可比取值它就不作答，不会放过库外问题。
         asks_comparison = (
             detect_comparison(question) is not None
             or detect_multihop(question)
             or detect_delta(question) is not None
         )
-        threshold = self.min_score
-        if self.comparison_min_score is not None and asks_comparison:
-            threshold = min(threshold, self.comparison_min_score)
         confidence = min(max(top_score, 0.0), 1.0)
         if question:
             evidence_text = _normalize_temporal_text(" ".join(hit.text for hit in hits))
@@ -158,10 +149,12 @@ class EvidenceGate:
                     confidence=confidence,
                 )
 
-        if top_score < threshold:
+        if not asks_comparison and top_score < self.min_score:
             return EvidenceDecision(
                 decision=EvidenceDecisionType.RETRY,
-                reason=f"best dense score {top_score:.3f} is below threshold {threshold:.3f}",
+                reason=(
+                    f"best dense score {top_score:.3f} is below threshold {self.min_score:.3f}"
+                ),
                 missing_facts=["retrieved chunks are not relevant enough for the question"],
                 confidence=confidence,
             )

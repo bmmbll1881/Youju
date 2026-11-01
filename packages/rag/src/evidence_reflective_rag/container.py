@@ -17,17 +17,6 @@ from .verifier import VerificationService
 _DEFAULT_MIN_SCORE = {"deterministic": 0.12, "ollama": 0.20, "openai-compatible": 0.20}
 #: Top-1 与其余候选的平均分差下限。实测：库外问题 0.02–0.12，正常问题 0.08（n-gram）/0.16（语义）以上。
 _DEFAULT_MIN_MARGIN = {"deterministic": 0.06, "ollama": 0.14, "openai-compatible": 0.14}
-#: 比较/两跳/区间比较的分数门槛：**0**，即这类问题不做余弦门槛。
-#: 它们的相关性由确定性比较器判定（凑不齐两个可比取值就不会作答），比余弦阈值可靠；
-#: 硬套阈值只会误杀——实测「哪个产品毛利率最高」在 n-gram 下 top1 仅 0.028–0.047，
-#: 而它确实能从三条产品数据里比较出答案。
-_DEFAULT_COMPARISON_MIN_SCORE = {
-    "deterministic": 0.0,
-    "ollama": 0.0,
-    "openai-compatible": 0.0,
-}
-
-
 def _resolve_min_score(settings) -> float:
     """显式配置优先；未配置时按嵌入后端取默认阈值。"""
     if settings.evidence_min_score is not None:
@@ -66,9 +55,6 @@ class Container:  # 方便集中导入
         self.evidence_gate = EvidenceGate(
             min_score=_resolve_min_score(self.settings),
             min_margin=_resolve_min_margin(self.settings),
-            comparison_min_score=_DEFAULT_COMPARISON_MIN_SCORE.get(
-                self.settings.embedding_provider, 0.0
-            ),
         )
         # 阈值必须跟着**实际使用的向量空间**走（索引 provenance 优先于当前配置）：
         # 配置是语义后端、索引是确定性建的情况下，沿用 0.20/0.14 会把 0.14 的正确证据
@@ -76,7 +62,6 @@ class Container:  # 方便集中导入
         self.deterministic_gate = EvidenceGate(
             min_score=_DEFAULT_MIN_SCORE["deterministic"],
             min_margin=_DEFAULT_MIN_MARGIN["deterministic"],
-            comparison_min_score=_DEFAULT_COMPARISON_MIN_SCORE["deterministic"],
         )
         self.answer_generator = ExtractiveAnswerClient(
             max_sentences=self.settings.answer_max_sentences,

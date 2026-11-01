@@ -903,3 +903,22 @@ def test_answer_matches_accepts_abstain_cases():
 )
 def test_answer_matches_rejects_route_mismatch(actual, expected):
     assert not answer_matches(actual, expected)
+
+
+def test_comparison_questions_skip_the_cosine_score_gate():
+    """比较/两跳/区间比较不看余弦分数：归一化余弦可能为负，任何正阈值都会误杀。
+
+    实测：降级到字符 n-gram 时「哪个季度毛利率最高」的 top1 是 -0.004，
+    旧实现把它和阈值 0.0 比，直接判「证据不足」。
+    """
+    gate = EvidenceGate(min_score=0.12)
+    hit = evidence_hit("chk_negative", -0.004, 1).model_copy(
+        update={"text": "2025年第三季度毛利率为35%。"}
+    )
+
+    comparison = gate.evaluate(evidence_set([hit]), question="哪个季度毛利率最高？")
+    assert comparison.decision is EvidenceDecisionType.ANSWER
+
+    # 普通问题仍要过分数门槛
+    plain = gate.evaluate(evidence_set([hit]), question="2025年第三季度毛利率是多少？")
+    assert plain.decision is EvidenceDecisionType.RETRY

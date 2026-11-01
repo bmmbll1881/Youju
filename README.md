@@ -105,14 +105,11 @@ uv run ruff check . && uv run ruff format --check .
 |---|---|
 | [docs/README.md](docs/README.md) | 文档体系索引与维护约定 |
 | [docs/requirements.md](docs/requirements.md) | 目标、功能需求、非目标、验收指标、术语表 |
-| [docs/roadmap.md](docs/roadmap.md) | 路线图：P0–P7 阶段任务、依赖、约束、验收标准 |
 | [docs/design/architecture.md](docs/design/architecture.md) | 分层、流水线、推理层、检索、校验、接口 |
 | [docs/design/answer-contract.md](docs/design/answer-contract.md) | 答案格式契约（Verifier 与判分的依据） |
 | [docs/design/decisions.md](docs/design/decisions.md) | 技术决策与其代价 |
 | [docs/guides/usage.md](docs/guides/usage.md) | 安装、调用、导入、配置、观测、排障 |
 | [docs/guides/testing.md](docs/guides/testing.md) | 测试结构、判分口径、加用例、覆盖率 |
-| [docs/guides/learning-path.md](docs/guides/learning-path.md) | 学习计划：L0–L6 任务/依赖/约束/产出/验收 |
-| [docs/guides/walkthrough-l0-l1.md](docs/guides/walkthrough-l0-l1.md) | L0/L1 逐步指导与验收答案 |
 | [docs/progress.md](docs/progress.md) | 阶段记录与当前遗留 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更 |
 

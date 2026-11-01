@@ -9,16 +9,13 @@
 docs/
 ├── README.md                 # 本文件：文档地图与维护约定
 ├── requirements.md           # 需求说明：目标、范围、验收指标
-├── roadmap.md                # 路线图：阶段计划、依赖、约束、验收标准
 ├── design/                   # 设计文档
 │   ├── architecture.md       # 系统设计：分层、流水线、模块职责、接口
 │   ├── answer-contract.md    # 答案格式契约（Verifier 与 Gate 的依据）
 │   └── decisions.md          # 技术决策记录（ADR）：为什么这样选、代价是什么
 ├── guides/                   # 使用说明
 │   ├── usage.md              # 安装、启动、调用、配置、排障
-│   ├── testing.md            # 测试结构、判分口径、评测与 CI
-│   ├── learning-path.md      # 学习计划（L0–L6，按依赖顺序，含过关检验）
-│   └── walkthrough-l0-l1.md  # L0/L1 逐步指导：读哪几行、预期看到什么、验收答案
+│   └── testing.md            # 测试结构、判分口径、评测与 CI
 └── progress.md               # 阶段记录：A1..A25 的时间线（追加式）
 ```
 
@@ -39,8 +36,6 @@ docs/
 | 知道答案为什么必须长成那样（`[S1]` 从哪来） | [design/answer-contract.md](design/answer-contract.md) |
 | 知道某个设计取舍的代价 | [design/decisions.md](design/decisions.md) |
 | 加一条用例、跑评测、看覆盖率 | [guides/testing.md](guides/testing.md) |
-| 系统学这个项目（面试准备：读什么、改什么、怎么算过关） | [guides/learning-path.md](guides/learning-path.md) |
-| 知道下一步做什么、按什么顺序、怎么算做完 | [roadmap.md](roadmap.md) |
 | 这周改了什么、哪些还是坑 | [progress.md](progress.md)、[../CHANGELOG.md](../CHANGELOG.md) |
 
 ## 四类文档的分工
@@ -51,9 +46,6 @@ docs/
 | `design/*` | 怎么实现、为什么这样实现 | 维护者 | 架构或关键算法变化时 |
 | `guides/*` | 怎么用、怎么验证 | 使用者、贡献者 | 命令、配置、测试流程变化时 |
 | `progress.md` | 哪一步做了什么、留了什么 | 维护者 | 每个可交付阶段结束时追加 |
-
-`roadmap.md` 与 `progress.md` 是"计划 / 记录"的一对：前者只回答"接下来做什么、怎么验收"，
-完成后把实际结果写进后者，不回头改计划（计划变更另行留痕）。
 
 `CHANGELOG.md` 与 `progress.md` 的分工：前者面向**使用者**，按版本写「新增/变更/修复」；
 后者面向**维护者**，按阶段写「目标/改动/验证/遗留」。只改实现的阶段进 `progress.md`，
@@ -74,4 +66,4 @@ docs/
 
 | 日期 | 变更 |
 |---|---|
-| 2026-11-01 | 建立本体系：`packages/agent/docs/stage-report.md` 与 `mcp-rag-integration-plan.md`、`packages/rag/docs/answer-contract.md` 并入本目录；根 README 从 578 行精简为门面，深度内容下移到 `design/` 与 `guides/`；修正 7 处与实现矛盾的表述 |
+| 2026-11-01 | 学习计划与工程排期不进仓库（纯个人材料，仓库只放面向项目与使用的文档）；建立本体系：`packages/agent/docs/stage-report.md` 与 `mcp-rag-integration-plan.md`、`packages/rag/docs/answer-contract.md` 并入本目录；根 README 从 578 行精简为门面，深度内容下移到 `design/` 与 `guides/`；修正 7 处与实现矛盾的表述 |

@@ -1,225 +1,81 @@
 # Text ReAct Agent
 
-> **本包已从独立仓库迁入单仓库工作区** `react-rag-agent`。安装、配置、启动请优先阅读
-> [仓库根 README](../../README.md)：`uv sync` 一次装齐两端、`react-agent serve` 一键启动、
-> 默认免 Redis、路径自动推导。本文件保留 Agent 侧的模块与协议细节。
+ReAct 主循环 + 工具白名单 + 会话预算。它把可追溯 RAG 当成一个 MCP 工具使用，
+并在非 `success` 状态下由**代码**注入 `[系统约束]`，禁止用常识补齐证据缺口。
 
-基于 ReAct 的安全文件操作 Agent。读写工具仅允许访问 `WORKSPACE` 工作区内、且扩展名符合白名单的文件。
+本文件只写**本包的边界与单独运行方式**。安装、配置、接口与部署约束见：
+[仓库根 README](../../README.md)、[使用说明](../../docs/guides/usage.md)、
+[系统设计](../../docs/design/architecture.md)、[测试与评测](../../docs/guides/testing.md)。
 
-## 项目结构
+## 目录
 
 ```text
-.
-├── agent.py                 # Agent 主循环、LLM 调用、协议解析与事件
-├── tools.py                 # 工具注册表（本地工具 + MCP 工具契约）
-├── tool_dispatch.py         # 同步/异步工具分派、observation 序列化与状态约束
+packages/agent/
+├── agent.py                 # 主循环、LLM 调用、协议解析与事件
+├── tools.py                 # 工具注册表（本地工具 + MCP 工具契约，提示词由它生成）
+├── tool_dispatch.py         # 同步/异步工具分派、observation 序列化与收缩
 ├── knowledge_backend.py     # 知识库后端（Mcp / Stub / Null）
 ├── mcp_client.py            # RAG MCP stdio 客户端（会话复用）
-├── prompts.py               # 由注册表生成的系统提示词
-├── parser.py                # ReAct 文本协议解析
-├── budget.py                # 会话预算、历史与锁（memory / sqlite / redis 三种后端）
-├── api.py                   # FastAPI、SSE 接口与 MCP 生命周期
-├── openai_compat.py         # OpenAI 兼容接口（/v1/models、/v1/chat/completions）与内置 /ui
-├── react_agent_cli.py       # react-agent 命令：serve / ask / ingest / doctor
-├── errors.py                # 统一错误分类（HTTP 状态码 + 可操作提示）
-├── config.py                # 环境变量配置
-├── context.py               # 会话上下文压缩
-├── logger.py                # 结构化事件日志
+├── parser.py  prompts.py    # ReAct 协议解析、系统提示词
+├── api.py  openai_compat.py # FastAPI + SSE、OpenAI 兼容接口与内置 /ui
+├── budget.py                # 会话预算、历史与锁（memory / sqlite / redis）
+├── context.py               # 长会话压缩（结构化摘要 + 引用保留 + 节流）
+├── usage.py  metrics.py     # token 计量与成本、进程内运行指标
+├── errors.py  logger.py     # 错误分类、结构化事件日志
+├── config.py                # 环境变量配置与路径推导
+├── react_agent_cli.py       # react-agent：serve / ask / ingest / kb / reindex / eval / doctor
 ├── demo/                    # 离线演示、MCP 联调 Demo、内存预算
-├── docs/                    # 方案与阶段汇报
-├── evaluation/              # 评测器和评测任务
-└── tests/                   # 单元与集成测试
+├── evaluation/              # 任务集与评测器（确定性 / 在线 / 压测）
+└── tests/                   # 8 个按域组织的测试文件
 ```
 
-## 安装与配置
-
-需要 Python 3.11+。依赖由**仓库根**的 uv workspace 统一管理——在仓库根执行一次 `uv sync`
-即可把本包与 RAG 包装进同一个 `.venv`（详见 [根 README](../../README.md)）。
-
-配置统一放在**仓库根** `.env`（模板 `../../.env.example`）。要点：
-
-- `RAG_MCP_PYTHON` / `RAG_MCP_PROJECT` / `RAG_MCP_DATA_DIR` / `WORKSPACE` 全部按仓库结构
-  **自动推导**，无需填写绝对路径；仅对接外部 RAG 时才显式覆盖。
-- `SESSION_BACKEND` 三选一：`memory`（默认，在线 API 也**无需 Redis**）／`sqlite`
-  （落 `<仓库根>/data/agent_sessions.sqlite3`，重启仍能接着聊）／`redis`（多进程、多实例）。
-- `RAG_MCP_ENABLED=true` 启用知识库后端；置 `false` 时只加载本地文件工具（单独调试）。
-- 在线问答需要有效的 `DEEPSEEK_API_KEY` 与 `CHAT_URL`；离线 Demo 与确定性评测不需要外部 LLM，
-  也不需要 Redis。
-
-一键启动 / 导入自己的文档 / 自检：
+## 单独运行
 
 ```powershell
-uv run react-agent serve        # 首跑自动 seed 演示数据并启动服务
-uv run react-agent ingest .\my_docs --kb financial_report
-uv run react-agent doctor --full
-```
+cd packages/agent
 
-## 离线 Demo
-
-运行真实 Agent 主循环的确定性演示：
-
-```powershell
+# 走 Agent 主循环的离线演示（ScriptedLLM，零外部依赖）
 python -m demo.run_demo
+
+# MCP 联调：A 段链路自检不依赖 LLM，B 段端到端任务需要 LLM_API_KEY
+python -m demo.run_integrated_demo
+python -m demo.run_integrated_demo --offline   # 只跑链路自检
+
+# 测试（166 通过 / 1 跳过；核心模块覆盖率 83%）
+uv run pytest -q
+$env:RAG_INTEGRATION='1'; uv run pytest -q -k real_mcp   # 真实 MCP 子进程集成
+uv run pytest --cov=. --cov-report=term-missing
 ```
 
-Demo 使用 `ScriptedLLM` 和内存预算，仍经过 Agent 的 ReAct 解析及真实文件工具调用。它在临时工作区创建实验输入，并写出 `experiment/summary.md`；控制台显示最终答案、事件序列和摘要内容。临时工作区会在演示结束时清理，需保留文件时可在演示运行期间从控制台查看其输出内容。
+默认跳过的 1 条需要 `RAG_INTEGRATION=1`，它会真正拉起 RAG 子进程，并读取两端共享的
+`demo/cases.json`；缺文件时 `skip` 而不是失败。
 
-## API
-
-在线服务只需配置 LLM（Redis 已不再是前置，默认走内存后端）。推荐一键启动：
+服务启动：
 
 ```powershell
-uv run react-agent serve        # 自动 seed 演示库 + 起服务（单 worker）
-# 或手动等价启动
-uvicorn api:app --workers 1
+cd <仓库根>
+uv run react-agent serve      # 自动 seed 演示库 + 起服务（单 worker，MCP 子进程生命周期要求）
 ```
 
-调用普通接口或 SSE 流接口：
+## 本包的三条硬约束
 
-```powershell
-curl -X POST http://localhost:8000/invoke -H "Content-Type: application/json" -d '{"task":"读取 hello.txt","session_id":"demo-1"}'
-curl -N -X POST http://localhost:8000/stream -H "Content-Type: application/json" -d '{"task":"读取 hello.txt","session_id":"demo-2"}'
-```
+1. **单进程**：`--workers` 必须为 1，每进程在 lifespan 拉起一个 MCP 子进程；
+2. **约束下沉为代码**：非 `success` 状态由 `tool_dispatch` 追加 `[系统约束]`，不靠提示词约定；
+3. **observation 必为合法 JSON**：`MAX_OBSERVATION_CHARS` 超限时逐级收缩（先裁证据条数，
+   再裁 answer，最后只留标量），保证写进历史的内容始终可解析。
 
-SSE 会按执行过程发送 `step_start`、`tool_call`、`tool_output`、错误/恢复事件和 `final_answer` 等事件。生产环境建议设置 `EMIT_THOUGHT=false`，避免 thought 事件泄露敏感信息。
-
-## MCP 知识库集成
-
-Agent 可把证据约束 RAG（`evidence-reflective-trace-rag`）作为 MCP 工具使用。边界是进程级的：
-
-```text
-ReAct Agent
-├── read_file / write_file        ← 本地工作区
-└── knowledge_search              ← MCP stdio 子进程
-        └── evidence-reflective-rag：retrieval → evidence gate → reflection
-            → generation → verification → failure attribution
-```
-
-每轮工具返回后的处理链：
-
-```text
-tool_output(JSON) ──> status == success ? ──是──> 答案保留 [S1] 引用
-                                  │                        │
-                                  否                        │
-                                  ▼                        │
-                   追加 [系统约束] 到历史（禁止常识补答）    │
-                                  │                        │
-                                  └──────> knowledge_result 事件（run_id / route / citations）
-                                                          └─> rag_run_detail 回查完整 Trace
-```
-
-准备知识库（在 RAG 仓库执行）：
-
-```powershell
-python -m demo.seed_demo --data-dir demo/data
-```
-
-配置（完整清单见仓库根 `.env.example`）。单仓库里路径**全部自动推导**，无需手填任何绝对路径：
-
-```env
-RAG_MCP_ENABLED=true
-# RAG_MCP_PYTHON / RAG_MCP_PROJECT / RAG_MCP_DATA_DIR 留空即可：
-# 默认分别取当前 venv 的 sys.executable、packages/rag、<仓库根>/data/rag
-RAG_MCP_DEFAULT_KB=financial_report
-RAG_MCP_KB_ALIASES=financial_report=财务报告,contract=合同条款
-```
-
-仅当对接**外部**（非本仓库 `packages/rag` 的）RAG 服务时，才显式覆盖这三个路径项。
-
-联调（A 段不依赖 LLM，B 段需要 `DEEPSEEK_API_KEY`）：
-
-```powershell
-python -m demo.run_integrated_demo            # 链路自检 + 4 个端到端任务
-python -m demo.run_integrated_demo --offline  # 只跑链路自检
-```
-
-`knowledge_search` 返回 `status` 四态（`success` / `clarify` / `abstain` / `verification_failed`），
-只有 `success` 带 `answer` 与 `citations`。**非 success 状态会在下一轮 observation 后追加
-`[系统约束]` 文本**（由代码注入，不是提示词约定），禁止模型用常识补齐证据缺口。
-
-SSE 流会额外发送 `knowledge_result` 事件，携带 `run_id` / `route` / `citations` / `failure_type`，
-可据此调用 RAG 的 `rag_run_detail` 回查完整 Trace。
-
-### 并发与部署约束
-
-- **单进程**：`uvicorn api:app --workers 1`。每个进程会在 lifespan 中拉起一个 MCP 子进程，
-  多 worker 等于多份子进程与多份 SQLite 连接。
-- **MCP 并发**：`RAG_MCP_MAX_CONCURRENCY`（默认 2）。RAG 侧 SQLite 单锁串行，
-  提高并发只会排队，不会提升吞吐。
-- **超时分级**：本地文件工具 `TOOL_TIMEOUT`（30s），MCP 工具 `RAG_MCP_TOOL_TIMEOUT`（60s，
-  覆盖最多 2 轮检索 + 1 轮 LLM 反思）。
-- **观测体积**：`MAX_OBSERVATION_CHARS`（默认 2000）对结构化 observation 逐级收缩，
-  优先裁证据条数，其次裁 answer，最后只留标量字段，保证写进历史的始终是合法 JSON。
-- **降级**：`RAG_MCP_ENABLED=false` 时工具返回 `status=disabled`；MCP 启动失败时服务仍可用，
-  `GET /health` 返回 `{"status":"ok","mcp":"error: ..."}`。
-
-### 已知限制
-
-1. **抽取式答案有噪音**：RAG 的答案生成器会把证据集里所有命中 chunk 的首句拼接，
-   与问题无关的句子可能一起出现（`evidence[].score` 已暴露，供上层裁剪）。
-2. **`success` 不代表肯定**："合同未约定自动续约期限" 也是 `success`，演示时不要把
-   否定事实当成"门控失效"或"肯定回答"。
-3. **RAG 侧串行**：SQLite 单锁，`knowledge_search` 有效并发约 1~2，提高
-   `RAG_MCP_MAX_CONCURRENCY` 不会提升吞吐。
-4. **单进程部署**：`uvicorn --workers` 必须为 1，否则每个 worker 各起一个 MCP 子进程。
-5. **无鉴权**：MCP stdio 走本机管道；若改 HTTP transport 需要自行补鉴权与限流。
+其余部署约束（SQLite 单写者、会话锁、并发上限）见
+[使用说明 §9](../../docs/guides/usage.md#9-并发与部署约束)。
 
 ## 评测
 
-快速离线 smoke test 使用 `evaluation/eval_tasks.json`，不经过 Agent 主循环：
-
 ```powershell
-python -m evaluation.eval_runner --fail-under 0.8
+python -m evaluation.eval_runner --fail-under 0.8                      # 离线 smoke
+python -m evaluation.eval_runner --deterministic-agent `
+  --tasks-file evaluation/deterministic_tasks.json                     # 确定性 Agent 场景
+python -m evaluation.eval_runner --online --tasks-file evaluation/online_tasks.json   # 真实 LLM
+python -m evaluation.redis_acceptance --instances 4 --operations 250    # Redis 多进程验收
+python -m evaluation.load_test --requests 40 --workers 4                # 本地压测（脚本化回复）
 ```
 
-验证真实 Agent 主链时，运行确定性场景任务：
-
-```powershell
-python -m evaluation.eval_runner --deterministic-agent --tasks-file evaluation/deterministic_tasks.json --report-path evaluation/deterministic-report.json
-```
-
-The latest real-LLM run passed 31/31 online tasks (100%): 11 multi-step, 10 recovery, and 10 security cases; average task duration was 3.84 s. Redis acceptance passed with 4 processes, 1,000 shared budget increments, and 4 lock acquisitions (390.92 budget operations/s). The local in-memory Agent load test completed 40 requests across 4 processes at 53.61 requests/s (P95 7.377 ms); this is not an end-to-end online service benchmark.
-
-The deterministic suite contains 40 cases: 11 multi-step file operations, 10 recovery cases, 10 security rejection cases, and 9 budget cases. The latest run passed 40/40 (100%), with 100% in every category. Tasks define inputs with `setup`, scripted turns with `replies`, file side effects with `expected_files`/`absent_files`, and event/output contracts with `expected_events` and `expected`. This does not measure real-LLM generalization.
-
-需测试在线 LLM/Redis 时显式使用：
-
-```powershell
-python -m evaluation.eval_runner --online --tasks-file evaluation/online_tasks.json --report-path evaluation/online-report.json
-```
-
-报告 JSON 中：
-
-Redis multi-process shared-budget/lock acceptance and local deterministic-Agent load test:
-
-```powershell
-python -m evaluation.redis_acceptance --instances 4 --operations 250
-python -m evaluation.load_test --requests 40 --workers 4
-```
-
-The local load test uses scripted replies and an in-memory budget; it does not measure network LLM/Redis latency or contention.
-
-- `summary.total`, `passed`, `failed`, `pass_rate`, and `categories` report overall and per-category results;
-- `summary.average_steps` and `average_duration_ms` report step count and latency;
-- `results` lists `status`, `output`, `error`, and `duration_ms` per task;
-- `output` 包含最终答案、执行事件及隔离工作区文件内容；
-- `error` 非空表示执行异常、缺少预期文件或缺少预期事件；
-- 退出码为 `0` 表示通过率达到 `--fail-under`，否则为 `1`。
-
-默认报告路径是 `evaluation/report.json`，报告为运行产物，已加入 Git 忽略规则。
-
-## 测试与质量检查
-
-在 `packages/agent` 下执行（venv 由仓库根的 `uv sync` 统一创建）：
-
-```powershell
-uv run pytest -q                                          # 160 passed / 1 skipped
-$env:RAG_INTEGRATION='1'; uv run pytest -q -k real_mcp    # 真实 MCP 子进程（不跳过的完整跑法）
-uv run pytest --cov=. --cov-report=term-missing --cov-fail-under=80
-uv run ruff check .                                       # 零告警
-uv run ruff format --check .
-```
-
-默认跳过的那 1 条是 `tests/test_mcp_bridge.py::test_real_mcp_matches_shared_case_file`，
-需要 `RAG_INTEGRATION=1` 才会真正拉起 RAG 子进程；它要求 `RAG_MCP_*` 指向可用的 RAG
-项目与数据目录，并读取两端共享的 `demo/cases.json`，缺文件时 `skip` 而不是失败。
+报告字段与指标口径见 [测试与评测](../../docs/guides/testing.md)。

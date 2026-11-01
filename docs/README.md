@@ -17,7 +17,7 @@ docs/
 ├── guides/                   # 使用说明
 │   ├── usage.md              # 安装、启动、调用、配置、排障
 │   ├── testing.md            # 测试结构、判分口径、评测与 CI
-│   └── learning-path.md      # 学习路径（S0–S7，按依赖顺序，面向面试）
+│   └── learning-path.md      # 学习计划（L0–L7，按依赖顺序，含过关检验）
 └── progress.md               # 阶段记录：A1..A25 的时间线（追加式）
 ```
 
@@ -38,7 +38,7 @@ docs/
 | 知道答案为什么必须长成那样（`[S1]` 从哪来） | [design/answer-contract.md](design/answer-contract.md) |
 | 知道某个设计取舍的代价 | [design/decisions.md](design/decisions.md) |
 | 加一条用例、跑评测、看覆盖率 | [guides/testing.md](guides/testing.md) |
-| 系统学这个项目（面试准备） | [guides/learning-path.md](guides/learning-path.md) |
+| 系统学这个项目（面试准备：读什么、改什么、怎么算过关） | [guides/learning-path.md](guides/learning-path.md) |
 | 知道下一步做什么、按什么顺序、怎么算做完 | [roadmap.md](roadmap.md) |
 | 这周改了什么、哪些还是坑 | [progress.md](progress.md)、[../CHANGELOG.md](../CHANGELOG.md) |
 

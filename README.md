@@ -105,7 +105,7 @@ uv run ruff check . && uv run ruff format --check .
 | [docs/design/decisions.md](docs/design/decisions.md) | 技术决策与其代价 |
 | [docs/guides/usage.md](docs/guides/usage.md) | 安装、调用、导入、配置、观测、排障 |
 | [docs/guides/testing.md](docs/guides/testing.md) | 测试结构、判分口径、加用例、覆盖率 |
-| [docs/guides/learning-path.md](docs/guides/learning-path.md) | 系统学习计划：9 阶段、依赖顺序、验证方式 |
+| [docs/guides/learning-path.md](docs/guides/learning-path.md) | 学习路径：S0–S7 分阶段、依赖关系、验证方式 |
 | [docs/progress.md](docs/progress.md) | 阶段记录与当前遗留 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更 |
 

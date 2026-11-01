@@ -16,7 +16,7 @@ docs/
 ├── guides/                   # 使用说明
 │   ├── usage.md              # 安装、启动、调用、配置、排障
 │   ├── testing.md            # 测试结构、判分口径、评测与 CI
-│   └── learning-path.md      # 系统学习计划：9 个阶段、依赖顺序、验证方式
+│   └── learning-path.md      # 学习路径（S0–S7，按依赖顺序，面向面试）
 └── progress.md               # 阶段记录：A1..A25 的时间线（追加式）
 ```
 
@@ -37,7 +37,7 @@ docs/
 | 知道答案为什么必须长成那样（`[S1]` 从哪来） | [design/answer-contract.md](design/answer-contract.md) |
 | 知道某个设计取舍的代价 | [design/decisions.md](design/decisions.md) |
 | 加一条用例、跑评测、看覆盖率 | [guides/testing.md](guides/testing.md) |
-| 系统学这个项目（分阶段、带验证） | [guides/learning-path.md](guides/learning-path.md) |
+| 系统学这个项目（面试准备） | [guides/learning-path.md](guides/learning-path.md) |
 | 这周改了什么、哪些还是坑 | [progress.md](progress.md)、[../CHANGELOG.md](../CHANGELOG.md) |
 
 ## 四类文档的分工
@@ -68,5 +68,4 @@ docs/
 
 | 日期 | 变更 |
 |---|---|
-| 2026-11-01 | 新增 [guides/learning-path.md](guides/learning-path.md)：9 阶段学习计划（含模块依赖分层与验证清单） |
 | 2026-11-01 | 建立本体系：`packages/agent/docs/stage-report.md` 与 `mcp-rag-integration-plan.md`、`packages/rag/docs/answer-contract.md` 并入本目录；根 README 从 578 行精简为门面，深度内容下移到 `design/` 与 `guides/`；修正 7 处与实现矛盾的表述 |

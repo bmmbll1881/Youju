@@ -1,214 +1,373 @@
-# L0 / L1 详细指导（各 1.5 小时）
+# L0 / L1 逐步执行手册
 
-配套 [learning-path.md](learning-path.md) 的 L0、L1。每个 0.5 小时块给出**读什么、
-看哪一行、预期看到什么**；末尾是验收自测与答案要点。
+配套 [learning-path.md](learning-path.md) 的 L0、L1。每步四栏：**做什么 → 观察什么 →
+得到什么结论**，必要时加"卡住怎么办"。
 
-> 时间不够时的优先级：L0 块 3（亲手问四类问题）> L1 块 2（约束注入）> 其余。
-> 这两块错过，后面的门控与推理层会建立在想象上。
+> 文中的"预期输出"是实际跑出来的（2026-11-01，Ollama 未启动、走降级嵌入）。
+> 你的引用编号可能不同（`S1` 还是 `S4`），原因见 L0 第 11 步。
 
 ---
 
-## L0 地图与可运行环境（1.5 小时）
+## L0 地图与可运行环境（1.5h · 12 步）
 
-### 块 1（0.5h）文档速览：只找四个答案
-
-不要通读，按问题定向查找，找到即停。
-
-| 要找的 | 在哪 | 应当能说出 |
-|---|---|---|
-| 四条执行路径的划分 | `README.md` 「亮点」下的代码块 | 取值 / 比较 / 链式 / 算术，各自产出形态不同 |
-| 当前基线数字 | `README.md` 「质量基线」 | eval 48、RAG 377@91%、Agent 166+1skip |
-| 为什么两个包不合并成一个进程 | `docs/design/decisions.md` D01 | 崩溃隔离 + 契约集中；代价是单 worker |
-| 哪些事明确不做 | `docs/requirements.md` §5 | 多租户/鉴权/分布式/自由生成 |
-
-补一条：`docs/design/architecture.md` 的 §2 流水线图，只记节点顺序，不记细节。
-
-### 块 2（0.5h）环境：跑到 `/health` 为 ok
+### 第 1 步 · 装依赖（约 2 分钟）
 
 ```powershell
 uv sync
-Copy-Item .env.example .env        # 首次才需要；已存在则跳过
-uv run react-agent doctor --full
 ```
 
-`doctor --full` 会检查：依赖、LLM 配置、会话后端、知识库就绪、MCP 握手。
-**Ollama 没起不算失败**：嵌入会自动降级为确定性向量（日志里带 `degraded_embedding`），
-L0 阶段用降级模式跑通完全够。
+**观察**：解析出 workspace 成员（`packages/agent`、`packages/rag`），装进仓库根同一个 `.venv`；
+只生成一份 `uv.lock`。
 
-```powershell
-uv run react-agent serve
-# 另开一个窗口
-curl -s http://127.0.0.1:8000/health
-```
-
-预期：`{"status":"ok","mcp":"ready"}`。若 `mcp` 是 `error: ...`，先看 `doctor --full` 的 MCP 段。
-
-> 记住一件事：**改代码必须重启 `serve`**——单 worker、无热重载。后面 L1 的实验都靠重启验证。
-
-### 块 3（0.5h）亲手问四类问题
-
-用内置 UI（<http://127.0.0.1:8000/ui>）或 `curl`，每题记下**原始输出**。
-
-| 类型 | 问题 | 预期形态（关键差异） |
-|---|---|---|
-| 取值 | `2025年第三季度营业收入和净利润是多少？` | **一行**，两个数字合成一句，一个引用 `[S1]` |
-| 比较 | `哪个季度毛利率最高？` | **两行**：结论行 + `比较明细（毛利率，从高到低）：…`，第二行多个引用 |
-| 链式 | `毛利率最高的季度，营业收入是多少？` | **两行**：第一行毛利率，第二行该季度营业收入，引用可能相同 |
-| 算术 | `星辰 X200 比星辰 X100 的营业收入增长多少？` | **三行**：两条原句 + `…较…增长200万元，增幅50.00%。` |
-| 拒答 | `2027年第一季度营业收入是多少？` | 不编数字；返回里带 `reason`，说明缺什么 |
-
-四条路径的差别在**行数与引用数**上，这是后面 L2（证据）、L3（校验）、L4（推理层）的全部伏笔。
-
-### 产出：调用链草图（手写即可）
-
-```text
-浏览器/curl
-   │  POST /invoke
-   ▼
-[1] ______________  （FastAPI，packages/agent/api.py）
-   │  交给 ReAct 循环
-   ▼
-[2] ______________  （packages/agent/agent.py）
-   │  工具分派 → 格式化 observation
-   ▼
-[3] ______________  （packages/agent/tool_dispatch.py）
-   │  stdio MCP
-   ▼
-[4] ______________  （packages/rag/src/evidence_reflective_rag/mcp_server.py）
-   │  图流水线 → 校验
-   ▼
-[5] ______________  （返回 status/answer/citations/reason）
-```
-
-### L0 验收（3 条，能答上来再进 L1）
-
-1. **四类问题的输出为什么行数不同？**
-   答案要点：取值只取一句整句；比较要给出"最高"的依据，所以附全部候选明细；链式计算两步
-   各出一句；区间比较的第三行是**派生结论**（差值/百分比），不在原文里。
-2. **拒答时用户能知道什么？**
-   答案要点：`status=abstain` + `failure_type`（分类）+ `reason`（本次具体原因，如缺哪个时间段）。
-3. **基线数字分别是多少，从哪来？**
-   答案要点：48/48、377、166+1skip；来自 `react-agent eval` 与两个包各自的 pytest。
+**结论**：两端共享同一个解释器与依赖树——这正是"一条命令起服务"的前提。
+如果两端各自装，`sys.executable` 就会分裂，MCP 子进程会用错 Python。
 
 ---
 
-## L1 端到端一次问答（1.5 小时）
+### 第 2 步 · 配置（约 2 分钟）
 
-目标不是"读完 agent.py"（638 行），而是能回答：**一次问答穿过哪些环节、契约长什么样、
-非 success 时谁在约束模型**。
-
-### 块 1（0.5h）契约：它是被"生成"的，不是被拼的
-
-按顺序读三处，共约 60 行：
-
-| 位置 | 看什么 |
-|---|---|
-| `mcp_server.py:32–37` | `_STATUS_BY_ROUTE`：内部 4 值 `route` → 对外 5 值 `status`（多一个 `error`） |
-| `mcp_server.py:40–48` | `_STATUS_MESSAGES`：非 success 的固定说明文案 |
-| `mcp_server.py:183–232` | `_shape_result`：契约**唯一产地** |
-
-读 `_shape_result` 时只抓三件事：
-
-1. `status` 由 `route` 映射而来，映射不到就是 `error`——**内部路由变化不会悄悄改变对外语义**；
-2. `answer` / `citations` / `evidence` 只在 `success` 时填充，其余一律置空；
-3. `reason` 取自 `failure_report.detail`，是"这一次缺什么"，与 `failure_type`（分类）分工不同。
-
-**必答**：为什么 `clarify` 不能算 `success`？
-（提示：`clarify` 表示问题有歧义、需要追问；若映射成 success，Agent 会把"需要澄清"
-当成答案，还可能被下游当成事实。）
-
-### 块 2（0.5h）主循环与约束注入：这一小时最值钱
-
-| 位置 | 看什么 |
-|---|---|
-| `agent.py:560` 起 | `run_agent` 签名：`task` / `session_id` / `max_steps` / `on_event` / `llm_call` |
-| `agent.py:315` | `_consume_step`：每轮**先扣预算再调模型** |
-| `agent.py:415–420` | 工具返回后的处理：`format_observation` → `constraint_for` → 拼进 observation |
-| `tool_dispatch.py:51–68` | `constraint_for`：只有非 `success` 才返回 `[系统约束] …（run_id=…）` |
-| `tool_dispatch.py:170–204` | `format_observation`：JSON 序列化 + 逐级收缩 |
-
-三个"为什么"，都是面试会追的：
-
-1. **为什么 observation 用 JSON 而不是 `str(dict)`？**
-   Python repr 会转义中文、把嵌套压成一行难解析的文本；JSON 才能让模型稳定读出字段。
-2. **为什么超长时逐级收缩，而不是直接截断？**
-   截断会得到**不合法 JSON**，模型解析失败比信息变少更糟。所以先裁 `evidence`、再清空、
-   最后只留标量字段（`_SHRINK_LEVELS`），实在放不下才退化为纯文本截断。
-3. **为什么"证据不足"要用代码写进历史，而不是提示词要求？**
-   提示词是软约束，模型会"顺手"用常识补答案；写进历史的是**下一轮一定能读到的输入**，
-   且带 `run_id` 可回查。
-
-### 块 3（0.25h）时序图
-
-```text
-客户端 → /invoke → run_agent
-  ├─ step_start
-  ├─ 调 LLM（拿 Thought/Action）
-  ├─ tool_call  ──> knowledge_search ──> RAG 图流水线
-  ├─ tool_output（observation = JSON + 可选 [系统约束]）
-  ├─ knowledge_result（status/route/run_id/citations/failure_type/reason）
-  └─ final_answer（answer + elapsed_ms）
+```powershell
+Copy-Item .env.example .env    # 已存在则跳过
+# 编辑 .env，至少填 LLM_API_KEY
+git status --short
 ```
 
-事件里哪几个字段是"给机器看"的：`route` / `run_id` / `failure_type`；
-"给人看"的：`message` / `reason` / `answer`。
+**观察**：`git status` **看不到** `.env`（被忽略），但能看到 `docs/` 之类的改动。
 
-### 块 4（0.25h）重锚旧 PDF 的 22 条
+**结论**：密钥只存在于本地；`.env.example` 是唯一入库的模板。
+这个仓库所有"填哪里"的答案都在模板注释里，比 README 更准。
+
+---
+
+### 第 3 步 · 自检（约 1 分钟）
+
+```powershell
+uv run react-agent doctor --full
+```
+
+**观察**：输出分五段——依赖 / LLM 配置 / 会话后端 / 知识库就绪 / MCP 握手。
+**Ollama 没起不报失败**：嵌入会降级，只在检索时打一行警告。
+
+**结论**：自检的粒度就是系统的分层粒度（进程、模型、存储、索引）。
+面试问"怎么快速定位故障"，答"先看 doctor 哪一段红"比列清单有效。
+
+**卡住怎么办**：`mcp` 段失败 → 看是否 `RAG_MCP_ENABLED=false` 或数据目录没 seed；
+LLM 段失败 → 只影响"生成自然语言回答"，检索与拒答仍可测。
+
+---
+
+### 第 4 步 · 启动（约 10 秒 + 首跑 seed）
+
+```powershell
+uv run react-agent serve
+```
+
+**观察**：首跑日志里出现四个演示库的建库/索引信息；随后监听 `127.0.0.1:8000`。
+第二次启动不再建库（幂等）。
+
+**结论**：seed 是幂等的、增量的（缺哪个补哪个），所以"重启"是安全的默认动作。
+**记住：改代码必须重启**——单 worker、无热重载；否则会出现"`ask` 对、`/invoke` 错"的假象。
+
+---
+
+### 第 5 步 · 健康检查（30 秒）
+
+```powershell
+curl -s http://127.0.0.1:8000/health
+```
+
+**观察**：`{"status":"ok","mcp":"ready"}`。
+
+**结论**：`status` 描述 HTTP 服务，`mcp` 描述**另一个进程**。两者分离，
+所以 RAG 挂掉时服务仍可用，只是知识库工具降级——这是 D01（保留进程边界）的可见证据。
+
+---
+
+### 第 6 步 · 取值型问题（约 10 秒）
+
+问：`2025年第三季度营业收入和净利润是多少？`
+
+**观察**：
+
+```text
+status: success
+answer: 2025年第三季度营业收入为100万元，净利润为20万元。 [S1]
+```
+
+**结论**：**一行、一句、一个引用**。两个数字被合成一句话，因为它们在**同一个片段**里
+（同一个小节下的两句话），生成器按"要素"取句后合并。
+注意：并列诉求（"和…分别是多少"）会取多句——本例同一片段恰好可以合写。
+
+---
+
+### 第 7 步 · 比较型问题（约 10 秒）
+
+问：`哪个季度毛利率最高？`
+
+**观察**：
+
+```text
+status: success
+answer: 2025年第三季度毛利率为35%。 [S4]
+        比较明细（毛利率，从高到低）：第三季度 35%，第二季度 32%，第四季度 31%，第一季度 29%。 [S4][S2][S1][S3]
+```
+
+**结论**：**两行，第二行四个引用**。第一行是极值所在的原文整句（可回查），
+第二行是全部候选的排序（可复核"最高"是怎么来的）。
+明细行是**组合出来**的文本，不可能逐字出现在文档里——这决定了它后面要单独一套校验规则。
+
+---
+
+### 第 8 步 · 链式问题（约 10 秒）
+
+问：`毛利率最高的季度，营业收入是多少？`
+
+**观察**：
+
+```text
+status: success
+answer: 2025年第三季度毛利率为35%。 [S3]
+        2025年第三季度营业收入为100万元。 [S3]
+```
+
+**结论**：**两行、同一引用**。第一跳在四个季度间比较定出"第三季度"，第二跳只在该季度的片段里
+取营业收入。两行都来自同一个片段，所以引用相同——这说明第二跳不是重新检索，而是**在候选里过滤**。
+
+---
+
+### 第 9 步 · 算术型问题（约 10 秒）
+
+问：`星辰 X200 比星辰 X100 的营业收入增长多少？`
+
+**观察**：
+
+```text
+status: success
+answer: 星辰 X200 营业收入为600万元。 [S1]
+        星辰 X100 营业收入为400万元。 [S2]
+        星辰 X200营业收入较星辰 X100增长200万元，增幅50.00%。 [S1][S2]
+```
+
+**结论**：**三行，第三行是派生结论**，且引用两侧来源（`[S1][S2]`）。
+"200万元"和"50.00%"在任何原文里都找不到——所以这行不能用"数值必须在引用里出现"来校验，
+只能重算。这是整个项目最有辨识度的设计。
+
+---
+
+### 第 10 步 · 拒答（约 10 秒）
+
+问：`2027年第一季度营业收入是多少？`（库里只有 2025 年数据）
+
+**观察**：
+
+```text
+status: abstain
+answer: None
+reason: requested time constraints are missing from the retrieved evidence: 2027, Q1（问句中的2027年第一季度）
+```
+
+**结论**：拒答不是"没找到相似片段"，而是**门控发现时间约束不满足**。
+`reason` 里既有归一 token（`2027`、`Q1`）又有问句原写法（`2027年第一季度`）——
+前者给机器聚合，后者给人看。这种"双层原因"在 L1 会看到它怎么传到用户。
+
+---
+
+### 第 11 步 · 观察引用编号的不稳定（3 分钟，重要）
+
+对比第 7 步的 `[S4]` 与 `cases.json` 里写的 `[S1]`。
+
+**观察**：同一道题的引用编号会随检索排序变化；本例因为嵌入降级（字符 n-gram 而非语义向量），
+排序与语义检索不同，所以是 `S4` 而不是 `S1`。
+
+**结论**：**`Sx` 只是"本次证据集里的第 x 条"，不是事实的一部分**。
+所以判分不能比字符串，必须比"事实集合 + 每行是否有引用"。
+这一条是 L3（判分口径）与整个评测体系的起点。
+
+---
+
+### 第 12 步 · 画图并自测（10 分钟）
+
+在纸上填完这条链（每格写"负责什么"，不是写文件名）：
+
+```text
+客户端 → [1 API] → [2 ReAct 循环] → [3 工具分派] → [4 MCP/RAG] → [5 契约返回]
+```
+
+**自测三问**（答不上就回到对应步）：
+1. 四类问题为什么行数不同？→ 第 6–9 步。
+2. 拒答时用户能知道什么？→ 第 10 步。
+3. 基线数字从哪来？→ `README.md` 质量基线段。
+
+---
+
+## L1 端到端一次问答（1.5h · 12 步）
+
+目标：能回答**契约从哪来、非 success 时谁在约束模型、观测字段各自给谁看**。
+
+### 第 13 步 · 内部路由 vs 对外状态（5 分钟）
+
+读 `packages/rag/src/evidence_reflective_rag/mcp_server.py:32–37`。
+
+**观察**：`_STATUS_BY_ROUTE` 把 4 个内部 `Route` 映射成 4 个对外 `status`，
+再加一个映射不到的兜底 `error`。
+
+**结论**：对外 5 态 ≠ 内部 4 值。多出来的 `error` 覆盖"配置/索引问题"这类**没跑出结论**的情况，
+它不属于任何业务路由。分层的好处：以后内部加路由，不会悄悄改变对外语义。
+
+---
+
+### 第 14 步 · 契约的唯一产地（10 分钟）
+
+读 `mcp_server.py:183–232` 的 `_shape_result`，只抓三点：
+
+| 抓什么 | 在哪几行 | 结论 |
+|---|---|---|
+| `status` 由 `route` 映射 | 187 | 状态是派生值，不是独立事实 |
+| `answer`/`citations`/`evidence` 只在 success 填充 | 197–209 | "非 success 不带答案"是构造出来的，不是调用方自觉 |
+| `reason` 取 `failure_report.detail` | 224 | 原因来自**落库的失败报告**，不是当场拼的字符串 |
+
+**结论**：契约是**一处生成**的（这个函数），两处消费（Agent 的 observation、前端 UI）。
+改契约只改这里——这也是 L1 实验 A 成立的原因。
+
+---
+
+### 第 15 步 · 非 success 的固定文案（5 分钟）
+
+读 `mcp_server.py:40–48` 的 `_STATUS_MESSAGES`。
+
+**观察**：每个非 success 状态都有一句固定说明（如"问题存在歧义，需要澄清后才能检索"）。
+
+**结论**：`message` 是**给人看的兜底**，`reason` 是**本次具体原因**，`failure_type` 是**分类**。
+三者分工不同，混用会让"统计"和"定位"互相牺牲。
+
+---
+
+### 第 16 步 · 约束是谁生成的（10 分钟）
+
+读 `packages/agent/tool_dispatch.py:51–68` 的 `constraint_for`。
+
+**观察**：`_STATUS_CONSTRAINTS` 里只有非 success 状态有条目；`success` 返回空串。
+生成的文本带 `[系统约束]` 前缀与 `run_id`。
+
+**结论**：这是**代码级约束**，不是提示词约定。带 `run_id` 是为了让用户/日志能回查这次拒答。
+
+---
+
+### 第 17 步 · 约束注入点（5 分钟）
+
+读 `packages/agent/agent.py:415–420`。
+
+**观察**：`format_observation(raw_output)` → `constraint_for(raw_output)` → 有约束就拼在
+observation 末尾，一起写进历史。
+
+**结论**：约束与 observation 是**同一条消息**，下一轮模型必然读到；
+如果只是另外发一条 system 消息，某些模型会忽略。
+
+---
+
+### 第 18 步 · 为什么输出要做"逐级收缩"（10 分钟）
+
+读 `tool_dispatch.py:170–204` 的 `format_observation`。
+
+**观察**：先 `json.dumps`，超限则按 `_SHRINK_LEVELS` 依次裁 `evidence` 条数 → 清空 → 只留标量；
+仍超限才退化为纯文本截断。
+
+**结论**：**截断会产出不合法 JSON**，模型解析失败比信息变少更糟。
+所以宁可少给证据，也要保证结构可解析——这是"给 LLM 的输出"与"给人看的日志"的关键区别。
+
+---
+
+### 第 19 步 · 预算先扣后用（5 分钟）
+
+读 `agent.py:315` 的 `_consume_step`，以及 `run_agent` 里它的调用位置。
+
+**观察**：每轮**先扣**预算，再调 LLM。
+
+**结论**：如果先调再扣，模型调用已经发生，预算就管不住"最后一次超支"。
+这与"数据库先写 WAL 再改页"是同一类顺序性设计。
+
+---
+
+### 第 20 步 · 实验 A：给契约加字段（10 分钟）
+
+1. 在 `_shape_result` 返回字典里加一行（示例）：
+
+```python
+"answer_lines": len((run.answer or "").splitlines()),
+```
+
+2. **重启 `serve`**，再问第 7 步的比较题；
+3. 打开 `/stream` 或看日志里的 `tool_output`。
+
+**观察**：observation 的 JSON 里出现 `"answer_lines": 2`。
+
+**结论**：契约改动会**自动流到** Agent 侧，因为 observation 是整份 JSON 序列化的。
+同时验证了"改代码必须重启"这条约束。
+
+---
+
+### 第 21 步 · 实验 B：强制拒答看约束（10 分钟）
+
+问：`2099年第一季度营业收入是多少？`（任何库都没有）
+
+**观察**（三处一起看）：
+1. `tool_output` 末尾出现 `[系统约束] …（run_id=run_…）`；
+2. `final_answer` 没有编数字，而是说明缺证据；
+3. `knowledge_result` 的 `reason` 指出缺哪个时间段。
+
+**结论**："不编答案"由**历史内容**保证，而不是模型的自觉。
+这三处也是排查"模型为什么答非所问"的三个着手点。
+
+---
+
+### 第 22 步 · 事件序列（5 分钟）
+
+```powershell
+curl -N -X POST http://127.0.0.1:8000/stream -H "Content-Type: application/json" `
+  -d '{"task":"根据季度经营数据回答：哪个季度毛利率最高？","session_id":"l1-demo"}'
+```
+
+**观察**：`step_start` → `tool_call` → `tool_output` → `knowledge_result` →（可能多轮）→ `final_answer`。
+
+**结论**：事件流就是一次问答的"时序图"，按事件名能把 L0 的第 12 步图补完整。
+其中 `route`/`run_id`/`failure_type` 给机器，`message`/`reason`/`answer` 给人。
+
+---
+
+### 第 23 步 · 重锚旧 PDF 的 22 条（5 分钟）
 
 ```powershell
 grep -n "async def run_agent\|def _consume_step" packages/agent/agent.py
 grep -n "def safe_path\|class ReadFileInput" packages/agent/tools.py
 grep -n "def _find_matching_brace\|def parse_response" packages/agent/parser.py
-grep -n "def estimate_tokens\|def maybe_compress" packages/agent/context.py
+grep -n "def estimate_tokens" packages/agent/context.py
 ```
 
-只改行号不够，**这三处结论要改**：
+**观察**：行号与 PDF 里的全不相同（PDF 指向 `E:/PycharmProjects/text-ReAct-agent/`）。
 
-| PDF 说的 | 现在 |
-|---|---|
-| 加载 Redis 历史 / Redis 预算 | 默认 `memory`；`LocalBudget` + 后端（memory/sqlite/redis）两层，逻辑没变，默认实现变了 |
-| 压缩时保留最近 N 条 | 仍然对，但补一条：摘要的"已确认结论"必须保留 `[S1]` 与数字，否则模型会重复检索 |
-| 输出完整 Thought | 开关是 `EMIT_THOUGHT`，生产建议关 |
-
-### 两个动手实验（各 5–10 分钟）
-
-**实验 A：给契约加字段**
-
-1. 在 `_shape_result` 的返回字典里加 `"answer_lines": len((run.answer or "").splitlines())`；
-2. 重启 `serve`（必须），问一条比较题；
-3. 看 SSE 的 `tool_output`：observation 里应当出现该字段。
-
-> 这个实验证明契约是**一处生成、两处消费**：RAG 侧产出 → Agent 侧格式化 → 模型读。
-
-**实验 B：强制拒答，看约束注入**
-
-把某条能答的问题临时改成必然拒答（如问 `2099年第一季度营业收入是多少？`），然后：
-
-- `tool_output` 里应出现 `[系统约束] …（run_id=…）`；
-- `final_answer` 不应编造数字，而应说明缺证据；
-- `knowledge_result` 的 `reason` 应指出缺哪个时间段。
-
-### L1 验收（4 条）
-
-1. **一次问答经过哪 5 个环节，各自负责什么？**
-   要点：API（协议/并发）→ ReAct 循环（预算/解析/历史）→ 工具分派（校验入参、格式化输出）→
-   MCP/RAG（检索、门控、生成、校验）→ 返回契约（状态与原因）。
-2. **非 success 时，"不要编答案"是谁保证的？**
-   要点：`constraint_for` 生成 `[系统约束]`，由 `agent.py:417–420` 拼进 observation；
-   是代码路径，不是提示词约定。
-3. **契约里 `reason` 与 `failure_type` 为什么不能合并？**
-   要点：一个给聚合统计（枚举稳定），一个给本次定位（含参数），混用会让统计维度爆炸或丢失细节。
-4. **改 `_shape_result` 后为什么要重启？**
-   要点：单 worker、无热重载；不重启就会出现"`ask` 正确、`/invoke` 仍是旧逻辑"的假象。
+**结论**：只要结论仍成立就只改行号；但有 3 条要改结论——默认后端从 Redis 变内存、
+摘要必须保留 `[S1]` 与数字、Thought 由 `EMIT_THOUGHT` 控制。
 
 ---
 
-## 常见卡点
+### 第 24 步 · L1 自测（5 分钟）
 
-| 现象 | 原因 | 处理 |
+1. 五个环节各自负责什么？（API 协议/并发 → 循环与预算 → 入参校验与输出格式化 → 检索与判定 → 契约）
+2. 非 success 时"不许编答案"靠什么？→ 第 16–17 步（代码拼进 observation，不是提示词）
+3. `reason` 与 `failure_type` 为什么不合并？→ 第 14–15 步（一个含参数、一个稳定枚举）
+4. 改完为什么要重启？→ 第 20 步（单 worker，无热重载）
+
+全部答得出 → 进 L2；有一题卡住 → 回到对应步重看，不要硬推。
+
+---
+
+## 附：常见现象对照
+
+| 现象 | 大概率原因 | 处置 |
 |---|---|---|
-| `/health` 的 `mcp` 为 `error` | RAG 子进程没起来或数据目录没 seed | `doctor --full`，必要时删 `data/rag` 重新置备 |
-| 第一次问答特别慢 | Ollama 首次加载模型（约 85s） | 等一次即可，或先用确定性嵌入 |
-| `ask` 与 `/invoke` 结果不一致 | 服务还在跑旧代码 | 重启 `serve` |
-| 比较题只有一行 | 服务用了旧代码，或 `RAG_ENABLE_COMPARISON=false` | 检查 `.env` 与进程启动时间 |
-| 拒答但没有 `reason` | 失败报告未落库（旧数据库缺列） | 删 `data/rag` 重建，或确认迁移已跑 |
+| 日志一行 `[rag] 嵌入服务不可用…降级为本地确定性向量` | Ollama 未启动 | 正常，L0/L1 可继续；要语义检索再起 Ollama |
+| 引用编号与 `cases.json` 不一致 | 检索排序随嵌入后端变化 | 正常，判分按事实集合，不看编号 |
+| 比较题只有一行 | 服务跑的是旧代码，或 `RAG_ENABLE_COMPARISON=false` | 重启 / 查 `.env` |
+| 拒答但没有 `reason` | 失败报告未落库（旧库缺列） | 删 `data/rag` 重建索引 |
+| `ask` 与 `/invoke` 结果不同 | 服务未重启 | 重启 `serve` |
+| `/health` 的 `mcp` 为 `error` | 子进程没起来 | `doctor --full` 看 MCP 段 |

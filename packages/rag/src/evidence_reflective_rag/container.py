@@ -17,6 +17,8 @@ from .verifier import VerificationService
 _DEFAULT_MIN_SCORE = {"deterministic": 0.12, "ollama": 0.20, "openai-compatible": 0.20}
 #: Top-1 与其余候选的平均分差下限。实测：库外问题 0.02–0.12，正常问题 0.08（n-gram）/0.16（语义）以上。
 _DEFAULT_MIN_MARGIN = {"deterministic": 0.06, "ollama": 0.14, "openai-compatible": 0.14}
+
+
 def _resolve_min_score(settings) -> float:
     """显式配置优先；未配置时按嵌入后端取默认阈值。"""
     if settings.evidence_min_score is not None:

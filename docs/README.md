@@ -9,6 +9,7 @@
 docs/
 ├── README.md                 # 本文件：文档地图与维护约定
 ├── requirements.md           # 需求说明：目标、范围、验收指标
+├── roadmap.md                # 路线图：阶段计划、依赖、约束、验收标准
 ├── design/                   # 设计文档
 │   ├── architecture.md       # 系统设计：分层、流水线、模块职责、接口
 │   ├── answer-contract.md    # 答案格式契约（Verifier 与 Gate 的依据）
@@ -38,6 +39,7 @@ docs/
 | 知道某个设计取舍的代价 | [design/decisions.md](design/decisions.md) |
 | 加一条用例、跑评测、看覆盖率 | [guides/testing.md](guides/testing.md) |
 | 系统学这个项目（面试准备） | [guides/learning-path.md](guides/learning-path.md) |
+| 知道下一步做什么、按什么顺序、怎么算做完 | [roadmap.md](roadmap.md) |
 | 这周改了什么、哪些还是坑 | [progress.md](progress.md)、[../CHANGELOG.md](../CHANGELOG.md) |
 
 ## 四类文档的分工
@@ -48,6 +50,9 @@ docs/
 | `design/*` | 怎么实现、为什么这样实现 | 维护者 | 架构或关键算法变化时 |
 | `guides/*` | 怎么用、怎么验证 | 使用者、贡献者 | 命令、配置、测试流程变化时 |
 | `progress.md` | 哪一步做了什么、留了什么 | 维护者 | 每个可交付阶段结束时追加 |
+
+`roadmap.md` 与 `progress.md` 是"计划 / 记录"的一对：前者只回答"接下来做什么、怎么验收"，
+完成后把实际结果写进后者，不回头改计划（计划变更另行留痕）。
 
 `CHANGELOG.md` 与 `progress.md` 的分工：前者面向**使用者**，按版本写「新增/变更/修复」；
 后者面向**维护者**，按阶段写「目标/改动/验证/遗留」。只改实现的阶段进 `progress.md`，

@@ -121,6 +121,46 @@ EvidenceDecision.reason（含问句原写法的时间短语）
 
 ---
 
+## v0.6 — 测试结构整理与验收（进行中）
+
+### 阶段：测试按域合并
+
+原来 35 个（RAG）+ 19 个（Agent）测试文件里有一半是"一个文件测一个函数"的碎片，
+读起来像自动生成的分片。现在按**域**合并，文件名即测试边界：
+
+```text
+packages/rag/tests/            packages/agent/tests/
+  test_reasoning.py              test_agent_core.py
+  test_retrieval.py              test_serving.py
+  test_ingestion.py              test_cli.py
+  test_answer_verification.py    test_budget.py
+  test_workflow.py               test_memory_budget.py
+  test_serving.py                test_sqlite_budget.py
+  test_infra.py                  test_usage.py
+  test_evaluation.py             test_evaluation.py
+  test_demo.py
+```
+
+**删了什么**（有依据，不是凭感觉砍）：
+
+| 动作 | 依据 | 影响 |
+|---|---|---|
+| 48 条按用例参数化的"答案可溯源"检查合并为 1 次遍历 | 数据一致性检查，失败信息里已带 case id，不需要 48 个节点 | 424 → 377 |
+| 删除 1 条对称用例（`same("X200","星辰 X200")` 与反向） | 比对实现是对称的（`sorted`），两条走同一分支 | 377 → 376 |
+
+**没删什么，以及为什么**：
+
+- 用 AST 比对全部 587 个测试的**断言签名**，9 组"签名相同"的测试逐组看过——
+  它们输入不同、走的是不同分支（值型检查 / 分差门槛 / 多要素豁免…），删掉就丢覆盖率；
+- 用 `--cov-context=test` 统计"独享代码行"：330 个测试没有独享行。这不是冗余——
+  参数化用例本来就走同一段代码，区别在断言；
+- 后端镜像用例（内存 vs sqlite vs redis）保留：它们测的是不同实现。
+
+**结果**：RAG 376 passed / 覆盖率 **91%（不变）**；Agent 162 passed、1 skipped /
+覆盖率 **69%（不变）**；文件数 35→10、19→8。
+
+---
+
 ## v0.4 — 多跳 / 区间比较 / 实体识别（已交付）
 
 | 阶段 | 内容 | 提交 |

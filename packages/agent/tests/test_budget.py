@@ -1,6 +1,63 @@
+"""会话预算与锁：Redis 与进程内两种实现共用同一套契约。
+
+用 FakeRedis 覆盖原子计数、TTL、锁竞争，避免测试依赖真实 Redis；
+真实 Redis 的用例由 RAG_INTEGRATION 之类的开关单独控制。
+"""
+
 import pytest
 
-from budget import BudgetExceeded, LocalBudget, RedisBudget, StepBudget
+from budget import BudgetExceeded, LocalBudget, RedisBudget, SessionBusyError, StepBudget
+
+
+@pytest.fixture(autouse=True)
+def lock_force_redis_backend(monkeypatch):
+    """本文件专测 Redis 后端的锁；内存后端见 test_memory_budget.py。"""
+    monkeypatch.setenv("SESSION_BACKEND", "redis")
+
+
+class FakeLock:
+    def __init__(self, available):
+        self.available = available
+        self.released = False
+
+    def acquire(self, **_kwargs):
+        return self.available
+
+    def release(self):
+        self.released = True
+
+
+class LockFakeRedis:
+    def __init__(self, available=True):
+        self.lock_instance = FakeLock(available)
+
+    def lock(self, *_args, **kwargs):
+        self.lock_kwargs = kwargs
+        return self.lock_instance
+
+
+def make_budget(monkeypatch, available=True):
+    fake = LockFakeRedis(available)
+    monkeypatch.setattr("budget.redis.from_url", lambda *_args, **_kwargs: fake)
+    return StepBudget("locked-session", 2), fake
+
+
+def test_acquire_and_release_lock(monkeypatch):
+    budget, fake = make_budget(monkeypatch)
+
+    budget.acquire_lock()
+    budget.release_lock()
+
+    assert fake.lock_instance.released is True
+    assert fake.lock_kwargs["thread_local"] is False
+    assert budget._lock is None
+
+
+def test_lock_conflict_raises_session_busy_error(monkeypatch):
+    budget, _ = make_budget(monkeypatch, available=False)
+
+    with pytest.raises(SessionBusyError):
+        budget.acquire_lock()
 
 
 @pytest.fixture(autouse=True)

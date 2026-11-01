@@ -1,12 +1,13 @@
-"""知识库管理命令：list / info / delete。
+"""命令行：知识库管理（list/info/delete）与嵌入配置解析。
 
-删除是不可逆操作，命令层面也要守住两件事：不加 `--yes` 不删除、删完要把运行时清单同步掉
-（否则 eval 和联调 Demo 还会去找已经不存在的库）。
+CLI 是运维入口，出错代价高：删除前必须预览、别名解析要能兜住错误输入、
+表格对齐按显示宽度（CJK 占两列）。
 """
 
 import argparse
 import asyncio
 import json
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -59,12 +60,12 @@ def rag_home(tmp_path, monkeypatch):
     return data_dir
 
 
-def _run(func, **kwargs) -> int:
+def run_cli(func, **kwargs) -> int:
     return func(argparse.Namespace(**kwargs))
 
 
 def test_kb_list_shows_name_alias_and_vector_space(rag_home, capsys):
-    exit_code = _run(react_agent_cli._cmd_kb_list)
+    exit_code = run_cli(react_agent_cli._cmd_kb_list)
 
     out = capsys.readouterr().out
     assert exit_code == 0
@@ -80,14 +81,14 @@ def test_kb_list_handles_empty_data_dir(tmp_path, monkeypatch, capsys):
         "config",
         SimpleNamespace(rag_mcp_data_dir=tmp_path / "empty", rag_mcp_project=tmp_path),
     )
-    exit_code = _run(react_agent_cli._cmd_kb_list)
+    exit_code = run_cli(react_agent_cli._cmd_kb_list)
 
     assert exit_code == 0
     assert "还没有知识库" in capsys.readouterr().out
 
 
 def test_kb_info_prints_documents_and_versions(rag_home, capsys):
-    exit_code = _run(react_agent_cli._cmd_kb_info, name="财务报告")
+    exit_code = run_cli(react_agent_cli._cmd_kb_info, name="财务报告")
 
     out = capsys.readouterr().out
     assert exit_code == 0
@@ -97,7 +98,7 @@ def test_kb_info_prints_documents_and_versions(rag_home, capsys):
 
 
 def test_kb_info_reports_unknown_name(rag_home, capsys):
-    exit_code = _run(react_agent_cli._cmd_kb_info, name="不存在的库")
+    exit_code = run_cli(react_agent_cli._cmd_kb_info, name="不存在的库")
 
     out = capsys.readouterr().out
     assert exit_code == 2
@@ -106,7 +107,7 @@ def test_kb_info_reports_unknown_name(rag_home, capsys):
 
 
 def test_kb_delete_without_yes_only_previews(rag_home, capsys):
-    exit_code = _run(react_agent_cli._cmd_kb_delete, name="合同条款", yes=False)
+    exit_code = run_cli(react_agent_cli._cmd_kb_delete, name="合同条款", yes=False)
 
     out = capsys.readouterr().out
     assert exit_code == 1
@@ -122,7 +123,7 @@ def test_kb_delete_removes_data_objects_and_manifest_entry(rag_home, capsys):
     assert target is not None
     object_files_before = [p for p in (rag_home / "objects").rglob("*") if p.is_file()]
 
-    exit_code = _run(react_agent_cli._cmd_kb_delete, name="合同条款", yes=True)
+    exit_code = run_cli(react_agent_cli._cmd_kb_delete, name="合同条款", yes=True)
 
     out = capsys.readouterr().out
     assert exit_code == 0
@@ -159,14 +160,100 @@ def test_kb_delete_keeps_object_shared_with_other_knowledge_base(tmp_path, monke
     )
     object_files_before = [p for p in (data_dir / "objects").rglob("*") if p.is_file()]
 
-    assert _run(react_agent_cli._cmd_kb_delete, name="库一", yes=True) == 0
+    assert run_cli(react_agent_cli._cmd_kb_delete, name="库一", yes=True) == 0
 
     object_files_after = [p for p in (data_dir / "objects").rglob("*") if p.is_file()]
     assert object_files_after == object_files_before, "另一个库仍在引用该对象"
 
 
 def test_kb_delete_reports_unknown_name(rag_home, capsys):
-    exit_code = _run(react_agent_cli._cmd_kb_delete, name="没有这个库", yes=True)
+    exit_code = run_cli(react_agent_cli._cmd_kb_delete, name="没有这个库", yes=True)
 
     assert exit_code == 2
     assert "未找到知识库" in capsys.readouterr().out
+
+
+def _make_index_db(data_dir, spaces: list[tuple[str, str, int]], statuses: list[str]):
+    data_dir.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(data_dir / "evidence_reflective_rag.sqlite3")
+    connection.execute("CREATE TABLE index_versions (id TEXT, status TEXT, config_json TEXT)")
+    for index, (backend, model, dim) in enumerate(spaces):
+        connection.execute(
+            "INSERT INTO index_versions VALUES (?, ?, ?)",
+            (
+                f"idx_{index}",
+                statuses[index],
+                json.dumps(
+                    {
+                        "embedding_backend": backend,
+                        "embedding_model": model,
+                        "embedding_dimensions": dim,
+                    }
+                ),
+            ),
+        )
+    connection.commit()
+    connection.close()
+
+
+def _collect(capsys):
+    return capsys.readouterr().out
+
+
+def test_active_index_embedding_reads_only_active_versions(tmp_path):
+    _make_index_db(
+        tmp_path,
+        [("deterministic", "x", 384), ("ollama", "qwen3-embedding:0.6b", 1024)],
+        ["inactive", "active"],
+    )
+    spaces = react_agent_cli._active_index_embedding(tmp_path)
+    assert spaces == [("ollama", "qwen3-embedding:0.6b", 1024)]
+
+
+def test_active_index_embedding_returns_empty_without_database(tmp_path):
+    assert react_agent_cli._active_index_embedding(tmp_path / "missing") == []
+    assert react_agent_cli._active_index_embedding(None) == []
+
+
+def test_embedding_section_reports_offline_backend_and_mistmatch(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RAG_EMBEDDING_PROVIDER", "deterministic")
+    monkeypatch.setenv("RAG_EMBEDDING_MODEL", "text-embedding-3-small")
+    monkeypatch.setenv("RAG_EMBEDDING_DIMENSIONS", "384")
+
+    _make_index_db(tmp_path, [("ollama", "qwen3-embedding:0.6b", 1024)], ["active"])
+
+    statuses: list[bool] = []
+
+    def line(status: bool, label: str, detail: str = "") -> None:
+        statuses.append(status)
+
+    react_agent_cli._embedding_section(line, tmp_path)
+
+    output = _collect(capsys)
+    assert "deterministic" in output
+    assert "[WARN]" in output
+    assert "react-agent reindex" in output
+    assert all(statuses), "配置本身没问题，不应有 FAIL"
+
+
+def test_embedding_section_reports_consistent_index(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RAG_EMBEDDING_PROVIDER", "deterministic")
+    monkeypatch.setenv("RAG_EMBEDDING_MODEL", "text-embedding-3-small")
+    monkeypatch.setenv("RAG_EMBEDDING_DIMENSIONS", "384")
+
+    _make_index_db(tmp_path, [("deterministic", "text-embedding-3-small", 384)], ["active"])
+
+    react_agent_cli._embedding_section(lambda *args, **kwargs: None, tmp_path)
+
+    output = _collect(capsys)
+    assert "与配置一致" in output
+    assert "[WARN]" not in output
+
+
+def test_embedding_section_without_index_says_not_built(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RAG_EMBEDDING_PROVIDER", "deterministic")
+
+    react_agent_cli._embedding_section(lambda *args, **kwargs: None, tmp_path / "empty")
+
+    output = _collect(capsys)
+    assert "尚未建立" in output

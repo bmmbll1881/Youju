@@ -6,8 +6,6 @@
 import asyncio
 import re
 
-import pytest
-
 from demo.cases import answer_matches, cases, citations_complete, document_map, split_answer
 from demo.seed_demo import DEMO_DIR, DOCUMENTS, seed_demo
 from evidence_reflective_rag.config import Settings
@@ -29,20 +27,35 @@ def test_cases_reference_known_documents():
     assert document_map().keys() == EXPECTED_ALIASES
 
 
-@pytest.mark.parametrize("case", cases(), ids=[case["id"] for case in cases()])
-def test_expected_answers_come_from_the_documents(case):
-    """success 用例的答案必须能在源文档中原样找到，防止文档与预期答案脱节。"""
-    if case["expected_route"] != "success":
-        assert case["expected_answer"] is None
-        return
+def test_expected_answers_come_from_the_documents():
+    """所有 success 用例的答案都必须能在源文档里找到出处，防止文档与预期答案脱节。
 
-    facts, _ = split_answer(case["expected_answer"])
-    assert facts, f"case {case['id']} 的 expected_answer 解析不出事实"
-    source = _document_text(case["knowledge_base"])
-    for fact in facts:
-        assert _is_traceable(fact, source), f"case {case['id']} 的预期事实在源文档中不存在：{fact}"
-    assert case["expected_citations"], f"case {case['id']} 缺少 expected_citations"
-    assert citations_complete(case["expected_answer"]), f"case {case['id']} 每句事实都应带引用"
+    一次遍历全部用例而不是按用例参数化：这是**数据一致性检查**，
+    失败信息里已经带上具体 case id，没必要为 48 条数据生成 48 个测试节点。
+    """
+    problems: list[str] = []
+    for case in cases():
+        if case["expected_route"] != "success":
+            if case["expected_answer"] is not None:
+                problems.append(f"{case['id']} 非 success 却给了 expected_answer")
+            continue
+
+        facts, _ = split_answer(case["expected_answer"])
+        if not facts:
+            problems.append(f"{case['id']} 的 expected_answer 解析不出事实")
+            continue
+        source = _document_text(case["knowledge_base"])
+        problems.extend(
+            f"{case['id']} 的预期事实在源文档中不存在：{fact}"
+            for fact in facts
+            if not _is_traceable(fact, source)
+        )
+        if not case["expected_citations"]:
+            problems.append(f"{case['id']} 缺少 expected_citations")
+        if not citations_complete(case["expected_answer"]):
+            problems.append(f"{case['id']} 每句事实都应带引用")
+
+    assert not problems, "\n".join(problems)
 
 
 def _is_traceable(fact: str, source: str) -> bool:

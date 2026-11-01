@@ -1,4 +1,8 @@
-"""MCP 桥接层测试：约束注入、事件、错误降级与 API 生命周期。"""
+"""服务层：MCP 知识库桥接、运行指标、事件日志、配置。
+
+关注对外契约：知识库返回如何进入 observation 与事件流、
+指标怎么计数（含拒答原因）、配置项在非法输入下的行为。
+"""
 
 import asyncio
 import json
@@ -12,8 +16,11 @@ import api
 import knowledge_backend
 import tool_dispatch
 from budget import BudgetExceeded
+from config import Config
 from knowledge_backend import McpKnowledgeBackend, StubKnowledgeBackend
+from logger import log_event, set_sensitive_debug
 from mcp_client import McpToolError
+from metrics import Metrics
 
 SUCCESS_PAYLOAD = {
     "status": "success",
@@ -303,3 +310,170 @@ def test_real_mcp_matches_shared_case_file():
     expected_fragment = re.sub(r"\s*\[S\d+\]", "", case["expected_answer"]).strip()
     assert expected_fragment in re.sub(r"\s*\[S\d+\]", "", payload["answer"]).strip()
     assert payload["citations"] == case["expected_citations"]
+
+
+def test_counts_requests_by_route_and_status_class():
+    metrics = Metrics()
+    metrics.begin()
+    metrics.finish("/invoke", 200, 12.0)
+    metrics.begin()
+    metrics.finish("/invoke", 502, 30.0)
+    metrics.begin()
+    metrics.finish("/health", 200, 1.0)
+
+    snapshot = metrics.snapshot()
+    rows = {(row["route"], row["status"]): row["count"] for row in snapshot["requests"]}
+    assert rows[("/invoke", 200)] == 1
+    assert rows[("/invoke", 502)] == 1
+    assert rows[("/health", 200)] == 1
+    assert snapshot["requests_total"] == 3
+    classes = {(row["route"], row["status"]): row["class"] for row in snapshot["requests"]}
+    assert classes[("/invoke", 502)] == "5xx"
+
+
+def test_in_flight_returns_to_zero():
+    metrics = Metrics()
+    metrics.begin()
+    metrics.begin()
+    assert metrics.snapshot()["in_flight"] == 2
+    metrics.finish("/invoke", 200, 5.0)
+    metrics.finish("/invoke", 200, 5.0)
+    assert metrics.snapshot()["in_flight"] == 0
+
+
+def test_in_flight_never_goes_negative():
+    """finish 没有配对的 begin 时（例如异常路径重复上报）不能出现负数。"""
+    metrics = Metrics()
+    metrics.finish("/invoke", 500, 1.0)
+    assert metrics.snapshot()["in_flight"] == 0
+
+
+def test_latency_percentiles_are_ordered_and_bounded():
+    metrics = Metrics()
+    for value in range(1, 101):
+        metrics.begin()
+        metrics.finish("/invoke", 200, float(value))
+
+    latency = metrics.snapshot()["latency_ms"]["/invoke"]
+    assert latency["p50"] <= latency["p95"] <= latency["p99"] <= latency["max"]
+    assert latency["max"] == 100.0
+    assert latency["samples"] == 100
+
+
+def test_latency_samples_are_capped():
+    """长跑进程不能让延迟样本无限增长。"""
+    metrics = Metrics(max_samples=10)
+    for value in range(50):
+        metrics.begin()
+        metrics.finish("/invoke", 200, float(value))
+    assert metrics.snapshot()["latency_ms"]["/invoke"]["samples"] == 10
+
+
+def test_error_kinds_are_aggregated():
+    metrics = Metrics()
+    metrics.note_error("502:LLM 鉴权失败")
+    metrics.note_error("502:LLM 鉴权失败")
+    metrics.note_error("503:网络不可达")
+    assert metrics.snapshot()["error_kinds"] == {"502:LLM 鉴权失败": 2, "503:网络不可达": 1}
+
+
+def test_metric_route_normalises_paths_to_keep_cardinality_bounded():
+    assert api._metric_route("/metrics") is None
+    assert api._metric_route("/v1/chat/completions") == "/v1/*"
+    assert api._metric_route("/invoke") == "/invoke"
+    assert api._metric_route("/some/unknown/path") == "other"
+
+
+def test_error_kind_is_stable_for_similar_messages():
+    first = api._error_kind(502, "LLM 鉴权失败（HTTP 401）：DEEPSEEK_API_KEY 无效或无权限")
+    second = api._error_kind(502, "LLM 鉴权失败（HTTP 403）：另一个原因")
+    assert first == second == "502:LLM 鉴权失败"
+
+
+def test_metrics_endpoint_reports_config_and_skips_itself():
+    with TestClient(api.app) as client:
+        client.get("/health")
+        snapshot = client.get("/metrics").json()
+        second = client.get("/metrics").json()
+
+    assert snapshot["config"]["session_backend"] in {"memory", "sqlite", "redis"}
+    assert {"uptime_seconds", "requests_total", "latency_ms", "error_kinds"} <= set(snapshot)
+    # /metrics 自身不计数，否则每看一次就污染一次
+    assert second["requests_total"] == snapshot["requests_total"]
+    assert all(row["route"] != "/metrics" for row in second["requests"])
+
+
+def test_knowledge_outcomes_are_counted_with_normalised_reasons():
+    """知识库侧结果进指标：路由分布、失败类型、拒答原因。"""
+    metrics = Metrics()
+    metrics.note_knowledge("success")
+    metrics.note_knowledge(
+        "abstain",
+        failure_type="insufficient_coverage",
+        reason="requested time constraints are missing from the retrieved evidence: 2024, Q1",
+    )
+    metrics.note_knowledge(
+        "abstain",
+        failure_type="insufficient_coverage",
+        reason="requested time constraints are missing from the retrieved evidence: 2025, Q2",
+    )
+
+    snapshot = metrics.snapshot()
+    knowledge = snapshot["knowledge"]
+    assert knowledge["queries"] == 3
+    assert knowledge["by_status"] == {"abstain": 2, "success": 1}
+    assert knowledge["by_failure_type"] == {"insufficient_coverage": 2}
+    # 原因里的数字被归一（#），否则基数会随语料无限增长
+    assert len(knowledge["by_reason"]) == 1
+    assert "#" in next(iter(knowledge["by_reason"]))
+
+
+def test_log_event_emits_one_json_object(capsys):
+    log_event("tool_called", "session-1", step="read", attempt=2)
+
+    entry = json.loads(capsys.readouterr().out)
+    assert entry["event"] == "tool_called"
+    assert entry["session_id"] == "session-1"
+    assert entry["step"] == "read"
+    assert entry["attempt"] == 2
+    assert "timestamp" in entry
+
+
+def test_log_event_redacts_sensitive_values(capsys):
+    set_sensitive_debug(False)
+    log_event("request", "session-1", api_key="secret", access_token="token", content="private")
+
+    entry = json.loads(capsys.readouterr().out)
+    assert entry["api_key"] == "[REDACTED]"
+    assert entry["access_token"] == "[REDACTED]"
+    assert "private" not in entry["content"]
+
+
+def test_from_env_reads_explicit_values(monkeypatch, tmp_path):
+    monkeypatch.setenv("CHAT_URL", "https://example.test/chat")
+    monkeypatch.setenv("MAX_STEPS", "3")
+    monkeypatch.setenv("WORKSPACE", str(tmp_path))
+
+    config = Config.from_env()
+
+    assert config.chat_url == "https://example.test/chat"
+    assert config.max_steps == 3
+    assert config.workspace == tmp_path.resolve()
+
+
+def test_from_env_uses_defaults(monkeypatch):
+    monkeypatch.setenv("CHAT_URL", "https://example.test/chat")
+    monkeypatch.delenv("MAX_STEPS", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+
+    config = Config.from_env()
+
+    assert config.max_steps == 10
+    assert config.llm_model == "deepseek-chat"
+
+
+def test_from_env_requires_chat_url(monkeypatch):
+    monkeypatch.delenv("CHAT_URL", raising=False)
+
+    with pytest.raises(ValueError, match="CHAT_URL"):
+        Config.from_env()

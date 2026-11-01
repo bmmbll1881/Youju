@@ -1,4 +1,8 @@
-"""MCP server 工具契约测试：直接调用工具函数，不启动子进程。"""
+"""服务层：HTTP API 与 MCP 工具契约。
+
+关注契约稳定性：状态码映射、知识库别名解析、引用与证据的整形、
+拒答路径仍可追溯（run_id / failure_type / reason）。
+"""
 
 import asyncio
 
@@ -7,14 +11,50 @@ import pytest
 from evidence_reflective_rag import mcp_server
 from evidence_reflective_rag.schemas import Route
 
-CONTENT = "2025 年第三季度营收为 100 万元。"
+
+def test_health_and_document_upload_workflow(client):
+    assert client.get("/health").json() == {"status": "ok"}
+    kb_response = client.post("/v1/knowledge-bases", json={"name": "API KB"})
+    assert kb_response.status_code == 200
+    kb_id = kb_response.json()["id"]
+    response = client.post(
+        f"/v1/knowledge-bases/{kb_id}/documents",
+        files={"file": ("notes.md", b"# Notes\ncontent", "text/markdown")},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "ready"
+    documents = client.get(f"/v1/knowledge-bases/{kb_id}/documents")
+    assert documents.status_code == 200
+    assert len(documents.json()) == 1
+
+
+def test_upload_to_unknown_knowledge_base_returns_404(client):
+    response = client.post(
+        "/v1/knowledge-bases/kb_unknown/documents", files={"file": ("notes.txt", b"content")}
+    )
+    assert response.status_code == 404
+
+
+def test_document_endpoints_publish_response_contracts(client):
+    schema = client.get("/openapi.json").json()["paths"]
+    post_schema = schema["/v1/knowledge-bases/{kb_id}/documents"]["post"]["responses"]["200"][
+        "content"
+    ]["application/json"]["schema"]
+    get_schema = schema["/v1/knowledge-bases/{kb_id}/documents"]["get"]["responses"]["200"][
+        "content"
+    ]["application/json"]["schema"]
+    assert post_schema["$ref"].endswith("UploadResponse")
+    assert get_schema["items"]["$ref"].endswith("DocumentRead")
+
+
+MCP_CONTENT = "2025 年第三季度营收为 100 万元。"
 
 
 @pytest.fixture
 def mcp_kb(container):
     """构建一个带活跃索引的知识库，并把 container 注入 MCP 模块。"""
     knowledge_base = container.repository.create_knowledge_base("E2E")
-    container.ingestion.accept_upload(knowledge_base.id, "report.txt", CONTENT.encode("utf-8"))
+    container.ingestion.accept_upload(knowledge_base.id, "report.txt", MCP_CONTENT.encode("utf-8"))
     asyncio.run(container.ingestion.build_index(knowledge_base.id))
     container.settings.kb_aliases = "report=E2E,report_id=" + knowledge_base.id
     container.settings.default_kb = "report"

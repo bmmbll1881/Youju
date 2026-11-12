@@ -12,9 +12,14 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from config import MAX_OBSERVATION_CHARS
-from knowledge_backend import get_backend
-from tools import LOCAL_TOOL_REGISTRY, MCP_TOOL_SPECS, available_tools, execute_tool
+from text_react_agent.config import MAX_OBSERVATION_CHARS
+from text_react_agent.knowledge_backend import get_backend
+from text_react_agent.tools import (
+    LOCAL_TOOL_REGISTRY,
+    MCP_TOOL_SPECS,
+    available_tools,
+    execute_tool,
+)
 
 #: 截断时保留的证据条数与预览长度
 _EVIDENCE_KEEP = 2

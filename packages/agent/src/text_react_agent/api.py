@@ -10,10 +10,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-import knowledge_backend
-import openai_compat
-from agent import run_agent
-from config import (
+from text_react_agent import knowledge_backend, openai_compat
+from text_react_agent.agent import run_agent
+from text_react_agent.config import (
     EVENT_QUEUE_PUT_TIMEOUT,
     MAX_CONCURRENT_RUNS,
     MAX_QUEUE_SIZE,
@@ -22,14 +21,14 @@ from config import (
     RAG_MCP_ENABLED,
     SSE_KEEPALIVE_SECONDS,
 )
-from config import (
+from text_react_agent.config import (
     config as app_config,
 )
-from errors import classify_error
-from knowledge_backend import McpKnowledgeBackend
-from logger import log_event
-from mcp_client import client_from_config
-from metrics import METRICS
+from text_react_agent.errors import classify_error
+from text_react_agent.knowledge_backend import McpKnowledgeBackend
+from text_react_agent.logger import log_event
+from text_react_agent.mcp_client import client_from_config
+from text_react_agent.metrics import METRICS
 
 
 class TaskRequest(BaseModel):

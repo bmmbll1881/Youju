@@ -9,8 +9,8 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any
 
-from config import RAG_MCP_DEFAULT_KB, RAG_MCP_KB_ALIASES
-from tools import MCP_TOOL_SPECS, TOOL_REGISTRY
+from text_react_agent.config import RAG_MCP_DEFAULT_KB, RAG_MCP_KB_ALIASES
+from text_react_agent.tools import MCP_TOOL_SPECS, TOOL_REGISTRY
 
 _PROMPT_TEMPLATE = """你是一个文本处理 ReAct Agent，负责在工作目录内安全地读写文件。
 

@@ -14,10 +14,10 @@ from pathlib import Path
 
 def _run_one(index: int) -> float:
     logging.disable(logging.CRITICAL)
-    import tools
-    from agent import run_agent
     from demo.memory_budget import MemoryBudget
     from demo.scripted_llm import ScriptedLLM
+    from text_react_agent import tools
+    from text_react_agent.agent import run_agent
 
     with tempfile.TemporaryDirectory(prefix="agent-load-") as raw:
         workspace = Path(raw).resolve()

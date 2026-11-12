@@ -171,7 +171,7 @@ def _collect_documents(target: Path) -> list[Path]:
 def _cmd_serve(args: argparse.Namespace) -> int:
     """首跑自动 seed，然后启动 uvicorn（单 worker，MCP 子进程生命周期要求）。"""
     _bootstrap_env()
-    from config import config
+    from text_react_agent.config import config
 
     if config.rag_mcp_enabled:
         if config.rag_mcp_project is None or config.rag_mcp_data_dir is None:
@@ -193,7 +193,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         "  （可接入 Open WebUI 等前端）"
     )
     uvicorn.run(
-        "api:app",
+        "text_react_agent.api:app",
         host=args.host,
         port=args.port,
         workers=1,
@@ -205,7 +205,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 def _cmd_ask(args: argparse.Namespace) -> int:
     """不依赖运行中的服务，直接跑一次 ReAct 并打印结果。"""
     _bootstrap_env()
-    from config import config
+    from text_react_agent.config import config
 
     if config.rag_mcp_project is None or config.rag_mcp_data_dir is None:
         print("[react-agent] RAG 路径推导失败")
@@ -215,9 +215,9 @@ def _cmd_ask(args: argparse.Namespace) -> int:
     usage: dict = {}
 
     async def _run() -> str:
-        from agent import run_agent
-        from knowledge_backend import McpKnowledgeBackend, set_backend
-        from mcp_client import client_from_config
+        from text_react_agent.agent import run_agent
+        from text_react_agent.knowledge_backend import McpKnowledgeBackend, set_backend
+        from text_react_agent.mcp_client import client_from_config
 
         client = client_from_config(config)
         await client.start()
@@ -251,7 +251,7 @@ def _cmd_ask(args: argparse.Namespace) -> int:
 def _cmd_ingest(args: argparse.Namespace) -> int:
     """把用户文档导入知识库并重建/激活索引。"""
     _bootstrap_env()
-    from config import config
+    from text_react_agent.config import config
 
     if config.rag_mcp_project is None or config.rag_mcp_data_dir is None:
         print("[react-agent] RAG 路径推导失败")
@@ -417,7 +417,7 @@ def _embedding_section(line, data_dir: Path | None) -> None:
 def _cmd_kb_list(args: argparse.Namespace) -> int:
     """列出所有知识库：别名、文档/片段数、活跃索引的向量空间。"""
     _bootstrap_env()
-    from config import config
+    from text_react_agent.config import config
 
     data_dir = config.rag_mcp_data_dir
     if data_dir is None:
@@ -452,7 +452,7 @@ def _cmd_kb_list(args: argparse.Namespace) -> int:
 def _cmd_kb_info(args: argparse.Namespace) -> int:
     """查看单个知识库的文档与索引版本。"""
     _bootstrap_env()
-    from config import config
+    from text_react_agent.config import config
 
     data_dir = config.rag_mcp_data_dir
     if data_dir is None:
@@ -502,7 +502,7 @@ def _cmd_kb_info(args: argparse.Namespace) -> int:
 def _cmd_kb_delete(args: argparse.Namespace) -> int:
     """删除知识库：DB 记录（级联）+ 不再被引用的对象文件 + 运行时清单条目。"""
     _bootstrap_env()
-    from config import config
+    from text_react_agent.config import config
 
     data_dir = config.rag_mcp_data_dir
     if data_dir is None:
@@ -570,7 +570,7 @@ def _cmd_kb_delete(args: argparse.Namespace) -> int:
 def _cmd_reindex(args: argparse.Namespace) -> int:
     """用当前嵌入配置重建所有（或指定）知识库的索引。"""
     _bootstrap_env()
-    from config import config
+    from text_react_agent.config import config
 
     data_dir = config.rag_mcp_data_dir
     if data_dir is None:
@@ -618,7 +618,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     答案按**事实集合**比较，引用编号随排序变化不计入差异，但每句事实都必须带引用。
     """
     _bootstrap_env()
-    from config import config
+    from text_react_agent.config import config
 
     project = config.rag_mcp_project
     data_dir = config.rag_mcp_data_dir
@@ -778,7 +778,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
 def _cmd_doctor(args: argparse.Namespace) -> int:
     """逐项自检，输出可操作的修复建议。"""
     _bootstrap_env()
-    from config import config
+    from text_react_agent.config import config
 
     ok = True
 
@@ -805,7 +805,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     line(bool(api_key), "DEEPSEEK_API_KEY", "未设置时在线问答不可用" if not api_key else "已设置")
 
     print("- 用量与成本")
-    from usage import estimate_cost
+    from text_react_agent.usage import estimate_cost
 
     prompt_price = os.getenv("LLM_PRICE_PROMPT_PER_MTOK", "").strip() or "2.0"
     completion_price = os.getenv("LLM_PRICE_COMPLETION_PER_MTOK", "").strip() or "8.0"
@@ -817,7 +817,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     print("- 会话后端")
     line(True, "SESSION_BACKEND", config.session_backend)
     if config.session_backend == "sqlite":
-        from budget import DEFAULT_SQLITE_PATH, get_sqlite_store
+        from text_react_agent.budget import DEFAULT_SQLITE_PATH, get_sqlite_store
 
         configured = os.getenv("SESSION_SQLITE_PATH", "").strip()
         db_path = Path(configured) if configured else DEFAULT_SQLITE_PATH
@@ -860,7 +860,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         print("- MCP 子进程实测")
 
         async def _probe() -> tuple[bool, str]:
-            from mcp_client import client_from_config
+            from text_react_agent.mcp_client import client_from_config
 
             client = client_from_config(config)
             try:

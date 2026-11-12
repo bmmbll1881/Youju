@@ -14,8 +14,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Protocol, runtime_checkable
 
-from config import RAG_MCP_MAX_CONCURRENCY, RAG_MCP_TOOL_TIMEOUT
-from mcp_client import RagMcpClient
+from text_react_agent.config import RAG_MCP_MAX_CONCURRENCY, RAG_MCP_TOOL_TIMEOUT
+from text_react_agent.mcp_client import RagMcpClient
 
 
 @runtime_checkable

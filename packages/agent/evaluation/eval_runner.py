@@ -15,11 +15,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-import tools
-from agent import call_llm
-from agent import run_agent as _run_agent
 from demo.memory_budget import MemoryBudget
 from demo.scripted_llm import ScriptedLLM
+from text_react_agent import tools
+from text_react_agent.agent import call_llm
+from text_react_agent.agent import run_agent as _run_agent
 
 run_agent = _run_agent
 

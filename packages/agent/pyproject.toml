@@ -1,5 +1,4 @@
-# 问答服务：扁平模块布局，用 setuptools 的 py-modules 打包顶层模块，
-# 对外提供 `react-agent` 命令行入口。
+# 问答服务：src 布局，源码在 src/text_react_agent/。
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
@@ -24,28 +23,17 @@ dependencies = [
 ]
 
 [project.scripts]
-react-agent = "react_agent_cli:main"
+react-agent = "text_react_agent.react_agent_cli:main"
 
-[tool.setuptools]
-packages = []
-py-modules = [
-    "agent",
-    "api",
-    "budget",
-    "config",
-    "context",
-    "errors",
-    "knowledge_backend",
-    "logger",
-    "mcp_client",
-    "metrics",
-    "openai_compat",
-    "parser",
-    "prompts",
-    "tool_dispatch",
-    "tools",
-    "usage",
-    "react_agent_cli",
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests"]
+markers = [
+    "integration: requires external DeepSeek and Redis services",
+    "asyncio: coroutine test executed by the local asyncio hook",
 ]
 
 [tool.ruff]

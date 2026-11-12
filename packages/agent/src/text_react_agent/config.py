@@ -107,9 +107,9 @@ def _optional_path(name: str) -> Path | None:
 def _find_repo_root() -> Path:
     """定位工作区根目录（包含 ``packages/rag/src/evidence_reflective_rag`` 的目录）。
 
-    从本文件位置与当前工作目录两个起点向上搜索；都找不到时回退到本文件的上两级
-    （``packages/agent`` -> ``packages`` -> 仓库根）。这样无论可编辑安装还是从任意
-    cwd 启动，都能稳定定位。
+    从本文件位置与当前工作目录两个起点向上搜索；都找不到时回退到本文件的上四级
+    （``src/text_react_agent`` -> ``src`` -> ``packages/agent`` -> ``packages`` -> 仓库根）。
+    这样无论可编辑安装还是从任意 cwd 启动，都能稳定定位。
     """
     marker = Path("packages") / "rag" / "src" / "evidence_reflective_rag"
     seen: set[Path] = set()
@@ -120,7 +120,7 @@ def _find_repo_root() -> Path:
             seen.add(parent)
             if (parent / marker).is_dir():
                 return parent
-    return Path(__file__).resolve().parent.parent.parent
+    return Path(__file__).resolve().parents[4]
 
 
 def _default_rag_python() -> Path:

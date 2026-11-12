@@ -5,7 +5,7 @@
 
 import pytest
 
-from budget import BudgetExceeded, SessionBusyError, SqliteBudget, StepBudget
+from text_react_agent.budget import BudgetExceeded, SessionBusyError, SqliteBudget, StepBudget
 
 
 @pytest.fixture

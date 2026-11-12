@@ -3,6 +3,10 @@
 ReAct 主循环 + 工具白名单 + 会话预算。它把知识库引擎当成一个 MCP 工具使用，
 并在非 `success` 状态下由**代码**注入 `[系统约束]`，禁止用常识补齐证据缺口。
 
+源码采用 uv 风格的 src 布局（`src/text_react_agent/`），与 `packages/rag` 一致：包内模块统一用
+`from text_react_agent.xxx import ...` 引用；`demo/` / `evaluation/` / `tests/` 位于包根，
+由 `pyproject.toml` 的 `pythonpath = ["src", "."]` 解析。
+
 本文件只写**本包的边界与单独运行方式**。安装、配置、接口与部署约束见：
 [仓库根 README](../../README.md)、[使用说明](../../docs/usage.md)、
 [系统设计](../../docs/design/architecture.md)、[测试与评测](../../docs/testing.md)。
@@ -11,43 +15,46 @@ ReAct 主循环 + 工具白名单 + 会话预算。它把知识库引擎当成�
 
 ```text
 packages/agent/
-├── agent.py                 # 主循环、LLM 调用、协议解析与事件
-├── tools.py                 # 工具注册表（本地工具 + MCP 工具契约，提示词由它生成）
-├── tool_dispatch.py         # 同步/异步工具分派、observation 序列化与收缩
-├── knowledge_backend.py     # 知识库后端（Mcp / Stub / Null）
-├── mcp_client.py            # RAG MCP stdio 客户端（会话复用）
-├── parser.py  prompts.py    # ReAct 协议解析、系统提示词
-├── api.py  openai_compat.py # FastAPI + SSE、OpenAI 兼容接口与内置 /ui
-├── budget.py                # 会话预算、历史与锁（memory / sqlite / redis）
-├── context.py               # 长会话压缩（结构化摘要 + 引用保留 + 节流）
-├── usage.py  metrics.py     # token 计量与成本、进程内运行指标
-├── errors.py  logger.py     # 错误分类、结构化事件日志
-├── config.py                # 环境变量配置与路径推导
-├── react_agent_cli.py       # react-agent：serve / ask / ingest / kb / reindex / eval / doctor
-├── demo/                    # 离线演示、MCP 联调 Demo、内存预算
-├── evaluation/              # 任务集与评测器（确定性 / 在线 / 压测）
-└── tests/                   # 8 个按域组织的测试文件
+├── src/text_react_agent/
+│   ├── agent.py                 # 主循环、LLM 调用、协议解析与事件
+│   ├── tools.py                 # 工具注册表（本地工具 + MCP 工具契约，提示词由它生成）
+│   ├── tool_dispatch.py         # 同步/异步工具分派、observation 序列化与收缩
+│   ├── knowledge_backend.py     # 知识库后端（Mcp / Stub / Null）
+│   ├── mcp_client.py            # MCP stdio 客户端（会话复用）
+│   ├── parser.py  prompts.py    # ReAct 协议解析、系统提示词
+│   ├── api.py  openai_compat.py # FastAPI + SSE、OpenAI 兼容接口与内置 /ui
+│   ├── budget.py                # 会话预算、历史与锁（memory / sqlite / redis）
+│   ├── context.py               # 长会话压缩（结构化摘要 + 引用保留 + 节流）
+│   ├── usage.py  metrics.py     # token 计量与成本、进程内运行指标
+│   ├── errors.py  logger.py     # 错误分类、结构化事件日志
+│   ├── config.py                # 环境变量配置与路径推导
+│   └── react_agent_cli.py       # react-agent：serve / ask / ingest / kb / reindex / eval / doctor
+├── demo/                        # 离线演示、MCP 联调 Demo、内存预算
+├── evaluation/                  # 任务集与评测器（确定性 / 在线 / 压测）
+└── tests/                       # 8 个按域组织的测试文件
 ```
 
 ## 单独运行
+
+依赖由仓库根的 uv workspace 统一管理，在仓库根执行一次 `uv sync` 即可。
 
 ```powershell
 cd packages/agent
 
 # 走 Agent 主循环的离线演示（ScriptedLLM，零外部依赖）
-python -m demo.run_demo
+uv run python -m demo.run_demo
 
 # MCP 联调：A 段链路自检不依赖 LLM，B 段端到端任务需要 DEEPSEEK_API_KEY
-python -m demo.run_integrated_demo
-python -m demo.run_integrated_demo --offline   # 只跑链路自检
+uv run python -m demo.run_integrated_demo
+uv run python -m demo.run_integrated_demo --offline   # 只跑链路自检
 
-# 测试（166 通过 / 1 跳过；核心模块覆盖率 83%）
+# 测试（166 通过 / 1 跳过；覆盖率 69%）
 uv run pytest -q
 $env:RAG_INTEGRATION='1'; uv run pytest -q -k real_mcp   # 真实 MCP 子进程集成
-uv run pytest --cov=. --cov-report=term-missing
+uv run pytest --cov=src/text_react_agent --cov-report=term-missing
 ```
 
-默认跳过的 1 条需要 `RAG_INTEGRATION=1`，它会真正拉起 RAG 子进程，并读取两端共享的
+默认跳过的 1 条需要 `RAG_INTEGRATION=1`，它会真正拉起知识库引擎子进程，并读取两端共享的
 `demo/cases.json`；缺文件时 `skip` 而不是失败。
 
 服务启动：
@@ -70,12 +77,13 @@ uv run react-agent serve      # 自动 seed 演示库 + 起服务（单 worker�
 ## 评测
 
 ```powershell
-python -m evaluation.eval_runner --fail-under 0.8                      # 离线 smoke
-python -m evaluation.eval_runner --deterministic-agent `
-  --tasks-file evaluation/deterministic_tasks.json                     # 确定性 Agent 场景
-python -m evaluation.eval_runner --online --tasks-file evaluation/online_tasks.json   # 真实 LLM
-python -m evaluation.redis_acceptance --instances 4 --operations 250    # Redis 多进程验收
-python -m evaluation.load_test --requests 40 --workers 4                # 本地压测（脚本化回复）
+uv run python -m evaluation.eval_runner --fail-under 0.8                      # 离线 smoke
+uv run python -m evaluation.eval_runner --deterministic-agent `
+  --tasks-file evaluation/deterministic_tasks.json                            # 确定性 Agent 场景
+uv run python -m evaluation.eval_runner --online `
+  --tasks-file evaluation/online_tasks.json                                   # 真实 LLM
+uv run python -m evaluation.redis_acceptance --instances 4 --operations 250    # Redis 多进程验收
+uv run python -m evaluation.load_test --requests 40 --workers 4                # 本地压测（脚本化回复）
 ```
 
 报告字段与指标口径见 [测试与评测](../../docs/testing.md)。

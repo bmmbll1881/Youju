@@ -24,11 +24,11 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
-from agent import run_agent
-from config import LLM_MODEL, MAX_QUEUE_SIZE, SSE_KEEPALIVE_SECONDS
-from errors import classify_error
-from logger import log_event
-from metrics import METRICS
+from text_react_agent.agent import run_agent
+from text_react_agent.config import LLM_MODEL, MAX_QUEUE_SIZE, SSE_KEEPALIVE_SECONDS
+from text_react_agent.errors import classify_error
+from text_react_agent.logger import log_event
+from text_react_agent.metrics import METRICS
 
 router = APIRouter()
 

@@ -14,8 +14,8 @@ import pytest
 from evidence_reflective_rag.config import Settings
 from evidence_reflective_rag.container import Container
 
-import config as config_module
-import react_agent_cli
+from text_react_agent import config as config_module
+from text_react_agent import react_agent_cli
 
 
 @pytest.fixture

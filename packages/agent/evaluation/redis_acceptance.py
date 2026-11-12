@@ -10,7 +10,7 @@ import uuid
 
 
 def _consume_worker(session_id: str, count: int, output) -> None:
-    from budget import RedisBudget
+    from text_react_agent.budget import RedisBudget
 
     budget = RedisBudget(session_id, count * 4)
     try:
@@ -20,7 +20,7 @@ def _consume_worker(session_id: str, count: int, output) -> None:
 
 
 def _lock_worker(session_id: str, output) -> None:
-    from budget import StepBudget
+    from text_react_agent.budget import StepBudget
 
     budget = StepBudget(session_id, 2)
     try:

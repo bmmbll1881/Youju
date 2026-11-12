@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import httpx
 
-from agent import MaxStepsExceeded, SessionBusyError
-from budget import BudgetExceeded
-from mcp_client import McpStartupError, McpToolError
+from text_react_agent.agent import MaxStepsExceeded, SessionBusyError
+from text_react_agent.budget import BudgetExceeded
+from text_react_agent.mcp_client import McpStartupError, McpToolError
 
 
 def classify_error(exc: BaseException) -> tuple[int, str]:

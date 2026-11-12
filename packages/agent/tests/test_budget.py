@@ -6,7 +6,13 @@
 
 import pytest
 
-from budget import BudgetExceeded, LocalBudget, RedisBudget, SessionBusyError, StepBudget
+from text_react_agent.budget import (
+    BudgetExceeded,
+    LocalBudget,
+    RedisBudget,
+    SessionBusyError,
+    StepBudget,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -38,7 +44,7 @@ class LockFakeRedis:
 
 def make_budget(monkeypatch, available=True):
     fake = LockFakeRedis(available)
-    monkeypatch.setattr("budget.redis.from_url", lambda *_args, **_kwargs: fake)
+    monkeypatch.setattr("text_react_agent.budget.redis.from_url", lambda *_args, **_kwargs: fake)
     return StepBudget("locked-session", 2), fake
 
 
@@ -101,7 +107,7 @@ def test_local_budget_blocks_after_limit():
 
 def test_redis_budget_sets_ttl_and_shares_session(monkeypatch):
     fake = FakeRedis()
-    monkeypatch.setattr("budget.redis.from_url", lambda *args, **kwargs: fake)
+    monkeypatch.setattr("text_react_agent.budget.redis.from_url", lambda *args, **kwargs: fake)
     first, second = RedisBudget("shared", 2), RedisBudget("shared", 2)
 
     assert first.consume() == 1
@@ -113,7 +119,7 @@ def test_redis_budget_sets_ttl_and_shares_session(monkeypatch):
 
 def test_step_budget_stops_before_second_redis_write(monkeypatch):
     fake = FakeRedis()
-    monkeypatch.setattr("budget.redis.from_url", lambda *args, **kwargs: fake)
+    monkeypatch.setattr("text_react_agent.budget.redis.from_url", lambda *args, **kwargs: fake)
     budget = StepBudget("local", 1)
 
     assert budget.consume() == 1
@@ -124,7 +130,7 @@ def test_step_budget_stops_before_second_redis_write(monkeypatch):
 
 def test_history_serialization_and_clear(monkeypatch):
     fake = FakeRedis()
-    monkeypatch.setattr("budget.redis.from_url", lambda *args, **kwargs: fake)
+    monkeypatch.setattr("text_react_agent.budget.redis.from_url", lambda *args, **kwargs: fake)
     budget = StepBudget("history", 2)
 
     budget.save_history([{"role": "user", "content": "hello", "ignored": True}])

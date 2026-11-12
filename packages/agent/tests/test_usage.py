@@ -10,12 +10,11 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-import api
-import openai_compat
-from agent import MaxStepsExceeded, run_agent
-from budget import StepBudget
-from metrics import Metrics
-from usage import (
+from text_react_agent import api, openai_compat
+from text_react_agent.agent import MaxStepsExceeded, run_agent
+from text_react_agent.budget import StepBudget
+from text_react_agent.metrics import Metrics
+from text_react_agent.usage import (
     UsageMeter,
     current_meter,
     estimate_cost,

@@ -45,12 +45,10 @@ os.environ.setdefault("RAG_MCP_PROJECT", str(RAG_ROOT))
 os.environ.setdefault("RAG_MCP_DEFAULT_KB", "financial_report")
 os.environ.setdefault("RAG_MCP_KB_ALIASES", "financial_report=财务报告,contract=合同条款")
 
-import config
-import knowledge_backend
-import tools
-from agent import run_agent
 from demo.memory_budget import MemoryBudget
-from mcp_client import RagMcpClient
+from text_react_agent import config, knowledge_backend, tools
+from text_react_agent.agent import run_agent
+from text_react_agent.mcp_client import RagMcpClient
 
 SESSION_ID = "integrated-demo"
 MAX_STEPS = 6

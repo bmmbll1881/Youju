@@ -18,7 +18,7 @@
 | `test_evaluation.py` | 10 | 评测器与指标 |
 | `test_demo.py` | 6 | 演示数据一致性、seed 幂等、全用例回归 |
 
-### `packages/agent/tests`（167 项，166 通过 + 1 跳过，核心模块 83%）
+### `packages/agent/tests`（167 项，166 通过 + 1 跳过，覆盖率 69%）
 
 | 文件 | 项数 | 覆盖什么 |
 |---|---|---|
@@ -108,9 +108,9 @@ answer_matches(actual, expected)  # 事实多重集相等 + 每行有引用
 # RAG：377 项，覆盖率 91%
 uv run pytest packages/rag/tests -q --cov=packages/rag/src/evidence_reflective_rag --cov-report=term
 
-# Agent：166 通过 / 1 跳过，核心模块 83%
+# Agent：166 通过 / 1 跳过，覆盖率 69%
 cd packages/agent
-uv run pytest tests -q --cov=. --cov-report=term-missing
+uv run pytest tests -q --cov=src/text_react_agent --cov-report=term-missing
 ```
 
 基线数字的取数方式：测试数取自 `pytest --collect-only -q` 的最后一行；覆盖率取自

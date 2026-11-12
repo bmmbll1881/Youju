@@ -2,7 +2,7 @@
 
 import pytest
 
-from budget import BudgetExceeded, MemoryBudget, SessionBusyError, StepBudget
+from text_react_agent.budget import BudgetExceeded, MemoryBudget, SessionBusyError, StepBudget
 
 
 @pytest.fixture(autouse=True)

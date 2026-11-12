@@ -15,9 +15,7 @@ import redis
 from redis.exceptions import LockNotOwnedError
 
 #: SESSION_BACKEND=sqlite 时的默认库文件位置（工作区根的 data/ 下）。
-DEFAULT_SQLITE_PATH = (
-    Path(__file__).resolve().parent.parent.parent / "data" / "agent_sessions.sqlite3"
-)
+DEFAULT_SQLITE_PATH = Path(__file__).resolve().parents[4] / "data" / "agent_sessions.sqlite3"
 
 
 class BudgetExceeded(RuntimeError):

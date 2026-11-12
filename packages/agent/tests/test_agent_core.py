@@ -12,17 +12,14 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-import agent
-import knowledge_backend
-import prompts
-import tool_dispatch
-from agent import MaxStepsExceeded, call_llm, run_agent
-from budget import BudgetExceeded, StepBudget
-from config import MAX_READ_CHARS, MAX_WRITE_CHARS
-from context import SUMMARY_MAX_CHARS, compress_conversation, should_compress
-from parser import parse_response
-from prompts import build_system_prompt
-from tools import (
+from text_react_agent import agent, knowledge_backend, prompts, tool_dispatch
+from text_react_agent.agent import MaxStepsExceeded, call_llm, run_agent
+from text_react_agent.budget import BudgetExceeded, StepBudget
+from text_react_agent.config import MAX_READ_CHARS, MAX_WRITE_CHARS
+from text_react_agent.context import SUMMARY_MAX_CHARS, compress_conversation, should_compress
+from text_react_agent.parser import parse_response
+from text_react_agent.prompts import build_system_prompt
+from text_react_agent.tools import (
     LOCAL_TOOL_REGISTRY,
     MCP_TOOL_SPECS,
     TOOL_REGISTRY,
@@ -921,8 +918,8 @@ async def test_compression_is_throttled_within_one_run(monkeypatch):
 
     实测过：一次问答（3 步）触发了 3 次压缩，成本里近一半是重复的摘要费。
     """
-    import agent as agent_module
-    from budget import StepBudget
+    from text_react_agent import agent as agent_module
+    from text_react_agent.budget import StepBudget
 
     monkeypatch.setattr(agent_module, "CONTEXT_TOKEN_LIMIT", 200)
     calls = {"n": 0}
@@ -962,8 +959,8 @@ async def test_compression_is_throttled_within_one_run(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_compression_event_reports_what_was_condensed(monkeypatch):
-    import agent as agent_module
-    from budget import StepBudget
+    from text_react_agent import agent as agent_module
+    from text_react_agent.budget import StepBudget
 
     monkeypatch.setattr(agent_module, "CONTEXT_TOKEN_LIMIT", 200)
     events: list[tuple[str, dict]] = []

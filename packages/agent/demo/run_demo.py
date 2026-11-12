@@ -12,10 +12,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import tools
-from agent import run_agent
 from demo.memory_budget import MemoryBudget
 from demo.scripted_llm import ScriptedLLM
+from text_react_agent import tools
+from text_react_agent.agent import run_agent
 
 SESSION_ID = "demo-session"
 MAX_STEPS = 6

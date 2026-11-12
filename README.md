@@ -106,9 +106,16 @@ traceable-doc-qa/
 ├── .github/workflows/ci.yml  # 静态检查 + 两套测试
 ├── LICENSE
 └── packages/
-    ├── agent/                # 问答服务：ReAct 主循环、HTTP/SSE/CLI/Web UI
-    └── rag/                  # 知识库引擎：检索、门控、确定性推理、校验
+    ├── agent/                          # 问答服务
+    │   ├── src/text_react_agent/       # ReAct 主循环、HTTP/SSE/CLI/Web UI
+    │   └── demo/ evaluation/ tests/
+    └── rag/                            # 知识库引擎
+        ├── src/evidence_reflective_rag/  # 检索、门控、确定性推理、校验
+        └── demo/ evaluation/ tests/
 ```
+
+两个包同为 uv 风格的 src 布局：`packages/*/src/<包名>/` 放源码，`demo/` / `evaluation/` /
+`tests/` 放在包根，由 `pyproject.toml` 的 `pythonpath = ["src", "."]` 解析。
 
 运行时数据（`data/`）与文件工具工作区（`workspace/`）在本地生成，不入库。
 

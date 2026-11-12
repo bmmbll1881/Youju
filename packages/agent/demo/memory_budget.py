@@ -6,7 +6,7 @@ import threading
 from collections.abc import Iterable, Mapping
 from typing import Any, Self
 
-from budget import BudgetExceeded
+from text_react_agent.budget import BudgetExceeded
 
 
 class MemoryBudget:

@@ -12,16 +12,13 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-import agent
-import api
-import knowledge_backend
-import tool_dispatch
-from budget import BudgetExceeded
-from config import Config
-from knowledge_backend import McpKnowledgeBackend, StubKnowledgeBackend
-from logger import log_event, set_sensitive_debug
-from mcp_client import McpToolError
-from metrics import Metrics
+from text_react_agent import agent, api, knowledge_backend, tool_dispatch
+from text_react_agent.budget import BudgetExceeded
+from text_react_agent.config import Config
+from text_react_agent.knowledge_backend import McpKnowledgeBackend, StubKnowledgeBackend
+from text_react_agent.logger import log_event, set_sensitive_debug
+from text_react_agent.mcp_client import McpToolError
+from text_react_agent.metrics import Metrics
 
 SUCCESS_PAYLOAD = {
     "status": "success",
@@ -280,8 +277,8 @@ def test_real_mcp_matches_shared_case_file():
     import re
     from pathlib import Path
 
-    import config as settings
-    from mcp_client import client_from_config
+    from text_react_agent import config as settings
+    from text_react_agent.mcp_client import client_from_config
 
     project = settings.RAG_MCP_PROJECT
     assert project is not None
@@ -485,7 +482,7 @@ def test_from_env_requires_chat_url(monkeypatch):
 
 def test_last_user_message_wins_and_falls_back_to_any_content():
     """取最后一条用户消息；没有用户角色时退到最后一条非空消息。"""
-    from openai_compat import ChatMessage, _last_user_text
+    from text_react_agent.openai_compat import ChatMessage, _last_user_text
 
     messages = [
         ChatMessage(role="system", content="系统提示"),
@@ -500,7 +497,7 @@ def test_last_user_message_wins_and_falls_back_to_any_content():
 
 def test_session_id_prefers_body_then_header_then_random():
     """会话 id：请求体 user > X-Session-Id 头 > 随机生成。"""
-    from openai_compat import ChatCompletionRequest, ChatMessage, _resolve_session
+    from text_react_agent.openai_compat import ChatCompletionRequest, ChatMessage, _resolve_session
 
     request_with_header = SimpleNamespace(headers={"X-Session-Id": "header-session"})
     body = ChatCompletionRequest(
@@ -519,7 +516,7 @@ def test_session_id_prefers_body_then_header_then_random():
 
 def test_stream_chunk_shape_matches_the_openai_contract():
     """流式 chunk 必须是 choices[0].delta 形状，usage 与自定义字段在顶层。"""
-    from openai_compat import _chunk_payload
+    from text_react_agent.openai_compat import _chunk_payload
 
     chunk = _chunk_payload(
         "chatcmpl-x",
@@ -542,7 +539,7 @@ def test_stream_chunk_shape_matches_the_openai_contract():
 
 
 def test_usage_snapshot_is_reshaped_for_openai_clients():
-    from openai_compat import _openai_usage
+    from text_react_agent.openai_compat import _openai_usage
 
     assert _openai_usage({"prompt_tokens": 10, "completion_tokens": 5}) == {
         "prompt_tokens": 10,

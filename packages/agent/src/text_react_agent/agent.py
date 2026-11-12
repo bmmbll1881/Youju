@@ -11,8 +11,8 @@ from typing import Any
 import httpx
 from pydantic import BaseModel
 
-from budget import BudgetExceeded, SessionBusyError, StepBudget
-from config import (
+from text_react_agent.budget import BudgetExceeded, SessionBusyError, StepBudget
+from text_react_agent.config import (
     CONTEXT_KEEP_RECENT_MESSAGES,
     CONTEXT_TOKEN_LIMIT,
     EMIT_THOUGHT,
@@ -21,14 +21,14 @@ from config import (
     RAG_MCP_TOOL_TIMEOUT,
     TOOL_TIMEOUT,
 )
-from context import compress_conversation, should_compress
-from logger import log_event
-from metrics import METRICS
-from parser import parse_response
-from prompts import build_system_prompt
-from tool_dispatch import constraint_for, execute_tool_async, format_observation
-from tools import LOCAL_TOOL_REGISTRY, TOOL_REGISTRY
-from usage import UsageMeter, meter_run, record_usage
+from text_react_agent.context import compress_conversation, should_compress
+from text_react_agent.logger import log_event
+from text_react_agent.metrics import METRICS
+from text_react_agent.parser import parse_response
+from text_react_agent.prompts import build_system_prompt
+from text_react_agent.tool_dispatch import constraint_for, execute_tool_async, format_observation
+from text_react_agent.tools import LOCAL_TOOL_REGISTRY, TOOL_REGISTRY
+from text_react_agent.usage import UsageMeter, meter_run, record_usage
 
 EventCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
 LLMCallable = Callable[[list[dict[str, str]], str | None, str, int | None], Awaitable[str]]

@@ -41,8 +41,8 @@ cd packages/rag
 uv run python -m demo.run_demo
 
 # 保留数据：先建库再跑
-python -m demo.seed_demo --data-dir demo/data
-python -m demo.run_demo --data-dir demo/data
+uv run python -m demo.seed_demo --data-dir demo/data
+uv run python -m demo.run_demo --data-dir demo/data
 
 # 测试（377 项，覆盖率 91%）
 uv run pytest -q
@@ -97,7 +97,7 @@ uv run react-agent eval
 
 # 本包的 RAGAS / 自定义指标评测
 cd packages/rag
-python -m evaluation.run_eval --dataset evaluation/datasets/rag_eval.jsonl `
+uv run python -m evaluation.run_eval --dataset evaluation/datasets/rag_eval.jsonl `
   --output evaluation/results/baseline.json --base-url http://127.0.0.1:8080 --data-dir demo/data
 ```
 

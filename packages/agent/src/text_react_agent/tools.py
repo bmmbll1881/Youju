@@ -13,8 +13,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from config import ALLOWED_SUFFIXES, MAX_READ_CHARS, MAX_WRITE_CHARS, WORKSPACE
-from logger import log_event
+from text_react_agent.config import ALLOWED_SUFFIXES, MAX_READ_CHARS, MAX_WRITE_CHARS, WORKSPACE
+from text_react_agent.logger import log_event
 
 WORK_SPACE = WORKSPACE
 

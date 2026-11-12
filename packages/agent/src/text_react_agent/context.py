@@ -14,8 +14,8 @@
 
 from collections.abc import Awaitable, Callable
 
-from config import config
-from logger import log_event
+from text_react_agent.config import config
+from text_react_agent.logger import log_event
 
 # 模块级全局标志，防止压缩过程中再次触发压缩
 # 正在压缩中的消息列表集合（按 id 区分会话），

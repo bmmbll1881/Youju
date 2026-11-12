@@ -1,7 +1,7 @@
-"""联合联调 Demo：ReAct Agent + MCP 知识库（evidence-reflective-trace-rag）。
+"""联合联调 Demo：问答服务 + MCP 知识库引擎。
 
-数据来源统一：用例与文档定义都读 RAG 仓库的 ``demo/cases.json``，
-与 RAG 侧 ``seed_demo`` / ``run_demo`` / ``test_demo`` 完全相同，避免两端预期漂移。
+数据来源统一：用例与文档定义都读知识库引擎的 ``demo/cases.json``，
+与引擎侧 ``seed_demo`` / ``run_demo`` / ``test_demo`` 完全相同，避免两端预期漂移。
 
 分两段执行：
 
@@ -33,13 +33,13 @@ from pathlib import Path
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-# 单仓库工作区里 RAG 位于同级 packages/rag（迁移前名为 evidence-reflective-trace-rag）。
+# 单仓库工作区里知识库引擎位于同级 packages/rag。
 DEFAULT_RAG_ROOT = PROJECT_ROOT.parent / "rag"
 RAG_ROOT = Path(os.environ.get("RAG_MCP_PROJECT") or DEFAULT_RAG_ROOT)
 
 # 必须在 import config 之前注入，配置在导入期完成校验。
 # RAG_MCP_PYTHON / PROJECT / DATA_DIR 由 config 按仓库结构自动推导（共用 workspace venv 的
-# sys.executable、packages/rag、<根>/data/rag），这里不再写死绝对路径，避免换机器失效。
+# sys.executable、packages/rag、<根>/data/rag），路径不依赖具体机器。
 os.environ.setdefault("RAG_MCP_ENABLED", "true")
 os.environ.setdefault("RAG_MCP_PROJECT", str(RAG_ROOT))
 os.environ.setdefault("RAG_MCP_DEFAULT_KB", "financial_report")

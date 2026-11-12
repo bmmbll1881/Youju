@@ -612,7 +612,7 @@ def _cmd_reindex(args: argparse.Namespace) -> int:
 
 
 def _cmd_eval(args: argparse.Namespace) -> int:
-    """跑 demo/cases.json 端到端评测：路由、答案、引用三项指标。
+    """跑 demo/cases.json 端到端评测：路由、答案、引用、原因四项指标。
 
     判分口径与 demo 回归测试一致（``evidence_reflective_rag.scoring``）：
     答案按**事实集合**比较，引用编号随排序变化不计入差异，但每句事实都必须带引用。
@@ -887,7 +887,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="react-agent",
-        description="Text ReAct Agent + Evidence Reflective RAG 个人使用入口",
+        description="可溯源文档问答：服务、问答、知识库管理与自检",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -925,7 +925,7 @@ def build_parser() -> argparse.ArgumentParser:
     reindex.add_argument("--kb", default=None, help="只重建指定知识库（别名或名称）")
     reindex.set_defaults(func=_cmd_reindex)
 
-    evaluate = sub.add_parser("eval", help="跑 demo/cases.json 评测（路由 + 答案）")
+    evaluate = sub.add_parser("eval", help="跑 demo/cases.json 评测（路由 / 答案 / 引用 / 原因）")
     evaluate.add_argument("--filter", default=None, help="只跑 id 含该子串的用例")
     evaluate.add_argument("--verbose", action="store_true", help="打印每条通过用例")
     evaluate.add_argument("--json", action="store_true", help="输出机器可读 JSON（便于 CI 比对）")

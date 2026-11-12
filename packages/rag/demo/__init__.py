@@ -1,1 +1,1 @@
-"""Runnable local demo for the evidence reflective RAG project."""
+"""可溯源文档问答知识库引擎的本地演示。"""

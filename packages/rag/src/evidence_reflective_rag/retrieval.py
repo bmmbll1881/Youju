@@ -41,13 +41,9 @@ def _cosine(first: list[float], second: list[float]) -> float:
 _DEGRADED_WARNINGS: set[str] = set()
 
 
-#: 已经告警过的降级来源（backend@base_url），避免同一原因反复刷 stderr
-_DEGRADED_WARNINGS: set[str] = set()
-
-
 @dataclass
 class _VectorSnapshot:
-    """某索引版本的 chunk 列表、**行已归一化**的 float32 矩阵，以及预建的 BM25 索引。"""
+    """某索引版本的 chunk 列表、行已归一化的 float32 矩阵，以及预建的 BM25 索引。"""
 
     chunks: list
     matrix: "np.ndarray"
@@ -113,7 +109,7 @@ class DenseRetriever:
         try:
             query_vectors = await client.embed([query])
         except EmbeddingProviderUnavailable as error:
-            # 远端嵌入（Ollama / 云端）不可用时默认降级：把查询与片段**都**用本地确定性
+            # 远端嵌入（Ollama / 云端）不可用时默认降级：把查询与片段都用本地确定性
             # 向量重算，保证向量空间一致；这只是「能答」，检索质量会下降，因此打标记。
             if getattr(self.settings, "embedding_fallback", "deterministic") != "deterministic":
                 raise

@@ -1,1 +1,1 @@
-"""Evidence reflective RAG application."""
+"""可溯源文档问答的知识库引擎。"""

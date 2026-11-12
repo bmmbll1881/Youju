@@ -62,12 +62,6 @@ def load_dataset(path: Path | None = None) -> dict[str, Any]:
                 raise ValueError(f"case {case['id']} 的 expected_failure_reason 必须是非空字符串")
             if case["expected_route"] == "success":
                 raise ValueError(f"case {case['id']} 是 success，不该有 expected_failure_reason")
-        reason = case.get("expected_failure_reason")
-        if reason is not None:
-            if not isinstance(reason, str) or not reason.strip():
-                raise ValueError(f"case {case['id']} 的 expected_failure_reason 必须是非空字符串")
-            if case["expected_route"] == "success":
-                raise ValueError(f"case {case['id']} 是 success，不该有 expected_failure_reason")
         min_top_k = case.get("min_top_k", 1)
         if not isinstance(min_top_k, int) or min_top_k < 1:
             raise ValueError(f"case {case['id']} 的 min_top_k 必须是 >=1 的整数")

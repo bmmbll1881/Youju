@@ -1,1 +1,1 @@
-"""Offline demonstrations for the Text ReAct Agent."""
+"""可溯源文档问答的离线演示。"""

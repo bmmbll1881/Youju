@@ -1,12 +1,12 @@
-# Evidence Reflective Trace RAG
+# 知识库引擎
 
-可追溯问答的 RAG 侧：Markdown 建索引 → 混合检索 → 证据门控 → 反思重检索 →
+可溯源文档问答的知识库侧：Markdown 建索引 → 混合检索 → 证据门控 → 反思重检索 →
 （确定性推理层 / 抽取式生成）→ 三道校验 → 失败归因。
 
 本文件只写**本包的边界与单独运行方式**。安装、配置、调用与架构说明见：
-[仓库根 README](../../README.md)、[需求](../../docs/requirements.md)、
-[系统设计](../../docs/design/architecture.md)、[使用说明](../../docs/guides/usage.md)、
-[测试与评测](../../docs/guides/testing.md)。
+[仓库根 README](../../README.md)、[需求](../../docs/overview.md)、
+[系统设计](../../docs/design/architecture.md)、[使用说明](../../docs/usage.md)、
+[测试与评测](../../docs/testing.md)。
 
 ## 目录
 
@@ -87,7 +87,7 @@ stdout 只承载 MCP 协议消息，日志与诊断走 stderr；启动时先校�
 | `rag_run_detail` | 完整 Run、trace 与失败报告 |
 
 返回契约、状态枚举与 `reason` 字段见
-[系统设计 §8.1](../../docs/design/architecture.md#81-mcp-工具packagesragsrcevidence_reflective_ragmcp_serverpy)。
+[系统设计 §8.1](../../docs/design/architecture.md)。
 
 ## 评测
 

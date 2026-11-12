@@ -80,9 +80,9 @@ def build_rag_graph(components, checkpointer=None):
     async def retrieve(state):
         round_number = state["round"] + 1
         queries = state.get("queries") or [state["question"]]
-        # 比较类问题要更多候选；这个深度必须**同时**作用于检索与融合，
+        # 比较类问题要更多候选；这个深度必须同时作用于检索与融合，
         # 否则融合时又按 retrieve_top_k 截断，放大候选就白做了（实测只剩 1 条）。
-        # 普通问题**不传** top_k：保持既有调用契约，第三方/stub 检索器不需要跟着改签名。
+        # 普通问题不传 top_k：保持既有调用契约，第三方/stub 检索器不需要跟着改签名。
         default_top_k = getattr(settings, "retrieve_top_k", None)
         effective_top_k = retrieval_top_k(state["question"], settings)
         if effective_top_k == default_top_k:

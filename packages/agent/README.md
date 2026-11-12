@@ -1,11 +1,11 @@
-# Text ReAct Agent
+# 问答服务
 
-ReAct 主循环 + 工具白名单 + 会话预算。它把可追溯 RAG 当成一个 MCP 工具使用，
+ReAct 主循环 + 工具白名单 + 会话预算。它把知识库引擎当成一个 MCP 工具使用，
 并在非 `success` 状态下由**代码**注入 `[系统约束]`，禁止用常识补齐证据缺口。
 
 本文件只写**本包的边界与单独运行方式**。安装、配置、接口与部署约束见：
-[仓库根 README](../../README.md)、[使用说明](../../docs/guides/usage.md)、
-[系统设计](../../docs/design/architecture.md)、[测试与评测](../../docs/guides/testing.md)。
+[仓库根 README](../../README.md)、[使用说明](../../docs/usage.md)、
+[系统设计](../../docs/design/architecture.md)、[测试与评测](../../docs/testing.md)。
 
 ## 目录
 
@@ -37,7 +37,7 @@ cd packages/agent
 # 走 Agent 主循环的离线演示（ScriptedLLM，零外部依赖）
 python -m demo.run_demo
 
-# MCP 联调：A 段链路自检不依赖 LLM，B 段端到端任务需要 LLM_API_KEY
+# MCP 联调：A 段链路自检不依赖 LLM，B 段端到端任务需要 DEEPSEEK_API_KEY
 python -m demo.run_integrated_demo
 python -m demo.run_integrated_demo --offline   # 只跑链路自检
 
@@ -65,7 +65,7 @@ uv run react-agent serve      # 自动 seed 演示库 + 起服务（单 worker�
    再裁 answer，最后只留标量），保证写进历史的内容始终可解析。
 
 其余部署约束（SQLite 单写者、会话锁、并发上限）见
-[使用说明 §9](../../docs/guides/usage.md#9-并发与部署约束)。
+[使用说明 §9](../../docs/usage.md#9-并发与部署约束)。
 
 ## 评测
 
@@ -78,4 +78,4 @@ python -m evaluation.redis_acceptance --instances 4 --operations 250    # Redis 
 python -m evaluation.load_test --requests 40 --workers 4                # 本地压测（脚本化回复）
 ```
 
-报告字段与指标口径见 [测试与评测](../../docs/guides/testing.md)。
+报告字段与指标口径见 [测试与评测](../../docs/testing.md)。

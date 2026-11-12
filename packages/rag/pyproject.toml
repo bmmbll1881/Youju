@@ -4,9 +4,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "evidence-reflective-rag"
 version = "0.1.0"
+description = "可溯源文档问答的知识库引擎：混合检索、证据门控、确定性推理与答案校验"
 requires-python = ">=3.11"
 dependencies = [
-    # 与 text-ReAct-agent 端保持一致的 Web 栈，避免 starlette/sse-starlette 版本漂移导致的 SSE 冲突。
+    # 与问答服务端保持一致的 Web 栈，避免 starlette/sse-starlette 版本漂移导致的 SSE 冲突。
     "fastapi==0.115.6",
     "starlette==0.41.3",
     "sse-starlette<3",
@@ -32,8 +33,7 @@ evaluation = [
     "python-dotenv",
 ]
 
-# 开发/测试/评测依赖已统一提升到工作区根 pyproject.toml 的 dev group，
-# 由 `uv sync` 一次性安装；此处不再重复声明，避免 lock 解析分叉。
+# 开发/测试/评测依赖由工作区根 pyproject.toml 的 dev group 统一提供。
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]
 filterwarnings = [
@@ -42,8 +42,8 @@ filterwarnings = [
 [tool.ruff]
 target-version = "py311"
 line-length = 100
-# 本地运行时产物目录（含 ACL 受限目录），不参与静态检查
-exclude = [".venv", ".pytest-db-final", ".pytest-run-*", "demo/data", "data", "evaluation/results"]
+# 本地运行时产物目录，不参与静态检查
+exclude = [".venv", "demo/data", "data", "evaluation/results"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 20

@@ -67,7 +67,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await client.close()
 
 
-app = FastAPI(title="Text ReAct Agent", lifespan=lifespan)
+app = FastAPI(title="可溯源文档问答 · 问答服务", lifespan=lifespan)
 # OpenAI 兼容接口（/v1/models、/v1/chat/completions）与内置 Web UI（/ui）
 app.include_router(openai_compat.router)
 

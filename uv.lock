@@ -15,8 +15,8 @@ resolution-markers = [
 [manifest]
 members = [
     "evidence-reflective-rag",
-    "react-rag-agent-workspace",
     "text-react-agent",
+    "traceable-doc-qa",
 ]
 
 [[package]]
@@ -2779,47 +2779,6 @@ wheels = [
 ]
 
 [[package]]
-name = "react-rag-agent-workspace"
-version = "0.1.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "evidence-reflective-rag" },
-    { name = "text-react-agent" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "datasets" },
-    { name = "langchain-community" },
-    { name = "langchain-ollama" },
-    { name = "pandas" },
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "pytest-cov" },
-    { name = "ragas" },
-    { name = "ruff" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "evidence-reflective-rag", editable = "packages/rag" },
-    { name = "text-react-agent", editable = "packages/agent" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "datasets" },
-    { name = "langchain-community", specifier = ">=0.3,<0.4" },
-    { name = "langchain-ollama" },
-    { name = "pandas" },
-    { name = "pytest", specifier = "==8.3.4" },
-    { name = "pytest-asyncio", specifier = "==0.25.3" },
-    { name = "pytest-cov", specifier = "==6.0.0" },
-    { name = "ragas", specifier = ">=0.2,<0.3" },
-    { name = "ruff", specifier = "==0.16.6" },
-]
-
-[[package]]
 name = "redis"
 version = "5.2.1"
 source = { registry = "https://pypi.org/simple" }
@@ -3388,6 +3347,47 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/0d/ea/b2a5bd54b28a324dae8211928b2d730b6547500342c7e6c6dea08bd0a485/tqdm-4.70.1.tar.gz", hash = "sha256:cefd0eca11b2a37a3aee776544d4f4ae913f02688135b5556b8788dfa474afc4", size = 171846, upload-time = "2026-09-11T07:25:16.601Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl", hash = "sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73", size = 80199, upload-time = "2026-09-11T07:25:14.599Z" },
+]
+
+[[package]]
+name = "traceable-doc-qa"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "evidence-reflective-rag" },
+    { name = "text-react-agent" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "datasets" },
+    { name = "langchain-community" },
+    { name = "langchain-ollama" },
+    { name = "pandas" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "pytest-cov" },
+    { name = "ragas" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "evidence-reflective-rag", editable = "packages/rag" },
+    { name = "text-react-agent", editable = "packages/agent" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "datasets" },
+    { name = "langchain-community", specifier = ">=0.3,<0.4" },
+    { name = "langchain-ollama" },
+    { name = "pandas" },
+    { name = "pytest", specifier = "==8.3.4" },
+    { name = "pytest-asyncio", specifier = "==0.25.3" },
+    { name = "pytest-cov", specifier = "==6.0.0" },
+    { name = "ragas", specifier = ">=0.2,<0.3" },
+    { name = "ruff", specifier = "==0.16.6" },
 ]
 
 [[package]]

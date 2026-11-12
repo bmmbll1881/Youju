@@ -15,9 +15,9 @@
 # 一次安装：两端运行时 + 测试 + 评测依赖，装进同一个 .venv
 uv sync
 
-# 配置：复制模板，至少填 LLM_API_KEY
+# 配置：复制模板，至少填 DEEPSEEK_API_KEY
 Copy-Item .env.example .env
-#   编辑 .env，填 LLM_API_KEY=...；其余保持默认即可
+#   编辑 .env，填 DEEPSEEK_API_KEY=...；其余保持默认即可
 
 # 自检：依赖 / LLM 配置 / 会话后端 / 知识库 / MCP 握手
 uv run react-agent doctor --full
@@ -118,9 +118,9 @@ uv run react-agent kb delete mykb --yes # 确认删除
 `CONTEXT_KEEP_RECENT_MESSAGES` 条原文。摘要中"已确认的结论"会保留原文引用编号与数字，
 否则压缩后模型会忘记答过什么、或重复检索同一个问题。
 
-三个实现约束（都有测试钉住）：参数强制关键字传（早期调用方把 `system_msg` 与任务传反，
-压缩后系统提示词变成 user 消息）；保留窗口向前对齐到用户提问（避免窗口以 assistant 或工具输出开头）；
-压缩有节流（压缩本身是一次 LLM 调用，曾出现一次 3 步问答触发 3 次压缩）。
+三个实现约束（都有测试钉住）：参数强制关键字传，避免系统提示词与任务错位；
+保留窗口向前对齐到用户提问，窗口不以 assistant 或工具输出开头；
+压缩有节流，避免一次多步问答反复触发压缩（压缩本身是一次 LLM 调用）。
 
 ## 6. 嵌入模型
 
@@ -154,7 +154,7 @@ uv run react-agent doctor               # 3) 确认配置与活跃索引一致
 
 | 配置 | 默认 | 说明 |
 |---|---|---|
-| `LLM_API_KEY` / `LLM_MODEL` / `LLM_TIMEOUT` | — / `deepseek-chat` / `120` | 在线问答必需 |
+| `DEEPSEEK_API_KEY` / `LLM_MODEL` / `LLM_TIMEOUT` | — / `deepseek-chat` / `120` | 在线问答必需 |
 | `MAX_STEPS` | `10` | 单次任务最大步数 |
 | `MAX_OBSERVATION_CHARS` | `2000` | 单次工具 observation 上限（超限逐级收缩） |
 | `MAX_CONCURRENT_RUNS` / `MAX_QUEUE_SIZE` | `10` / `100` | 并发与排队上限 |
@@ -183,16 +183,12 @@ uv run react-agent doctor               # 3) 确认配置与活跃索引一致
 | `RAG_EMBEDDING_TIMEOUT_SECONDS` | `120` | Ollama 首次加载约 85s |
 | `RAG_EMBEDDING_FALLBACK` | `deterministic` | 远端不可用时降级（`error` 则直接报错） |
 | `RAG_ENABLE_VECTOR_CACHE` | `true` | 按索引版本缓存向量矩阵 |
-| `RAG_EVIDENCE_MIN_SCORE` | 自适应（确定性 `0.12` / 语义 `0.20`） | 门控阈值，见 [architecture](../design/architecture.md#5-检索策略) |
+| `RAG_EVIDENCE_MIN_SCORE` | 自适应（确定性 `0.12` / 语义 `0.20`） | 门控阈值，见 [architecture](design/architecture.md#5-检索策略) |
 | `RAG_EVIDENCE_MIN_MARGIN` | 自适应（`0.06` / `0.14`） | Top-1 与其余候选平均分差下限 |
 | `RAG_ENABLE_COMPARISON` | `true` | 跨片段比较 |
 | `RAG_COMPARISON_TOP_K` | `12` | 比较/两跳/区间的候选深度（检索与融合同时生效） |
 | `RAG_ENABLE_MULTIHOP` | `true` | 两跳 |
 | `RAG_ENABLE_DELTA` | `true` | 区间比较 |
-
-> 已删除的配置项：`RAG_ENABLE_MEMORY`（无消费方，v0.6 移除）、
-> `RAG_COMPARISON_MIN_SCORE`（比较类不看分数门槛，见 [D12](../design/decisions.md#d12-比较类问题不看余弦分数门槛)）。
-> 旧 `.env` 里残留这两项不会有任何效果。
 
 ## 8. 观测
 
@@ -233,7 +229,7 @@ curl http://127.0.0.1:8000/metrics
 
 | 现象（HTTP） | 含义 | 处理 |
 |---|---|---|
-| 500 提示 `LLM_API_KEY` / `CHAT_URL` | 配置缺失 | 在 `.env` 填写后重启 |
+| 500 提示 `DEEPSEEK_API_KEY` / `CHAT_URL` | 配置缺失 | 在 `.env` 填写后重启 |
 | 502 `HTTP 401/403` | Key 无效或无权限 | 更新 Key |
 | 429 | LLM 限流或额度不足 | 稍后重试 / 检查余额 |
 | 503 无法连接 LLM | 网络不可达或 `CHAT_URL` 写错 | 检查网络与 `CHAT_URL` |

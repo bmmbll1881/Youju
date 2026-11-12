@@ -2,7 +2,7 @@
 
 ## 1. 结构与分工
 
-测试按**域**组织，文件名即边界；一个文件对应一类能力，不再按函数拆碎。
+测试按**域**组织，文件名即边界，一个文件对应一类能力。
 
 ### `packages/rag/tests`（377 项，覆盖率 91%）
 
@@ -54,7 +54,7 @@ uv run react-agent eval --json               # 机器可读，便于 CI 比对
 当前 **48/48**（可答 41/41、拒答 5/5，另 2 条排名区间），语义嵌入与确定性嵌入各跑一遍。
 
 > **评测前先停掉 `serve`**：两者共用同一个 SQLite 库（单写者），同时跑会抢写锁，
-> 每次写入等 30 秒，表现像"卡住"。
+> 每次写入等 30 秒，表现像「卡住」。
 
 用例分布：财务报告 14、合同条款 18、季度经营数据 10、产品线 6，覆盖取值、并列多诉求、
 跨片段比较、两跳（含多属性）、区间比较（含实体别名与百分点口径）、排名区间、
@@ -65,16 +65,16 @@ uv run react-agent eval --json               # 机器可读，便于 CI 比对
 判据在 `evidence_reflective_rag.scoring`，评测与 demo 回归**共用同一套**：
 
 ```python
-rows_of(answer)            # [(事实, 该行引用列表), ...]
-citations_complete(answer) # 每行至少一个引用
+rows_of(answer)  # [(事实, 该行引用列表), ...]
+citations_complete(answer)  # 每行至少一个引用
 answer_matches(actual, expected)  # 事实多重集相等 + 每行有引用
 ```
 
-按"事实集合"而不是"整串相等"比较的原因：多句合成按要素顺序输出、引用编号随检索排序变化，
+按「事实集合」而不是「整串相等」比较的原因：多句合成按要素顺序输出、引用编号随检索排序变化，
 整串比较会因排序差异假失败；而按集合比较仍能抓住真实回归（少一句、错一个数字都会失败）。
 
-**多引用行是合法的**：比较明细行覆盖多个来源，`len(citations) == len(facts)` 会误杀它
-（见 [answer-contract](../design/answer-contract.md#7-v1--v2-变更)）。
+**多引用行是合法的**：比较明细行覆盖多个来源，
+`len(citations) == len(facts)` 会误杀它（见 [answer-contract](design/answer-contract.md)）。
 
 ## 4. 加一条用例
 
@@ -100,7 +100,7 @@ answer_matches(actual, expected)  # 事实多重集相等 + 每行有引用
    歧义检查，原因随后端变化，断言它只会制造假失败。
 3. 跑 `uv run react-agent eval --filter <id> --verbose`，再跑 `pytest packages/rag/tests/test_demo.py`。
    `test_demo.py` 会校验 `expected_answer` 的每条事实都能在源文档里溯源（明细行按数值逐个核对）。
-4. 用例改了文档也要改：`test_demo.py` 是"文档与用例的一致性检查"，两侧脱节会直接失败。
+4. 用例改了文档也要改：`test_demo.py` 是「文档与用例的一致性检查」，两侧脱节会直接失败。
 
 ## 5. 覆盖率与基线
 
@@ -119,8 +119,8 @@ uv run pytest tests -q --cov=. --cov-report=term-missing
 > **必须分目录跑**：`packages/rag` 与 `packages/agent` 各有 `demo/`、`evaluation/` 与同名测试文件
 > （`test_serving.py`、`test_evaluation.py`）。从仓库根一次跑两个目录会报 4 个
 > `ModuleNotFoundError: No module named 'demo' / 'evaluation'`——这是 pytest 的模块解析方式导致的，
-> 不是代码问题。CI 同样是分两步跑。**改动代码后同步更新** `docs/requirements.md`、
-`README.md` 与本节三处的数字——它们曾经各写一份、彼此矛盾。
+> 不是代码问题。CI 同样是分两步跑。**改动代码后同步更新** `docs/overview.md`、
+> `README.md` 与本节三处的数字。
 
 覆盖率洼地（已知，暂不补）：`reflection.py`、`mcp_client.py`、`openai_compat.py`。
 前两者依赖真实 LLM / 子进程，后者主要是 SSE 编排，已补契约形状测试。
@@ -138,25 +138,12 @@ uv run ruff format --check .
 
 ## 7. 真实 MCP 子进程集成测试
 
-默认跳过 1 条，它需要真正拉起 RAG 子进程：
+默认跳过 1 条，它需要真正拉起知识库引擎子进程：
 
 ```powershell
 cd packages/agent
 $env:RAG_INTEGRATION='1'; uv run pytest tests -k real_mcp
 ```
 
-它要求 `RAG_MCP_*` 指向可用的 RAG 项目与数据目录，并读取两端共享的 `demo/cases.json`；
+它要求 `RAG_MCP_*` 指向可用的引擎项目与数据目录，并读取两端共享的 `demo/cases.json`；
 缺文件时 `skip` 而不是失败，避免在无环境时误报。
-
-## 8. 为什么"看起来重复"的用例没删
-
-整理测试结构时做过两项取证，结论是**大部分相似用例不是冗余**：
-
-| 取证手段 | 发现 | 处置 |
-|---|---|---|
-| AST 比对全部测试的断言签名 | 9 组签名相同，逐组确认输入不同、走的是不同分支（值型检查 / 分差门槛 / 多要素豁免） | 保留 |
-| `--cov-context=test` 统计独享覆盖行 | 330 个测试没有独享行——那是参数化用例的常态 | 保留 |
-| 手工审查 | 48 条"答案可溯源"参数化 = 数据一致性检查 | 合并为 1 次遍历（失败信息已带 case id） |
-| 手工审查 | 1 条对称的实体匹配用例（比对实现本就对称） | 删除 |
-
-净效果：文件数 35 + 19 → 9 + 8，覆盖率不变（91% / 83%）。

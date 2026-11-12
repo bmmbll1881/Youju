@@ -443,6 +443,23 @@ class _StubEmbeddingClient:
         return [list(self.vector) for _ in texts]
 
 
+def _chunk(document, index: int, text: str, embedding) -> dict:
+    """构造索引 chunk 字典，供两处语料准备复用。"""
+    return {
+        "document_id": document.id,
+        "ordinal": index,
+        "text": text,
+        "contextual_text": "Document: doc.txt | Section: Untitled",
+        "source": {
+            "document_id": document.id,
+            "start": 0,
+            "end": len(text),
+            "section": None,
+        },
+        "embedding": embedding,
+    }
+
+
 def _build_corpus(container, kb_name, count=3, dim=4):
     kb = container.repository.create_knowledge_base(kb_name)
     document = container.ingestion.accept_upload(kb.id, "doc.txt", b"doc")
@@ -454,21 +471,7 @@ def _build_corpus(container, kb_name, count=3, dim=4):
         text = f"片段{index}"
         embedding = [0.0] * dim
         embedding[index % dim] = 1.0
-        chunks.append(
-            {
-                "document_id": document.id,
-                "ordinal": index,
-                "text": text,
-                "contextual_text": "Document: doc.txt | Section: Untitled",
-                "source": {
-                    "document_id": document.id,
-                    "start": 0,
-                    "end": len(text),
-                    "section": None,
-                },
-                "embedding": embedding,
-            }
-        )
+        chunks.append(_chunk(document, index, text, embedding))
     container.repository.replace_index_chunks(version_id, chunks)
     container.repository.activate_index_version(version_id, kb.id)
     return kb
@@ -884,21 +887,7 @@ def _corpus(container, name="Degraded"):
     vectors = DeterministicEmbeddingClient(DEGRADED_DIM).embed_sync(["alpha", "beta"])
     chunks = []
     for index, (text, embedding) in enumerate(zip(["alpha", "beta"], vectors, strict=True)):
-        chunks.append(
-            {
-                "document_id": document.id,
-                "ordinal": index,
-                "text": text,
-                "contextual_text": "Document: doc.txt | Section: Untitled",
-                "source": {
-                    "document_id": document.id,
-                    "start": 0,
-                    "end": len(text),
-                    "section": None,
-                },
-                "embedding": embedding,
-            }
-        )
+        chunks.append(_chunk(document, index, text, embedding))
     container.repository.replace_index_chunks(version_id, chunks)
     container.repository.activate_index_version(version_id, kb.id)
     return kb

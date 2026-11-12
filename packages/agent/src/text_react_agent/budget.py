@@ -42,10 +42,25 @@ class LocalBudget:
         return self.current
 
 
-class RedisBudget:
-    """限制同一会话在多个进程或实例中的总步数。"""
+class _CounterBudget:
+    """会话级步数预算的共享实现：后端只需提供 redis-like 客户端。
+
+    三个后端的 ``consume`` 语义完全一致（自增 -> 续期 -> 超限抛错），集中在此处，
+    避免改动预算规则时要同步改三份。
+    """
 
     TTL_SECONDS = 3600
+
+    def consume(self) -> int:
+        current = int(self.redis_client.incr(self.key))
+        self.redis_client.expire(self.key, self.TTL_SECONDS)
+        if current > self.max_steps:
+            raise BudgetExceeded(f"会话步骤已用 {current} 次，最大允许 {self.max_steps} 次")
+        return current
+
+
+class RedisBudget(_CounterBudget):
+    """限制同一会话在多个进程或实例中的总步数。"""
 
     def __init__(self, session_id: str, max_steps: int):
         if max_steps <= 0:
@@ -55,13 +70,6 @@ class RedisBudget:
         )
         self.key = f"agent:budget:{session_id}"
         self.max_steps = max_steps
-
-    def consume(self) -> int:
-        current = int(self.redis_client.incr(self.key))
-        self.redis_client.expire(self.key, self.TTL_SECONDS)
-        if current > self.max_steps:
-            raise BudgetExceeded(f"会话步骤已用 {current} 次，最大允许 {self.max_steps} 次")
-        return current
 
 
 class _MemoryLock:
@@ -206,10 +214,8 @@ def get_sqlite_store(db_path: Path) -> SqliteStore:
     return _SQLITE_STORE
 
 
-class MemoryBudget:
+class MemoryBudget(_CounterBudget):
     """基于内存存储的会话预算，接口与 ``RedisBudget`` 完全一致。"""
-
-    TTL_SECONDS = 3600
 
     def __init__(self, session_id: str, max_steps: int):
         if max_steps <= 0:
@@ -218,18 +224,9 @@ class MemoryBudget:
         self.key = f"agent:budget:{session_id}"
         self.max_steps = max_steps
 
-    def consume(self) -> int:
-        current = int(self.redis_client.incr(self.key))
-        self.redis_client.expire(self.key, self.TTL_SECONDS)
-        if current > self.max_steps:
-            raise BudgetExceeded(f"会话步骤已用 {current} 次，最大允许 {self.max_steps} 次")
-        return current
 
-
-class SqliteBudget:
+class SqliteBudget(_CounterBudget):
     """基于 SQLite 的会话预算，接口与 ``RedisBudget`` 完全一致，但重启后数据保留。"""
-
-    TTL_SECONDS = 3600
 
     def __init__(self, session_id: str, max_steps: int, db_path: Path | None = None):
         if max_steps <= 0:
@@ -240,13 +237,6 @@ class SqliteBudget:
         self.redis_client = get_sqlite_store(db_path)
         self.key = f"agent:budget:{session_id}"
         self.max_steps = max_steps
-
-    def consume(self) -> int:
-        current = int(self.redis_client.incr(self.key))
-        self.redis_client.expire(self.key, self.TTL_SECONDS)
-        if current > self.max_steps:
-            raise BudgetExceeded(f"会话步骤已用 {current} 次，最大允许 {self.max_steps} 次")
-        return current
 
 
 class StepBudget:

@@ -178,11 +178,6 @@ def values_in(text: str) -> list[str]:
     return [_canonical(match.group(0)) for match in _NUMBER_UNIT.finditer(stripped)]
 
 
-def _split_sentences(text: str) -> list[str]:
-    parts = re.split(r"[。！？；\n]", text)
-    return [part.strip() for part in parts if part.strip()]
-
-
 # ---------------------------------------------------------------- 属性抽取
 
 

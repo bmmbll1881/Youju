@@ -151,13 +151,13 @@ def test_brand_prefix_time_word_is_stripped():
     assert product.text == "星辰 X200"
 
 
-def comparison_hit(text: str, index: int) -> RetrievalHit:
+def comparison_hit(text: str, index: int, dense_score: float = 0.9) -> RetrievalHit:
     return RetrievalHit(
         chunk_id=f"c{index}",
         text=text,
         contextual_text="doc",
         source=SourceLocation(document_id="d", start=0, end=len(text), section=None),
-        dense_score=0.9,
+        dense_score=dense_score,
         rank=index,
     )
 
@@ -327,15 +327,7 @@ MULTIHOP_QUARTERS = [
 
 def multihop_hits(texts=MULTIHOP_QUARTERS) -> list[RetrievalHit]:
     return [
-        RetrievalHit(
-            chunk_id=f"c{index}",
-            text=text,
-            contextual_text="doc",
-            source=SourceLocation(document_id="d", start=0, end=len(text), section=None),
-            dense_score=0.5,
-            rank=index,
-        )
-        for index, text in enumerate(texts, start=1)
+        comparison_hit(text, index, dense_score=0.5) for index, text in enumerate(texts, start=1)
     ]
 
 

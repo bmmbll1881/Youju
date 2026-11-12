@@ -30,11 +30,6 @@ _CLAUSE_SPLIT = re.compile(r"[，,；;]")
 #: 极值词（前半句里出现两个就说明在同时问两件事）
 _EXTREMUM = re.compile(r"最高|最低|最大|最小|最多|最少|最贵|最便宜|最强|最弱")
 
-#: 实体别名：Q3 / 第3季度 / 三季度 / 三季 -> Q3；2025年 -> 2025
-_QUARTER_TOKEN = re.compile(r"[Qq]\s*([1-4])|第?\s*([一二三四1-4])\s*季(?:度)?")
-_YEAR_TOKEN = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)\s*(?:年度|年)?")
-_CN_DIGIT = {"一": "1", "二": "2", "三": "3", "四": "4"}
-
 
 @dataclass(frozen=True)
 class MultiHopPlan:

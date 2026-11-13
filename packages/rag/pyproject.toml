@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "evidence-reflective-rag"
 version = "0.1.0"
-description = "可溯源文档问答的知识库引擎：混合检索、证据门控、确定性推理与答案校验"
+description = "可溯源知识库问答的知识库引擎：混合检索、证据门控、确定性推理与答案校验"
 requires-python = ">=3.11"
 dependencies = [
     # 与问答服务端保持一致的 Web 栈，避免 starlette/sse-starlette 版本漂移导致的 SSE 冲突。
@@ -20,6 +20,8 @@ dependencies = [
     "langchain-core",
     "langchain-openai",
     "mcp>=1.0,<2.0",
+    # PDF 文本抽取（纯 Python；扫描件/图片型 PDF 无可抽取文本）
+    "pypdf>=5.0,<7",
     # 向量矩阵运算（检索路径的点积与排序）
     "numpy>=1.26",
 ]

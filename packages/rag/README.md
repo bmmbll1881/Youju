@@ -1,6 +1,6 @@
 # 知识库引擎
 
-可溯源文档问答的知识库侧：Markdown 建索引 → 混合检索 → 证据门控 → 反思重检索 →
+可溯源知识库问答的知识库侧：纯文本 / PDF / Word / HTML 统一建索引 → 混合检索 → 证据门控 → 反思重检索 →
 （确定性推理层 / 抽取式生成）→ 三道校验 → 失败归因。
 
 本文件只写**本包的边界与单独运行方式**。安装、配置、调用与架构说明见：
@@ -44,7 +44,7 @@ uv run python -m demo.run_demo
 uv run python -m demo.seed_demo --data-dir demo/data
 uv run python -m demo.run_demo --data-dir demo/data
 
-# 测试（377 项，覆盖率 91%）
+# 测试（384 项，覆盖率 91%）
 uv run pytest -q
 uv run pytest -q --cov=src/evidence_reflective_rag --cov-report=term
 ```

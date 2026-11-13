@@ -97,7 +97,8 @@ uv run react-agent kb delete mykb       # 预览：会删什么（返回码非 0
 uv run react-agent kb delete mykb --yes # 确认删除
 ```
 
-- 支持 `.md` / `.markdown` / `.txt`；文件名与内容哈希都相同则跳过（幂等）。
+- 支持 UTF-8 纯文本（`.md` / `.markdown` / `.txt` / `.py` / `.json` / `.yml` / `.yaml` / `.example`）与 PDF（`.pdf`）、Word（`.docx`）、HTML（`.html` / `.htm`）。`.example` 对应 `.env.example` 一类；非 Markdown 后缀按整段文本解析，不会把代码里的 `# 注释` 当成标题切分；文件名与内容哈希都相同则跳过（幂等）。
+- PDF / DOCX / HTML 会先在内存中抽成纯文本再建索引：原始字节照常入库，文件名与内容哈希不变，不产生中间文件。引用回查到抽取后的文本，**不保留页码、版式、图片与表格结构**；DOCX 只抽正文段落与表格单元格段落，HTML 跳过脚本与样式。扫描件 / 图片型 PDF 抽不出文本时会被拒绝，老版 `.doc` 不支持，HTML 需为 UTF-8 编码。
 - **增量索引**：重建时按「文本哈希 + 向量空间一致」复用旧向量，只给新增/改动块算 embedding；
   内容未变时 `reindex` 是秒级（实测 22 个片段全部复用、0 次嵌入调用）。
 - 删除语义：DB 记录靠外键级联删除；**对象文件只删没人引用的**（两个库导入同一份内容时共享

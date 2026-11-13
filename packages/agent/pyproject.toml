@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "text-react-agent"
 version = "0.1.0"
-description = "可溯源文档问答的问答服务：ReAct 主循环、HTTP/SSE/CLI/Web UI 与知识库工具编排"
+description = "可溯源知识库问答的问答服务：ReAct 主循环、HTTP/SSE/CLI/Web UI 与知识库工具编排"
 requires-python = ">=3.11"
 dependencies = [
     "python-dotenv==1.0.1",

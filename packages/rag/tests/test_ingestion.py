@@ -129,7 +129,7 @@ def test_non_utf8_document_is_rejected():
 
 def test_invalid_extension_is_rejected():
     with pytest.raises(DocumentError, match="unsupported"):
-        validate_extension("report.pdf")
+        validate_extension("photo.png")
 
 
 def test_path_traversal_filename_is_sanitized():
@@ -140,6 +140,110 @@ def test_markdown_headings_are_preserved_as_sections():
     parsed = parse_document(b"intro\n# Revenue\n100\n## Q3\n120", "report.md")
     assert [section.title for section in parsed.sections] == [None, "Revenue", "Q3"]
     assert parsed.sections[1].start < parsed.sections[1].end
+
+
+def test_plain_text_suffixes_are_accepted_and_kept_whole():
+    for name, expected in (
+        ("script.py", ".py"),
+        ("data.json", ".json"),
+        ("config.yml", ".yml"),
+        ("settings.yaml", ".yaml"),
+        ("app.env.example", ".example"),
+    ):
+        assert validate_extension(name) == expected
+
+    parsed = parse_document(b"# comment\nprint('hi')\n", "script.py")
+    assert len(parsed.sections) == 1
+    assert parsed.sections[0].title is None
+    assert parsed.sections[0].text == "# comment\nprint('hi')\n"
+
+
+def test_yaml_comment_is_not_treated_as_heading():
+    parsed = parse_document(b"revenue: 100\n# note\n", "settings.yaml")
+    assert len(parsed.sections) == 1
+    assert "revenue: 100" in parsed.sections[0].text
+
+
+def test_unsupported_binary_formats_are_still_rejected():
+    for name in ("legacy.doc", "book.xls", "photo.png"):
+        with pytest.raises(DocumentError, match="unsupported"):
+            validate_extension(name)
+
+
+def _make_docx(*lines: str) -> bytes:
+    """构造最小 docx：zip 内只需 word/document.xml。"""
+    import io
+    import zipfile
+
+    ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    paragraphs = "".join(f"<w:p><w:r><w:t>{line}</w:t></w:r></w:p>" for line in lines)
+    xml = f'<?xml version="1.0"?><w:document xmlns:w="{ns}"><w:body>{paragraphs}</w:body></w:document>'
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("word/document.xml", xml)
+    return buf.getvalue()
+
+
+def _make_pdf(text: str | None) -> bytes:
+    """构造最小 PDF；text=None 表示无可抽取文本（模拟扫描件）。"""
+    import io
+
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    if text is not None:
+        content = DecodedStreamObject()
+        content.set_data(f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode())
+        page[NameObject("/Contents")] = writer._add_object(content)
+        font = DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            }
+        )
+        fonts = DictionaryObject({NameObject("/F1"): writer._add_object(font)})
+        page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): fonts})
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def test_docx_paragraphs_are_extracted_without_losing_original_bytes():
+    content = _make_docx("Revenue 100", "Second")
+    parsed = parse_document(content, "report.docx")
+    assert len(parsed.sections) == 1
+    assert parsed.sections[0].text == "Revenue 100\nSecond"
+    assert parsed.filename == "report.docx"
+    assert parsed.size_bytes == len(content)
+    assert parsed.content_sha256 == hashlib.sha256(content).hexdigest()
+
+
+def test_html_visible_text_is_extracted_without_markup():
+    content = (
+        "<html><head><style>.x{}</style></head><body><h1>Revenue</h1>"
+        "<p>100 <b>万元</b></p><script>bad()</script></body></html>"
+    ).encode()
+    parsed = parse_document(content, "page.html")
+    text = parsed.sections[0].text
+    assert "Revenue" in text and "100 万元" in text
+    assert "bad()" not in text and ".x{}" not in text
+    assert len(parsed.sections) == 1
+
+
+def test_pdf_text_is_extracted_and_original_bytes_are_preserved():
+    content = _make_pdf("Revenue 100")
+    parsed = parse_document(content, "report.pdf")
+    assert "Revenue 100" in parsed.sections[0].text
+    assert parsed.size_bytes == len(content)
+    assert parsed.content_sha256 == hashlib.sha256(content).hexdigest()
+
+
+def test_scanned_pdf_without_text_is_rejected():
+    with pytest.raises(DocumentError, match="no extractable text"):
+        parse_document(_make_pdf(None), "scan.pdf")
 
 
 def test_object_store_reuses_content_and_round_trips_bytes(container):

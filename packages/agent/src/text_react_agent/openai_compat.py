@@ -119,7 +119,7 @@ async def list_models():
                 "id": LLM_MODEL,
                 "object": "model",
                 "created": created,
-                "owned_by": "traceable-doc-qa",
+                "owned_by": "traceable-kb-qa",
             }
         ],
     }
@@ -299,7 +299,7 @@ _WEBUI_HTML = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>可溯源文档问答</title>
+<title>可溯源知识库问答</title>
 <style>
   :root { color-scheme: light; }
   body { margin:0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
@@ -330,7 +330,7 @@ _WEBUI_HTML = """<!DOCTYPE html>
 </head>
 <body>
 <header>
-  <b>可溯源文档问答</b>
+  <b>可溯源知识库问答</b>
   <span style="color:#57606a;font-size:12px">答案带引用 · 数值可重算 · 拒答有原因</span>
   <span class="sp"></span>
   <button id="newchat" type="button">新建会话</button>
@@ -381,7 +381,7 @@ document.getElementById('f').onsubmit = async (e) => {
     const resp = await fetch('/v1/chat/completions', {
       method: 'POST',
       headers: {'Content-Type':'application/json','X-Session-Id': sid},
-      body: JSON.stringify({model:'traceable-doc-qa', messages:[{role:'user',content:text}], stream:true})
+      body: JSON.stringify({model:'traceable-kb-qa', messages:[{role:'user',content:text}], stream:true})
     });
     const reader = resp.body.getReader();
     const dec = new TextDecoder();

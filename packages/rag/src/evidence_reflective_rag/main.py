@@ -20,7 +20,7 @@ async def lifespan(
 
 
 # 3. 创建 FastAPI 应用
-app = FastAPI(title="可溯源文档问答 · 知识库引擎", lifespan=lifespan)
+app = FastAPI(title="可溯源知识库问答 · 知识库引擎", lifespan=lifespan)
 
 # 4. 注册路由
 app.include_router(create_router(container))

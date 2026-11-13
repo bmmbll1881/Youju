@@ -1,8 +1,8 @@
-# traceable-doc-qa —— 可溯源文档问答（uv workspace 根，virtual project）
+# traceable-kb-qa —— 可溯源知识库问答（uv workspace 根，virtual project）
 [project]
-name = "traceable-doc-qa"
+name = "traceable-kb-qa"
 version = "0.1.0"
-description = "可溯源文档问答：面向企业文档、答案带引用且数值可重算的本地问答系统"
+description = "可溯源知识库问答：面向企业文档、答案带引用且数值可重算的本地问答系统"
 requires-python = ">=3.11"
 dependencies = [
     "text-react-agent",

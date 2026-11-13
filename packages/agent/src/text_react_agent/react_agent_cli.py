@@ -3,7 +3,7 @@
 子命令：
     serve     首跑自动初始化演示数据并启动 API 服务（默认免 Redis）
     ask       直接跑一次 ReAct（自动拉起 RAG 子进程，无需先 serve）
-    ingest    把自己/目录里的 md/txt 文档导入指定知识库并重建索引
+    ingest    把支持的文档（纯文本 / PDF / Word / HTML）导入指定知识库并重建索引
     doctor    自检配置、依赖、会话后端与知识库就绪状态
 
 设计要点：
@@ -30,7 +30,13 @@ with contextlib.suppress(AttributeError, ValueError):
 
 #: 个人使用默认的知识库别名映射，与 .env.example 保持一致。
 _DEFAULT_KB_ALIASES = "financial_report=财务报告,contract=合同条款"
-_SUPPORTED_DOC_SUFFIXES = {".md", ".markdown", ".txt"}
+
+
+def _supported_suffixes() -> frozenset[str]:
+    """导入后缀以知识库引擎为准，避免 CLI 收集层与引擎校验层各写一份后漂移。"""
+    from evidence_reflective_rag.documents import SUPPORTED_DOC_SUFFIXES
+
+    return SUPPORTED_DOC_SUFFIXES
 
 
 def _bootstrap_env() -> None:
@@ -150,19 +156,16 @@ def _ensure_seeded(project: Path, data_dir: Path) -> bool:
 
 def _collect_documents(target: Path) -> list[Path]:
     """收集单个文档或目录下的所有受支持文档。"""
+    suffixes = _supported_suffixes()
     if target.is_file():
         paths = [target]
     elif target.is_dir():
-        paths = sorted(
-            p
-            for p in target.rglob("*")
-            if p.is_file() and p.suffix.lower() in _SUPPORTED_DOC_SUFFIXES
-        )
+        paths = sorted(p for p in target.rglob("*") if p.is_file() and p.suffix.lower() in suffixes)
     else:
         raise FileNotFoundError(f"路径不存在：{target}")
-    bad = [p for p in paths if p.suffix.lower() not in _SUPPORTED_DOC_SUFFIXES]
+    bad = [p for p in paths if p.suffix.lower() not in suffixes]
     if bad:
-        raise ValueError(f"不支持的文件类型（仅 {sorted(_SUPPORTED_DOC_SUFFIXES)}）：{bad}")
+        raise ValueError(f"不支持的文件类型（仅 {sorted(suffixes)}）：{bad}")
     if not paths:
         raise ValueError(f"未找到可导入的文档：{target}")
     return paths
@@ -887,7 +890,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="react-agent",
-        description="可溯源文档问答：服务、问答、知识库管理与自检",
+        description="可溯源知识库问答：服务、问答、知识库管理与自检",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

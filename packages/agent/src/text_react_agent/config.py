@@ -195,7 +195,7 @@ def _suffixes() -> frozenset[str]:
     """
     raw = os.getenv(
         "ALLOWED_SUFFIXES",
-        ".txt,.md,.py,.json,.yml,.yaml,.env.example",
+        ".txt,.md,.py,.json,.yml,.yaml,.example",
     )
     values = frozenset(item.strip() for item in raw.split(",") if item.strip())
 

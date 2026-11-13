@@ -48,7 +48,7 @@ uv run python -m demo.run_demo
 uv run python -m demo.run_integrated_demo
 uv run python -m demo.run_integrated_demo --offline   # 只跑链路自检
 
-# 测试（166 通过 / 1 跳过；覆盖率 69%）
+# 测试（167 通过 / 1 跳过；覆盖率 69%）
 uv run pytest -q
 $env:RAG_INTEGRATION='1'; uv run pytest -q -k real_mcp   # 真实 MCP 子进程集成
 uv run pytest --cov=src/text_react_agent --cov-report=term-missing

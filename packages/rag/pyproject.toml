@@ -20,8 +20,10 @@ dependencies = [
     "langchain-core",
     "langchain-openai",
     "mcp>=1.0,<2.0",
-    # PDF 文本抽取（纯 Python；扫描件/图片型 PDF 无可抽取文本）
+    # PDF / Word / HTML 文本抽取（扫描件/图片型 PDF 无可抽取文本）
     "pypdf>=5.0,<7",
+    "python-docx>=1.1,<2",
+    "beautifulsoup4>=4.12,<5",
     # 向量矩阵运算（检索路径的点积与排序）
     "numpy>=1.26",
 ]

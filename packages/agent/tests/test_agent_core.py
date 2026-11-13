@@ -982,3 +982,14 @@ async def test_compression_event_reports_what_was_condensed(monkeypatch):
 
     payload = next(data for event, data in events if event == "context_compressed")
     assert payload["before"] > payload["after"]
+
+
+def test_env_example_template_is_readable_by_file_tools(tmp_path, monkeypatch):
+    from text_react_agent import tools
+    from text_react_agent.config import ALLOWED_SUFFIXES
+
+    assert ".example" in ALLOWED_SUFFIXES
+    workspace = tmp_path.resolve()
+    monkeypatch.setattr(tools, "WORK_SPACE", workspace)
+    (workspace / "sample.env.example").write_text("KEY=", encoding="utf-8")
+    assert tools.safe_path("sample.env.example") == workspace / "sample.env.example"

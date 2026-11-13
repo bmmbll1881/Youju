@@ -4,25 +4,25 @@
 
 测试按**域**组织，文件名即边界，一个文件对应一类能力。
 
-### `packages/rag/tests`（384 项，覆盖率 91%）
+### `packages/rag/tests`（385 项，覆盖率 91%）
 
 | 文件 | 项数 | 覆盖什么 |
 |---|---|---|
 | `test_reasoning.py` | 119 | 推理层：实体识别、比较、两跳、区间/排名比较 |
 | `test_answer_verification.py` | 92 | 答案抽取、证据门控、事实级数字校验、判分口径 |
 | `test_retrieval.py` | 50 | Dense + BM25 + RRF、重排、向量缓存、嵌入后端与降级 |
-| `test_ingestion.py` | 43 | 切分、文档状态、索引构建、增量复用、知识库管理 |
+| `test_ingestion.py` | 44 | 切分、文档状态、索引构建、增量复用、知识库管理 |
 | `test_infra.py` | 24 | 配置、数据模型、ID、SQLite 迁移、运行记录 |
 | `test_workflow.py` | 23 | 图编排、反思重试、失败归因 |
 | `test_serving.py` | 17 | HTTP API 与 MCP 工具契约 |
 | `test_evaluation.py` | 10 | 评测器与指标 |
 | `test_demo.py` | 6 | 演示数据一致性、seed 幂等、全用例回归 |
 
-### `packages/agent/tests`（167 项，166 通过 + 1 跳过，覆盖率 69%）
+### `packages/agent/tests`（168 项，167 通过 + 1 跳过，覆盖率 69%）
 
 | 文件 | 项数 | 覆盖什么 |
 |---|---|---|
-| `test_agent_core.py` | 73 | ReAct 循环、协议解析、工具分派、多轮、上下文压缩 |
+| `test_agent_core.py` | 74 | ReAct 循环、协议解析、工具分派、多轮、上下文压缩 |
 | `test_serving.py` | 35 | MCP 桥接、指标、事件日志、OpenAI 兼容层、配置 |
 | `test_usage.py` | 16 | token 计量与成本估算 |
 | `test_evaluation.py` | 14 | 评测任务执行与报告 |
@@ -105,10 +105,10 @@ answer_matches(actual, expected)  # 事实多重集相等 + 每行有引用
 ## 5. 覆盖率与基线
 
 ```powershell
-# RAG：384 项，覆盖率 91%
+# RAG：385 项，覆盖率 91%
 uv run pytest packages/rag/tests -q --cov=packages/rag/src/evidence_reflective_rag --cov-report=term
 
-# Agent：166 通过 / 1 跳过，覆盖率 69%
+# Agent：167 通过 / 1 跳过，覆盖率 69%
 cd packages/agent
 uv run pytest tests -q --cov=src/text_react_agent --cov-report=term-missing
 ```

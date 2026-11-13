@@ -171,17 +171,17 @@ def test_unsupported_binary_formats_are_still_rejected():
 
 
 def _make_docx(*lines: str) -> bytes:
-    """构造最小 docx：zip 内只需 word/document.xml。"""
+    """用 python-docx 生成真实 docx 样本。"""
     import io
-    import zipfile
 
-    ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-    paragraphs = "".join(f"<w:p><w:r><w:t>{line}</w:t></w:r></w:p>" for line in lines)
-    xml = f'<?xml version="1.0"?><w:document xmlns:w="{ns}"><w:body>{paragraphs}</w:body></w:document>'
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as archive:
-        archive.writestr("word/document.xml", xml)
-    return buf.getvalue()
+    from docx import Document
+
+    document = Document()
+    for line in lines:
+        document.add_paragraph(line)
+    out = io.BytesIO()
+    document.save(out)
+    return out.getvalue()
 
 
 def _make_pdf(text: str | None) -> bytes:
@@ -219,6 +219,24 @@ def test_docx_paragraphs_are_extracted_without_losing_original_bytes():
     assert parsed.filename == "report.docx"
     assert parsed.size_bytes == len(content)
     assert parsed.content_sha256 == hashlib.sha256(content).hexdigest()
+
+
+def test_docx_tables_are_extracted_row_by_row():
+    import io
+
+    from docx import Document
+
+    document = Document()
+    table = document.add_table(rows=2, cols=2)
+    table.cell(0, 0).text = "季度"
+    table.cell(0, 1).text = "毛利率"
+    table.cell(1, 0).text = "Q3"
+    table.cell(1, 1).text = "35%"
+    out = io.BytesIO()
+    document.save(out)
+    parsed = parse_document(out.getvalue(), "table.docx")
+    text = parsed.sections[0].text
+    assert "季度 | 毛利率" in text and "Q3 | 35%" in text
 
 
 def test_html_visible_text_is_extracted_without_markup():

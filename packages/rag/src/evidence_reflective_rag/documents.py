@@ -1,10 +1,7 @@
 import hashlib
 import io
 import re
-import zipfile
-from html.parser import HTMLParser
 from pathlib import PurePath
-from xml.etree import ElementTree
 
 from pydantic import BaseModel, Field
 
@@ -35,6 +32,9 @@ SUPPORTED_DOC_SUFFIXES = frozenset(
 )
 
 _MARKDOWN_SUFFIXES = frozenset({".md", ".markdown"})
+
+#: HTML 中需要换行分隔的块级标签，避免相邻段落粘成一串。
+_HTML_BLOCKS = ["p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "td", "th"]
 
 
 class ParsedSection(BaseModel):
@@ -73,58 +73,31 @@ def validate_extension(filename: str) -> str:
     return suffix
 
 
-class _HTMLTextExtractor(HTMLParser):
-    """抽取 HTML 可见文本：跳过脚本与样式，块级标签补换行。"""
-
-    _BLOCKS = frozenset(
-        {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "td", "th"}
-    )
-    _SKIPPED = frozenset({"script", "style", "head", "noscript"})
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self._parts: list[str] = []
-        self._skip_depth = 0
-
-    def handle_starttag(self, tag, attrs):
-        if tag in self._SKIPPED:
-            self._skip_depth += 1
-        elif tag in self._BLOCKS:
-            self._parts.append("\n")
-
-    def handle_endtag(self, tag):
-        if tag in self._SKIPPED:
-            self._skip_depth = max(0, self._skip_depth - 1)
-        elif tag in self._BLOCKS:
-            self._parts.append("\n")
-
-    def handle_data(self, data):
-        if not self._skip_depth:
-            self._parts.append(data)
-
-    def text(self) -> str:
-        raw = "".join(self._parts)
-        return "\n".join(line.strip() for line in raw.splitlines() if line.strip())
-
-
 def _html_text(content: bytes) -> str:
-    parser = _HTMLTextExtractor()
-    parser.feed(content.decode("utf-8", errors="replace"))
-    parser.close()
-    return parser.text()
+    """用 BeautifulSoup 抽可见文本：去掉脚本与样式，块级标签补换行。"""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(content.decode("utf-8", errors="replace"), "html.parser")
+    for tag in soup(["script", "style", "noscript", "head"]):
+        tag.decompose()
+    for tag in soup.find_all(_HTML_BLOCKS):
+        tag.insert_before("\n")
+        tag.insert_after("\n")
+    return "\n".join(line.strip() for line in soup.get_text().splitlines() if line.strip())
 
 
 def _docx_text(content: bytes) -> str:
-    """从 docx 的 ``word/document.xml`` 抽段落文本（含表格单元格内的段落）。"""
-    with zipfile.ZipFile(io.BytesIO(content)) as archive:
-        xml = archive.read("word/document.xml")
-    ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-    root = ElementTree.fromstring(xml)
-    lines = []
-    for para in root.iter(f"{ns}p"):
-        text = "".join(node.text or "" for node in para.iter(f"{ns}t"))
-        if text.strip():
-            lines.append(text.strip())
+    """用 python-docx 抽正文段落与表格（表格按行保留单元格）。"""
+    from docx import Document
+
+    document = Document(io.BytesIO(content))
+    lines = [para.text.strip() for para in document.paragraphs if para.text.strip()]
+    for table in document.tables:
+        for row in table.rows:
+            cells = [cell.text.strip() for cell in row.cells]
+            line = " | ".join(cell for cell in cells if cell)
+            if line:
+                lines.append(line)
     return "\n".join(lines)
 
 

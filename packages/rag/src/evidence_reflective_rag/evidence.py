@@ -1,5 +1,6 @@
 import re
 
+from . import entities
 from .comparison import detect as detect_comparison
 from .delta import detect as detect_delta
 from .multihop import detect as detect_multihop
@@ -102,7 +103,8 @@ class EvidenceGate:
         )
         confidence = min(max(top_score, 0.0), 1.0)
         if question:
-            evidence_text = _normalize_temporal_text(" ".join(hit.text for hit in hits))
+            raw_evidence = " ".join(hit.text for hit in hits)
+            evidence_text = _normalize_temporal_text(raw_evidence)
             missing_times = [
                 token for token in _temporal_constraints(question) if token not in evidence_text
             ]
@@ -125,6 +127,28 @@ class EvidenceGate:
                     ),
                     missing_facts=[
                         f"evidence for {token} was not retrieved" for token in missing_times
+                    ],
+                    confidence=confidence,
+                )
+
+            # 产品实体约束：问的是某个具体型号、检索却只召回相近型号时，字符/语义相似度
+            # 都会给出高分（X900 与 X300 只差一个数字），但证据里根本没有问的那个实体。
+            # 这里按严格型号比对拦住，避免拿邻近产品的数值作答。只约束产品：时间已有上面的
+            # 归一约束；机构名的抽取粒度较粗，纳入会误伤合法问句。
+            missing_products = [
+                entity.text
+                for entity in entities.extract(question)
+                if entity.kind == entities.PRODUCT and not entities.matches(entity, raw_evidence)
+            ]
+            if missing_products:
+                return EvidenceDecision(
+                    decision=EvidenceDecisionType.RETRY,
+                    reason=(
+                        "requested products are missing from the retrieved evidence: "
+                        f"{', '.join(missing_products)}"
+                    ),
+                    missing_facts=[
+                        f"evidence for {name} was not retrieved" for name in missing_products
                     ],
                     confidence=confidence,
                 )

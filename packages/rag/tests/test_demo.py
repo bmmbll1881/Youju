@@ -217,3 +217,25 @@ def test_multi_aspect_question_returns_both_facts(tmp_path):
     assert "毛利率为35%" in lines[0]
     assert "研发费用为8万元" in lines[1]
     assert all(line.rstrip().endswith(("[S1]", "[S2]", "[S3]")) for line in lines)
+
+
+def test_unknown_product_model_is_rejected_instead_of_answered_with_a_neighbor(tmp_path):
+    """库外型号 X900 不能借相近型号的数值作答，失败原因要保留问句里的型号。
+
+    字符/语义嵌入都区分不开 X900 与 X300，靠相似度必然给出高分；
+    这一条钉住「问的实体必须真的在证据里」这道约束。
+    """
+    data_dir = tmp_path / "unknown-product"
+    settings = _deterministic_settings(data_dir).model_copy(update={"retrieve_top_k": 6})
+    manifest = seed_demo(data_dir, settings=settings)
+    container = Container(settings)
+    container.initialize()
+
+    kb_id = manifest["knowledge_bases"]["products"]["knowledge_base_id"]
+    run = asyncio.run(container.agent.query(kb_id, "星辰 X900 的营业收入是多少？"))
+
+    assert run.route.value == "abstain"
+    assert not (run.answer or "").strip()
+    report = container.repository.get_failure_report(run.id)
+    assert report is not None
+    assert "X900" in (report.detail or "")

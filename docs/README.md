@@ -8,6 +8,7 @@
 | 理解检索、门控、比较、两跳、区间比较如何实现 | [design/architecture.md](design/architecture.md) |
 | 知道答案为什么必须带 `[S1]` | [design/answer-contract.md](design/answer-contract.md) |
 | 知道某项设计取舍的代价 | [design/constraints.md](design/constraints.md) |
+| 看消融实验的效果数据与局限 | [overview.md §7](overview.md#7-效果对比消融实验) |
 | 分清主链路与可选 / 调试入口、三处运行时目录 | [design/architecture.md §1.1、§7.1、§11](design/architecture.md#11-可选与调试入口不属主链路) |
 | 加一条用例、跑评测、看覆盖率 | [testing.md](testing.md) |
 

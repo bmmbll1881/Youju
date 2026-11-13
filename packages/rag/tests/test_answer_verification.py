@@ -343,6 +343,46 @@ def test_gate_value_check_can_be_disabled():
     assert decision.decision is EvidenceDecisionType.ANSWER
 
 
+def _product_hits():
+    return [
+        evidence_hit("chk_x100", 0.85, 1).model_copy(
+            update={"text": "星辰 X100 营业收入为400万元。"}
+        ),
+        evidence_hit("chk_x300", 0.80, 2).model_copy(
+            update={"text": "星辰 X300 营业收入为300万元。"}
+        ),
+    ]
+
+
+def test_gate_retries_when_requested_product_is_missing_from_evidence():
+    """问 X900 却只召回 X100/X300：邻接型号的高相似度不等于「证据里有这个实体」。"""
+    decision = EvidenceGate().evaluate(
+        evidence_set(_product_hits()), question="星辰 X900 的营业收入是多少？"
+    )
+
+    assert decision.decision is EvidenceDecisionType.RETRY
+    assert "X900" in decision.reason
+    assert any("X900" in fact for fact in decision.missing_facts)
+
+
+def test_gate_accepts_question_about_an_existing_product():
+    """证据里确实有该型号时不能误拦。"""
+    decision = EvidenceGate().evaluate(
+        evidence_set(_product_hits()), question="星辰 X300 的营业收入是多少？"
+    )
+
+    assert decision.decision is EvidenceDecisionType.ANSWER
+
+
+def test_gate_product_constraint_ignores_questions_without_named_product():
+    """比较类问题没有具体型号，实体约束不该影响它们。"""
+    decision = EvidenceGate().evaluate(
+        evidence_set(_product_hits()), question="哪个产品线的营业收入最高？"
+    )
+
+    assert decision.decision is EvidenceDecisionType.ANSWER
+
+
 def test_gate_retries_when_top_evidence_does_not_stand_out():
     """Top-1 与其余候选几乎并列时（"都沾边但都不对题"），应交给反思/拒答。"""
     hits = [

@@ -55,7 +55,7 @@ START → initialize → retrieve → evidence_gate ─┬─(够)→ generation
 |---|---|---|
 | `initialize` | 解析知识库、校验索引与向量空间一致 | `index_version_id`、`embedding provenance` |
 | `retrieve` | 混合检索 + 融合排序，比较/两跳/区间按需加深候选 | `EvidenceSet` |
-| `evidence_gate` | 时间约束、值型检查、分差门槛、比较类豁免 | `EvidenceDecision`（ANSWER / RETRY / ABSTAIN） |
+| `evidence_gate` | 时间约束、产品实体约束、值型检查、分差门槛、比较类豁免 | `EvidenceDecision`（ANSWER / RETRY / ABSTAIN） |
 | `reflection` | 用 LLM 把问题改写后重检索（受重试预算约束） | 新 query |
 | `generation` | 确定性推理层优先，其次抽取式生成 | `answer`、`derived_claims` |
 | `verification` | 三道校验 + 派生结论重算 | `VerificationReport` |
@@ -276,7 +276,9 @@ EvidenceDecision.reason（含问句原写法的时间短语）
 4. 比较/两跳/区间在证据不足时拒答，不退回"最相关的一句"；
 5. `dense_score` 是真实余弦，`fused_score` 才是 RRF 分；
 6. 门控按 rank-1 判分，且阈值跟随**索引记录的**嵌入后端；
-7. 非 `success` 状态不携带 `answer`；Agent 侧遇到非 `success` 会注入代码级 `[系统约束]`。
+7. 非 `success` 状态不携带 `answer`；Agent 侧遇到非 `success` 会注入代码级 `[系统约束]`；
+8. 问题里出现的具体产品型号必须能在证据中找到（型号严格相等、品牌一致），否则拒答——
+   字符/语义相似度区分不开 X900 与 X300，不能靠分数门槛兜住。
 
 ## 11. 可选与调试入口（不属主链路）
 

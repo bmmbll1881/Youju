@@ -44,7 +44,7 @@ uv run python -m demo.run_demo
 uv run python -m demo.seed_demo --data-dir demo/data
 uv run python -m demo.run_demo --data-dir demo/data
 
-# 测试（385 项，覆盖率 92%）
+# 测试（389 项，覆盖率 92%）
 uv run pytest -q
 uv run pytest -q --cov=src/evidence_reflective_rag --cov-report=term
 ```

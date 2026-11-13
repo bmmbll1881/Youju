@@ -4,19 +4,19 @@
 
 测试按**域**组织，文件名即边界，一个文件对应一类能力。
 
-### `packages/rag/tests`（385 项，覆盖率 92%）
+### `packages/rag/tests`（389 项，覆盖率 92%）
 
 | 文件 | 项数 | 覆盖什么 |
 |---|---|---|
 | `test_reasoning.py` | 119 | 推理层：实体识别、比较、两跳、区间/排名比较 |
-| `test_answer_verification.py` | 92 | 答案抽取、证据门控、事实级数字校验、判分口径 |
+| `test_answer_verification.py` | 95 | 答案抽取、证据门控（时间 / 值型 / 产品实体）、事实级数字校验、判分口径 |
 | `test_retrieval.py` | 50 | Dense + BM25 + RRF、重排、向量缓存、嵌入后端与降级 |
 | `test_ingestion.py` | 44 | 切分、文档状态、索引构建、增量复用、知识库管理 |
 | `test_infra.py` | 24 | 配置、数据模型、ID、SQLite 迁移、运行记录 |
 | `test_workflow.py` | 23 | 图编排、反思重试、失败归因 |
 | `test_serving.py` | 17 | HTTP API 与 MCP 工具契约 |
 | `test_evaluation.py` | 10 | 评测器与指标 |
-| `test_demo.py` | 6 | 演示数据一致性、seed 幂等、全用例回归 |
+| `test_demo.py` | 7 | 演示数据一致性、seed 幂等、全用例回归、库外型号拒答 |
 
 ### `packages/agent/tests`（171 项，170 通过 + 1 跳过，覆盖率 69%）
 
@@ -105,7 +105,7 @@ answer_matches(actual, expected)  # 事实多重集相等 + 每行有引用
 ## 5. 覆盖率与基线
 
 ```powershell
-# RAG：385 项，覆盖率 92%
+# RAG：389 项，覆盖率 92%
 uv run pytest packages/rag/tests -q --cov=packages/rag/src/evidence_reflective_rag --cov-report=term
 
 # Agent：170 通过 / 1 跳过，覆盖率 69%

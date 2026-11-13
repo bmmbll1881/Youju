@@ -44,7 +44,7 @@ uv run python -m demo.run_demo
 uv run python -m demo.seed_demo --data-dir demo/data
 uv run python -m demo.run_demo --data-dir demo/data
 
-# 测试（385 项，覆盖率 91%）
+# 测试（385 项，覆盖率 92%）
 uv run pytest -q
 uv run pytest -q --cov=src/evidence_reflective_rag --cov-report=term
 ```
@@ -53,6 +53,10 @@ uv run pytest -q --cov=src/evidence_reflective_rag --cov-report=term
 `--rebuild` 只重建索引，不删文档与记录。
 
 ## HTTP API
+
+这是**独立调试入口**：单独运行引擎、查 Run / Trace 时使用。产品主链路不启动这个 app，
+问答服务的 HTTP 入口在 `packages/agent`；跨组件的链路划分见
+[系统设计 §1.1、§11](../../docs/design/architecture.md#11-可选与调试入口不属主链路)。
 
 ```powershell
 $env:RAG_DATA_DIR = (Resolve-Path "demo/data").Path
@@ -70,7 +74,7 @@ uv run python -m uvicorn evidence_reflective_rag.main:app --host 127.0.0.1 --por
 
 ```powershell
 $env:RAG_DATA_DIR = (Resolve-Path "demo/data").Path
-$env:RAG_KB_ALIASES = "financial_report=财务报告,contract=合同条款"
+$env:RAG_KB_ALIASES = "financial_report=财务报告,contract=合同条款,quarterly=季度经营数据,products=产品线数据"
 $env:RAG_DEFAULT_KB = "financial_report"
 uv run python -m evidence_reflective_rag.mcp_server
 ```

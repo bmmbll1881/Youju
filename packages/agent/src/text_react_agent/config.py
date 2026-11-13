@@ -7,6 +7,12 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from text_react_agent.defaults import (
+    DEFAULT_ALLOWED_SUFFIXES,
+    DEFAULT_KB,
+    DEFAULT_KB_ALIASES,
+)
+
 # 加载 .env 文件中的环境变量
 load_dotenv()
 
@@ -186,17 +192,20 @@ def _workspace() -> Path:
 
 
 def _suffixes() -> frozenset[str]:
-    """获取允许的文件后缀集合。
+    """获取文件工具（read_file / write_file）允许读写的后缀集合。
+
+    这是 workspace 沙箱内的读写白名单，**不是**知识库导入格式；后者由 RAG 侧的
+    ``SUPPORTED_DOC_SUFFIXES`` 单独定义，包含 PDF / DOCX / HTML 等二进制或标记格式。
+    默认值来自 ``defaults.DEFAULT_ALLOWED_SUFFIXES``，约定它是导入格式的子集，
+    由测试钉住，避免两份白名单各自演变。
+
     从 ALLOWED_SUFFIXES 环境变量解析，用逗号分隔。
     返回：
         不可变的文件后缀集合（如 {'.txt', '.md', '.py'}）
     异常：
         ValueError: 当没有有效后缀或后缀不以 '.' 开头时抛出
     """
-    raw = os.getenv(
-        "ALLOWED_SUFFIXES",
-        ".txt,.md,.py,.json,.yml,.yaml,.example",
-    )
+    raw = os.getenv("ALLOWED_SUFFIXES", DEFAULT_ALLOWED_SUFFIXES)
     values = frozenset(item.strip() for item in raw.split(",") if item.strip())
 
     if not values:
@@ -298,8 +307,8 @@ class Config:
             rag_mcp_data_dir=rag_mcp_data_dir,
             rag_mcp_startup_timeout=_float_env("RAG_MCP_STARTUP_TIMEOUT", 15.0, positive=True),
             rag_mcp_tool_timeout=_float_env("RAG_MCP_TOOL_TIMEOUT", 60.0, positive=True),
-            rag_mcp_default_kb=(os.getenv("RAG_MCP_DEFAULT_KB") or "financial_report").strip(),
-            rag_mcp_kb_aliases=(os.getenv("RAG_MCP_KB_ALIASES") or "").strip(),
+            rag_mcp_default_kb=(os.getenv("RAG_MCP_DEFAULT_KB") or DEFAULT_KB).strip(),
+            rag_mcp_kb_aliases=(os.getenv("RAG_MCP_KB_ALIASES") or DEFAULT_KB_ALIASES).strip(),
             rag_mcp_max_concurrency=_int_env("RAG_MCP_MAX_CONCURRENCY", 2, positive=True),
         )
 

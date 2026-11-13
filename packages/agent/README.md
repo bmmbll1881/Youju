@@ -3,6 +3,10 @@
 ReAct 主循环 + 工具白名单 + 会话预算。它把知识库引擎当成一个 MCP 工具使用，
 并在非 `success` 状态下由**代码**注入 `[系统约束]`，禁止用常识补齐证据缺口。
 
+工具注册表除 `knowledge_search` 外还有 `read_file` / `write_file`：它们是 workspace 沙箱内的
+可选文件能力，处理用户临时材料，读到的内容**不得当作知识库证据**，也不计入 48 条主评测。
+主价值链路只走 `knowledge_search`（见 [当前设计约束 C20](../../docs/design/constraints.md)）。
+
 源码采用 uv 风格的 src 布局（`src/text_react_agent/`），与 `packages/rag` 一致：包内模块统一用
 `from text_react_agent.xxx import ...` 引用；`demo/` / `evaluation/` / `tests/` 位于包根，
 由 `pyproject.toml` 的 `pythonpath = ["src", "."]` 解析。
@@ -48,7 +52,7 @@ uv run python -m demo.run_demo
 uv run python -m demo.run_integrated_demo
 uv run python -m demo.run_integrated_demo --offline   # 只跑链路自检
 
-# 测试（167 通过 / 1 跳过；覆盖率 69%）
+# 测试（170 通过 / 1 跳过；覆盖率 69%）
 uv run pytest -q
 $env:RAG_INTEGRATION='1'; uv run pytest -q -k real_mcp   # 真实 MCP 子进程集成
 uv run pytest --cov=src/text_react_agent --cov-report=term-missing

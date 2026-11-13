@@ -6,7 +6,7 @@
 
 | # | 当前做法 | 代价 |
 |---|---|---|
-| C01 | 问答服务与知识库引擎是两个进程，通过 stdio MCP 通信；Agent 侧只挂 `knowledge_search` 一个工具 | 每进程只能起一个 MCP 子进程，`--workers` 必须为 1；换来引擎崩溃不带崩服务，拒答约束集中在一个返回契约上 |
+| C01 | 问答服务与知识库引擎是两个进程，通过 stdio MCP 通信；Agent 侧只挂 `knowledge_search` 一个工具 | 每进程只能起一个 MCP 子进程，`--workers` 必须为 1；换来引擎崩溃不带崩服务，拒答约束集中在一个返回契约上。折叠是有损的，见 C19 |
 | C02 | 单仓库、单 venv、单 lock，路径按仓库结构推导 | 包间耦合度上升；换来一条命令起服务 |
 | C03 | 对外 `status` 单独枚举（success / clarify / abstain / verification_failed / error），只有 `success` 携带 `answer` 与 `citations` | 多一层映射；内部路由变化不会悄悄改变对外语义 |
 | C04 | 契约字段落在 `Run` / `FailureReport` 模型上，从模型序列化得到 | 一次 schema 变更换来契约与存储不漂移 |
@@ -34,8 +34,18 @@
 | C16 | 时间相关的原因里保留问句原写法（同时给归一 token 与原短语） | 原因文本变长，指标里需把数字归一成 `#` |
 | C17 | 演示与文档按实测结果写，`success` 不代表肯定 | 演示不那么「整齐好看」，但不会被实测打脸 |
 
+## 组件边界
+
+| # | 当前做法 | 代价 |
+|---|---|---|
+| C18 | 问答走 2 进程 MCP；管理命令（`ingest` / `kb` / `reindex` / `eval` / `doctor`）由 CLI 单进程直连引擎 | 两条链路共享同一 SQLite 单写者，写入不能并发；换来管理操作无需模型决策与进程隔离 |
+| C19 | Agent 只挂 `knowledge_search`，其余 4 个 MCP 工具留给调试与评测；整条确定性引擎折叠成一个工具 | 折叠有损：`failure_type` + `detail` 折成 `reason` 后由提示词转述，Agent 无法表达「只检索不生成」等意图；换来模型不会选错工具、拒答约束可集中施加 |
+| C20 | `read_file` / `write_file` 是 workspace 沙箱内的通用文件工具；其后缀是导入格式的子集，读到的内容不得当作知识库证据 | 这批能力不在 48 条主评测内，也不属于产品主价值链路；换来 Agent 能处理临时材料，且不会冲掉「答案每行可回查」 |
+| C21 | 配置默认值集中在 `defaults.py`，`.env.example` 与其保持一致 | 模板仍是独立文本，需靠测试断言钉住，不能靠 import 复用 |
+
 ## 验证
 
 - 上述约束在 `packages/rag/tests` 与 `packages/agent/tests` 里有对应断言；
+- `defaults.py` 与 `.env.example` 的一致性、文件工具后缀 ⊆ 导入格式，均有专门回归测试；
 - 质量基线与判分口径见 [testing.md](../testing.md)，答案格式规则见
   [answer-contract.md](answer-contract.md)。

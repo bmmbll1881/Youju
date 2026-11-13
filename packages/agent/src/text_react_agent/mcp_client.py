@@ -17,7 +17,8 @@ from typing import Any, Self
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import get_default_environment, stdio_client
 
-#: 必须在 RAG 服务端存在的工具，缺失说明版本不匹配
+#: 握手时只校验主链路依赖的工具，缺失说明版本不匹配。
+#: 其余 4 个 MCP 工具是调试入口，不进入 ReAct 决策，也不列为必需（见 constraints C19）。
 REQUIRED_TOOLS = ("knowledge_search",)
 
 

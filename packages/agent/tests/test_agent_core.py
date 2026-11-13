@@ -993,3 +993,17 @@ def test_env_example_template_is_readable_by_file_tools(tmp_path, monkeypatch):
     monkeypatch.setattr(tools, "WORK_SPACE", workspace)
     (workspace / "sample.env.example").write_text("KEY=", encoding="utf-8")
     assert tools.safe_path("sample.env.example") == workspace / "sample.env.example"
+
+
+def test_file_tool_suffixes_are_subset_of_ingest_formats():
+    """文件工具默认后缀必须是导入格式的子集，钉住两份白名单的关系。"""
+    from evidence_reflective_rag.documents import SUPPORTED_DOC_SUFFIXES
+
+    from text_react_agent.defaults import DEFAULT_ALLOWED_SUFFIXES
+
+    allowed = frozenset(DEFAULT_ALLOWED_SUFFIXES.split(","))
+    assert allowed <= SUPPORTED_DOC_SUFFIXES, (
+        f"文件工具后缀超出导入白名单：{sorted(allowed - SUPPORTED_DOC_SUFFIXES)}"
+    )
+    # 反向不成立：二进制 / 标记格式只导入，不交给文件工具读写。
+    assert {".pdf", ".docx", ".html"} <= SUPPORTED_DOC_SUFFIXES - allowed

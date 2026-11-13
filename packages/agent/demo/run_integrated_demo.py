@@ -32,6 +32,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from text_react_agent.defaults import DEFAULT_KB, DEFAULT_KB_ALIASES
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 # 单仓库工作区里知识库引擎位于同级 packages/rag。
 DEFAULT_RAG_ROOT = PROJECT_ROOT.parent / "rag"
@@ -42,8 +44,8 @@ RAG_ROOT = Path(os.environ.get("RAG_MCP_PROJECT") or DEFAULT_RAG_ROOT)
 # sys.executable、packages/rag、<根>/data/rag），路径不依赖具体机器。
 os.environ.setdefault("RAG_MCP_ENABLED", "true")
 os.environ.setdefault("RAG_MCP_PROJECT", str(RAG_ROOT))
-os.environ.setdefault("RAG_MCP_DEFAULT_KB", "financial_report")
-os.environ.setdefault("RAG_MCP_KB_ALIASES", "financial_report=财务报告,contract=合同条款")
+os.environ.setdefault("RAG_MCP_DEFAULT_KB", DEFAULT_KB)
+os.environ.setdefault("RAG_MCP_KB_ALIASES", DEFAULT_KB_ALIASES)
 
 from demo.memory_budget import MemoryBudget
 from text_react_agent import config, knowledge_backend, tools

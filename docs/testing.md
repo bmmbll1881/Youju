@@ -4,7 +4,7 @@
 
 测试按**域**组织，文件名即边界，一个文件对应一类能力。
 
-### `packages/rag/tests`（385 项，覆盖率 91%）
+### `packages/rag/tests`（385 项，覆盖率 92%）
 
 | 文件 | 项数 | 覆盖什么 |
 |---|---|---|
@@ -18,15 +18,15 @@
 | `test_evaluation.py` | 10 | 评测器与指标 |
 | `test_demo.py` | 6 | 演示数据一致性、seed 幂等、全用例回归 |
 
-### `packages/agent/tests`（168 项，167 通过 + 1 跳过，覆盖率 69%）
+### `packages/agent/tests`（171 项，170 通过 + 1 跳过，覆盖率 69%）
 
 | 文件 | 项数 | 覆盖什么 |
 |---|---|---|
-| `test_agent_core.py` | 74 | ReAct 循环、协议解析、工具分派、多轮、上下文压缩 |
+| `test_agent_core.py` | 75 | ReAct 循环、协议解析、工具分派、多轮、上下文压缩 |
 | `test_serving.py` | 35 | MCP 桥接、指标、事件日志、OpenAI 兼容层、配置 |
 | `test_usage.py` | 16 | token 计量与成本估算 |
 | `test_evaluation.py` | 14 | 评测任务执行与报告 |
-| `test_cli.py` | 13 | 知识库 CLI 与嵌入参数解析 |
+| `test_cli.py` | 15 | 知识库 CLI、嵌入参数解析、配置默认值一致性 |
 | `test_budget.py` | 6 | 会话预算与锁（Redis 路径，用 FakeRedis） |
 | `test_memory_budget.py` | 5 | 内存后端 |
 | `test_sqlite_budget.py` | 5 | SQLite 后端（跨实例持久化） |
@@ -105,10 +105,10 @@ answer_matches(actual, expected)  # 事实多重集相等 + 每行有引用
 ## 5. 覆盖率与基线
 
 ```powershell
-# RAG：385 项，覆盖率 91%
+# RAG：385 项，覆盖率 92%
 uv run pytest packages/rag/tests -q --cov=packages/rag/src/evidence_reflective_rag --cov-report=term
 
-# Agent：167 通过 / 1 跳过，覆盖率 69%
+# Agent：170 通过 / 1 跳过，覆盖率 69%
 cd packages/agent
 uv run pytest tests -q --cov=src/text_react_agent --cov-report=term-missing
 ```

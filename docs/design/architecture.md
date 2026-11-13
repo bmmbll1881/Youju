@@ -25,6 +25,22 @@
 Agent 与 RAG 之间只暴露 **一个** 稳定工具 `knowledge_search`。工具多了会让模型在选工具上出错，
 也会让"证据不足必须拒答"的约束难以集中施加。
 
+### 1.1 两条链路，别混为一谈
+
+| 链路 | 入口 | 进程模型 | 跨边界方式 |
+|---|---|---|---|
+| 问答 | `serve` / `ask`、`/invoke`、`/stream`、`/v1`、Web UI | **2 进程**：Agent → stdio MCP → 知识库引擎 | 只调 `knowledge_search`，返回稳定契约 |
+| 管理 | `ingest` / `kb` / `reindex` / `eval` / `doctor` | **1 进程**：CLI 直接 import 引擎的 `Container` / `Settings` | 无 MCP、无模型，操作同一个 `data/rag/` |
+
+管理命令直连不是"绕过 MCP 的例外"：导入、重建索引、自检都不需要模型决策，也不需要进程隔离，
+直连更简单。代价是两条链路共享同一个 SQLite 单写者，管理写入期间不要并发跑问答写入。
+
+Agent 按「工具」粒度决策（模型选一个工具 → 一次 observation），引擎按「节点 / 执行路径」粒度
+决策（7 节点状态机、4 条确定性路径）。把整条引擎压成一个工具是**有损折叠**：
+内部的 `failure_type` + `detail` 只能折成契约里的 `reason` 再靠提示词转述，
+Agent 也无法表达「只检索不生成」这类 `rag_retrieve` 级意图——尽管引擎本身支持。
+这是刻意取舍（见 [constraints.md](constraints.md) C01），不是待补的功能缺口。
+
 ## 2. RAG 流水线（LangGraph 状态机）
 
 ```text
@@ -175,17 +191,34 @@ query ─┬─ Dense（余弦，字符 n-gram / 真实 embedding）─┐
 | 表结构演进 | `CREATE TABLE IF NOT EXISTS` 不会给已有表加列，故有 `_apply_migrations` 幂等补列 |
 | 删除知识库 | 外键级联删记录 + 清 manifest 条目，否则 eval 还会去找已删的库 |
 
+### 7.1 三处运行时目录
+
+| 目录 | 归属 | 内容 | 入库 |
+|---|---|---|---|
+| `<data_dir>/`（默认 `data/rag/`） | 知识库引擎，问答与管理两条链路共享 | `evidence_reflective_rag.sqlite3`（库 / 文档 / 片段 / 索引版本 / run / trace）、`objects/<sha256>`、`runtime_manifest.json` | 否 |
+| `data/agent_sessions.sqlite3` | 问答服务，仅 `SESSION_BACKEND=sqlite` | 会话历史与步数预算 | 否 |
+| `workspace/` | 问答服务的文件工具沙箱 | `read_file` / `write_file` 可读写的文件 | 否 |
+
+三者职责不重叠：知识库是**可检索的证据源**，会话库是**运行状态**，workspace 是**临时材料**。
+`ALLOWED_SUFFIXES` 只约束 workspace 内的读写，不决定哪些文件能进知识库；
+workspace 里的文件也不会自动被检索。
+
 ## 8. 对外接口
 
 ### 8.1 MCP 工具（`packages/rag/src/evidence_reflective_rag/mcp_server.py`）
 
-| 工具 | 用途 |
-|---|---|
-| `knowledge_search` | 面向 Agent 的主工具：按别名/名称/ID 作答，返回稳定契约 |
-| `rag_health` | 数据目录与各知识库就绪状态 |
-| `rag_query` | 低级问答，需显式 `knowledge_base_id` |
-| `rag_retrieve` | 只检索不生成，用于调试与评测 |
-| `rag_run_detail` | 完整 Run、Trace 与失败报告 |
+| 工具 | 用途 | 是否进入 ReAct 决策 |
+|---|---|---|
+| `knowledge_search` | 面向 Agent 的主工具：按别名/名称/ID 作答，返回稳定契约 | **是，唯一挂载** |
+| `rag_health` | 数据目录与各知识库就绪状态 | 否，`doctor` 自检用 |
+| `rag_query` | 低级问答，需显式 `knowledge_base_id` | 否，排障用 |
+| `rag_retrieve` | 只检索不生成 | 否，调试与评测用 |
+| `rag_run_detail` | 完整 Run、Trace 与失败报告 | 否，失败归因用 |
+
+Agent 侧的 `REQUIRED_TOOLS` 只校验 `knowledge_search` 存在。其余 4 个是调试类入口，
+不注册进工具注册表，模型看不到也不会选；它们只在集成 demo、离线评测与排障时被直接调用。
+不把它们挂给 Agent 是 C01 的一部分：工具一多，模型会在选工具上出错，
+"证据不足必须拒答"也无法集中在一个返回契约上。
 
 `knowledge_search` 返回契约（只有 `success` 带 `answer` 与 `citations`）：
 
@@ -244,3 +277,20 @@ EvidenceDecision.reason（含问句原写法的时间短语）
 5. `dense_score` 是真实余弦，`fused_score` 才是 RRF 分；
 6. 门控按 rank-1 判分，且阈值跟随**索引记录的**嵌入后端；
 7. 非 `success` 状态不携带 `answer`；Agent 侧遇到非 `success` 会注入代码级 `[系统约束]`。
+
+## 11. 可选与调试入口（不属主链路）
+
+以下能力确实存在于仓库，但**不计入产品主价值链路**，也不在 48 条端到端评测覆盖范围内。
+保留它们是为了单独调试与离线分析；理解产品能力时不要按这份清单算。
+
+| 入口 | 位置 | 用途 | 谁在调用 |
+|---|---|---|---|
+| 引擎独立 HTTP | `packages/rag/src/evidence_reflective_rag/main.py`（`/v1/query`、`/v1/runs/{id}`） | 单独运行引擎、查 Run / Trace | 仅包 README 与测试；主链路从不启动这个 app |
+| 调试类 MCP 工具 | `mcp_server.py` 的 4 个工具 | 健康检查、低级问答、只检索、失败归因 | 集成 demo 与排障，不进入 ReAct 注册表 |
+| 本地文件工具 | `packages/agent/src/text_react_agent/tools.py` 的 `read_file` / `write_file` | 处理 workspace 内临时材料 | ReAct 可选工具；读到的内容不得当作知识库证据 |
+| 离线评测脚本 | `packages/agent/evaluation/`、`packages/rag/evaluation/` | 压力 / 验收脚本、离线指标与报告 | 手动运行，不参与质量基线 |
+| 两套仓库根推导 | 两个包的 `config.py` | 各包按 `__file__` 独立推导路径 | 各包自身；不共享是因为两包可独立安装与分发 |
+
+**主评测入口只有一个**：`uv run react-agent eval`，用例来自
+`packages/rag/demo/cases.json`，48 条覆盖路由 / 答案 / 引用 / 拒答原因。
+`packages/*/evaluation/` 下的脚本是额外工具，不能用来代替这条基线。

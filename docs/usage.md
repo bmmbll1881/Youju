@@ -86,6 +86,12 @@ curl -X POST http://127.0.0.1:8000/v1/chat/completions -H "Content-Type: applica
 
 ## 4. 导入与管理知识库
 
+管理命令与问答走**不同的链路**：`serve` / `ask` 是两进程 + stdio MCP，
+而 `ingest` / `kb` / `reindex` / `eval` / `doctor` 由 CLI 在**单进程**内直接 import
+知识库引擎的 `Container` / `Settings`，操作同一个 `data/rag/` 目录。管理操作不经过模型、
+不需要进程隔离，直连更简单；代价是它与 MCP 子进程共享同一个 SQLite，
+执行期间不要并发跑问答写入（详见 [系统设计](design/architecture.md#1-分层与进程边界)）。
+
 ```powershell
 uv run react-agent ingest .\my_docs\报告.md --kb financial_report   # 导入单文件到已有库
 uv run react-agent ingest .\my_docs --kb contract                   # 导入整个目录
@@ -168,7 +174,8 @@ uv run react-agent doctor               # 3) 确认配置与活跃索引一致
 | `RAG_MCP_TOOL_TIMEOUT` | 代码 `60`，模板 `180` | 单次 MCP 工具调用超时 |
 | `RAG_MCP_DEFAULT_KB` / `RAG_MCP_KB_ALIASES` | `financial_report` / 四个演示库 | 别名解析 |
 | `RAG_MCP_MAX_CONCURRENCY` | `2` | RAG 侧 SQLite 单锁，调高只排队不提吞吐 |
-| `WORKSPACE` | `<仓库根>/workspace` | 文件工具白名单目录 |
+| `WORKSPACE` | `<仓库根>/workspace` | 文件工具 `read_file` / `write_file` 的沙箱目录 |
+| `ALLOWED_SUFFIXES` | `.txt,.md,.py,.json,.yml,.yaml,.example` | 只约束文件工具的读写；**不是**导入格式。它是 [§4](#4-导入与管理知识库) 导入后缀的子集，PDF / DOCX / HTML 可导入但不由此工具读写 |
 | `TOOL_TIMEOUT` | `30` | 本地文件工具超时 |
 | `LLM_PRICE_PROMPT_PER_MTOK` / `COMPLETION` | `2.0` / `8.0` | 成本估算单价（元/百万 tokens），随官方调价更新 |
 

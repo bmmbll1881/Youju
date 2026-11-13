@@ -257,3 +257,41 @@ def test_embedding_section_without_index_says_not_built(tmp_path, monkeypatch, c
 
     output = _collect(capsys)
     assert "尚未建立" in output
+
+
+def test_env_template_matches_code_defaults():
+    """模板与代码默认值必须一致：四个演示库别名 + 文件工具后缀，避免两端各写一份后漂移。"""
+    from pathlib import Path
+
+    from text_react_agent.defaults import (
+        DEFAULT_ALLOWED_SUFFIXES,
+        DEFAULT_KB,
+        DEFAULT_KB_ALIASES,
+    )
+
+    template = Path(__file__).resolve().parents[3] / ".env.example"
+    values = {}
+    for line in template.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        values[key.strip()] = value.strip()
+
+    assert values["RAG_MCP_KB_ALIASES"] == DEFAULT_KB_ALIASES
+    assert values["RAG_MCP_DEFAULT_KB"] == DEFAULT_KB
+    assert values["ALLOWED_SUFFIXES"] == DEFAULT_ALLOWED_SUFFIXES
+    assert len(DEFAULT_KB_ALIASES.split(",")) == 4
+
+
+def test_kb_aliases_work_without_env(monkeypatch):
+    """不配 .env、也不经 CLI bootstrap 时，四个演示库在 config 与 CLI 里都可见。"""
+    monkeypatch.delenv("RAG_MCP_KB_ALIASES", raising=False)
+    monkeypatch.delenv("RAG_MCP_DEFAULT_KB", raising=False)
+    monkeypatch.setenv("CHAT_URL", "https://example.test/chat")
+
+    cfg = config_module.Config.from_env()
+    assert cfg.rag_mcp_default_kb == "financial_report"
+    assert "quarterly=季度经营数据" in cfg.rag_mcp_kb_aliases
+    assert react_agent_cli._resolve_kb_name("quarterly") == "季度经营数据"
+    assert react_agent_cli._resolve_kb_name("products") == "产品线数据"

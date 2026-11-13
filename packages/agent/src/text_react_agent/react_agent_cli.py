@@ -24,12 +24,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from text_react_agent.defaults import DEFAULT_KB, DEFAULT_KB_ALIASES
+
 # Windows 控制台中文输出兜底；不支持时静默跳过。
 with contextlib.suppress(AttributeError, ValueError):
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
-
-#: 个人使用默认的知识库别名映射，与 .env.example 保持一致。
-_DEFAULT_KB_ALIASES = "financial_report=财务报告,contract=合同条款"
 
 
 def _supported_suffixes() -> frozenset[str]:
@@ -50,8 +49,8 @@ def _bootstrap_env() -> None:
     load_dotenv()
     os.environ.setdefault("SESSION_BACKEND", "memory")
     os.environ.setdefault("RAG_MCP_ENABLED", "true")
-    os.environ.setdefault("RAG_MCP_KB_ALIASES", _DEFAULT_KB_ALIASES)
-    os.environ.setdefault("RAG_MCP_DEFAULT_KB", "financial_report")
+    os.environ.setdefault("RAG_MCP_KB_ALIASES", DEFAULT_KB_ALIASES)
+    os.environ.setdefault("RAG_MCP_DEFAULT_KB", DEFAULT_KB)
 
 
 def _resolve_kb_name(kb_arg: str | None) -> str:
@@ -60,11 +59,12 @@ def _resolve_kb_name(kb_arg: str | None) -> str:
     别名来自 ``RAG_MCP_KB_ALIASES``（格式 ``alias=名称,...``）；未命中则原样使用。
     """
     aliases: dict[str, str] = {}
-    for entry in os.environ.get("RAG_MCP_KB_ALIASES", "").split(","):
+    raw = os.environ.get("RAG_MCP_KB_ALIASES") or DEFAULT_KB_ALIASES
+    for entry in raw.split(","):
         key, separator, value = entry.strip().partition("=")
         if separator and key.strip() and value.strip():
             aliases[key.strip()] = value.strip()
-    reference = (kb_arg or os.environ.get("RAG_MCP_DEFAULT_KB") or "financial_report").strip()
+    reference = (kb_arg or os.environ.get("RAG_MCP_DEFAULT_KB") or DEFAULT_KB).strip()
     return aliases.get(reference, reference)
 
 

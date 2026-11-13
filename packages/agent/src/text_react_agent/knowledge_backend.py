@@ -58,7 +58,11 @@ class McpKnowledgeBackend:
 
     @property
     def client(self) -> RagMcpClient:
-        """底层客户端，供 demo 直接调用调试工具（rag_run_detail 等）。"""
+        """底层客户端，供集成 demo 与排障直接调用调试类 MCP 工具。
+
+        主链路只走 ``search()``；这里能拿到的 ``rag_health`` / ``rag_query`` /
+        ``rag_retrieve`` / ``rag_run_detail`` 不进入 ReAct 工具注册表，模型看不到也不会选。
+        """
         return self._client
 
     async def search(

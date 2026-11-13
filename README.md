@@ -68,8 +68,8 @@ uv run react-agent ask "合同是否约定违约金比例？" --session-id cli-1
 | 项目 | 状态 |
 |---|---|
 | 端到端评测 | **48/48**（语义嵌入与确定性嵌入各跑一遍） |
-| 知识库引擎测试 | 385 项通过，覆盖率 91% |
-| 问答服务测试 | 167 通过 / 1 跳过（真实 MCP 子进程集成需 `RAG_INTEGRATION=1`） |
+| 知识库引擎测试 | 385 项通过，覆盖率 92% |
+| 问答服务测试 | 170 通过 / 1 跳过（真实 MCP 子进程集成需 `RAG_INTEGRATION=1`） |
 | 静态检查 | `ruff check` + `ruff format --check` 全绿 |
 | 部署形态 | 单进程、无鉴权，定位个人 / 小团队本地部署 |
 
@@ -119,8 +119,16 @@ traceable-kb-qa/
 
 两个包同为 uv 风格的 src 布局：`packages/*/src/<包名>/` 放源码，`demo/` / `evaluation/` /
 `tests/` 放在包根，由 `pyproject.toml` 的 `pythonpath = ["src", "."]` 解析。
+这三类是开发资产：`demo/` 提供演示语料与联调脚本，`evaluation/` 是手动运行的离线 / 压力评测脚本，
+`tests/` 是单测；产品主评测入口只有 `react-agent eval`。
 
-运行时数据（`data/`）与文件工具工作区（`workspace/`）在本地生成，不入库。
+引擎另有一个独立 HTTP app 与 4 个调试类 MCP 工具，ReAct 还有 `read_file` / `write_file`
+两个可选文件工具，它们都不在主问答链路上（见
+[系统设计 §11](docs/design/architecture.md#11-可选与调试入口不属主链路)）。
+
+运行时目录有三处，都在本地生成、不入库：`data/rag/`（知识库与原始文件对象，问答与管理
+两条链路共享）、`data/agent_sessions.sqlite3`（仅 sqlite 会话后端）、`workspace/`（文件工具
+沙箱）。三者职责不重叠：证据源 / 运行状态 / 临时材料。
 
 ## 文档
 

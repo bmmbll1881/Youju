@@ -34,10 +34,10 @@ $env:OLLAMA_MODELS = "E:\Models"; ollama serve
 ```powershell
 uv run react-agent serve
 #   -> http://127.0.0.1:8000   健康检查 GET /health
-#   -> http://127.0.0.1:8000/ui  内置聊天页
+#   -> http://127.0.0.1:8000/     单页界面（提问 + 引用展开）
 ```
 
-首跑会自动 seed 四个演示知识库（财务报告 / 合同条款 / 季度经营数据 / 产品线数据）。
+首跑会自动 seed 两个演示知识库（财务报告 / 合同条款）。
 
 ```powershell
 # 一次性问答
@@ -66,24 +66,19 @@ uv run react-agent ask "合同是否约定违约金比例？" --session-id cli-1
 
 生产环境建议 `EMIT_THOUGHT=false`，避免把模型内心独白下发到前端。
 
-### 3.2 OpenAI 兼容接口
+### 3.2 单页界面
 
-可接 Open WebUI / Chatbox / NextChat 等任意 OpenAI 客户端。**默认不校验 API Key**（保持本地零配置可用）；
-配置 `AUTH_API_KEY` 后，所有业务端点要求 `X-API-Key` 或 `Authorization: Bearer`，详见 [§12](#12-安全与可靠性配置企业级治理新增)。
+`serve` 启动后直接打开 <http://127.0.0.1:8000/>：首屏就是一个提问框，不是演示截图。
+页面与后端同源，通过 `POST /stream` 消费 §3.1 的 SSE 事件。
 
-```powershell
-curl http://127.0.0.1:8000/v1/models
+- 答案里的 `[S1]` 渲染成可点击的引用标记，点开显示该引用的片段预览、chunk_id 与相似度
+  （数据来自 `tool_output` 事件里的 `evidence` 字段）；
+- 底部一行轨迹：步数、引用条数、token 与成本（来自 `usage_summary`）；
+- **页面本身免鉴权**（不含业务数据）；配置 `AUTH_API_KEY` 后提问需带 key，
+  详见 [§12](#12-安全与可靠性配置企业级治理新增)；
+- 无 JS 时页面仍可完整阅读——所有示例均为真实运行数据，不是示意截图。
 
-curl -X POST http://127.0.0.1:8000/v1/chat/completions -H "Content-Type: application/json" `
-  -d '{"model":"deepseek-chat","messages":[{"role":"user","content":"合同是否约定违约金比例？"}]}'
-```
-
-约定：
-
-- 会话 id 取请求体 `user`，其次 `X-Session-Id` 头；都没有则视为新会话（`oa-` 前缀）。
-- 推理过程以 `reasoning_content` 流式下发（前端渲染为"思考中"）。
-- RAG 元信息放在自定义字段 `react_agent`（`citations` / `run_id` / `status`），兼容前端会忽略。
-- `usage` 为标准 OpenAI 形状；流式结束的 chunk 也带 usage。
+界面源码在 `packages/agent/src/text_react_agent/web/index.html`（单文件，无构建步骤）。
 
 ## 4. 导入与管理知识库
 
@@ -171,7 +166,7 @@ uv run react-agent doctor               # 3) 确认配置与活跃索引一致
 | `RAG_MCP_PYTHON` / `RAG_MCP_PROJECT` / `RAG_MCP_DATA_DIR` | 自动推导 | 仅对接外部 RAG 时覆盖 |
 | `RAG_MCP_STARTUP_TIMEOUT` | `60` | MCP 子进程启动等待（Ollama 首次加载慢） |
 | `RAG_MCP_TOOL_TIMEOUT` | 代码 `60`，模板 `180` | 单次 MCP 工具调用超时 |
-| `RAG_MCP_DEFAULT_KB` / `RAG_MCP_KB_ALIASES` | `financial_report` / 四个演示库 | 别名解析 |
+| `RAG_MCP_DEFAULT_KB` / `RAG_MCP_KB_ALIASES` | `financial_report` / 两个演示库 | 别名解析 |
 | `RAG_MCP_MAX_CONCURRENCY` | `2` | RAG 侧 SQLite 单锁，调高只排队不提吞吐 |
 | `WORKSPACE` | `<仓库根>/workspace` | 文件工具 `read_file` / `write_file` 的沙箱目录 |
 | `ALLOWED_SUFFIXES` | `.txt,.md,.py,.json,.yml,.yaml,.example` | 只约束文件工具的读写；**不是**导入格式。它是 [§4](#4-导入与管理知识库) 导入后缀的子集，PDF / DOCX / HTML 可导入但不由此工具读写 |
@@ -338,7 +333,7 @@ SESSION_BACKEND=sqlite
 
 | 配置 | 默认 | 说明 |
 |---|---|---|
-| `AUTH_API_KEY` | 空（不鉴权） | 非空时所有业务端点（含 `/v1/*`、`/ui`、`/metrics`）要求 `X-API-Key` 或 `Authorization: Bearer`；用常量时间比较；`/health` 保持免鉴权便于探活 |
+| `AUTH_API_KEY` | 空（不鉴权） | 非空时所有业务端点（`/invoke`、`/stream`、`/metrics`）要求 `X-API-Key` 或 `Authorization: Bearer`；用常量时间比较；`/health` 与单页界面 `/` 保持免鉴权便于探活 |
 | `RATE_LIMIT_ENABLED` / `RATE_LIMIT_PER_MINUTE` | `false` / `60` | 令牌桶限流，按会话/IP 分桶，空桶惰性清理 |
 | `MAX_BODY_BYTES` | `1048576` | 请求体上限（读 `Content-Length` + 流式累计），超限 413 |
 | `CORS_ALLOW_ORIGINS` | 空（不挂载 CORS） | 逗号分隔白名单；禁止 `*` 与 credentials 同用 |

@@ -1,4 +1,7 @@
-# traceable-kb-qa · 可溯源知识库问答
+# 有据 · 可溯源知识库问答
+
+> **有据（Youju）** 是本系统的产品名，取"言之有据"：有依据才答，没依据就说没有。
+> 单页界面随服务启动，见[快速开始](#快速开始)。
 
 把企业内部文档（财务报告、合同条款、产品线数据）变成**可问答、可核验**的本地知识库。
 答案只采用带 `[S1]` 引用、能回查原文的整句；差值与百分比由确定性执行器从引用片段重算得出；
@@ -148,7 +151,7 @@ traceable-kb-qa/
 ├── LICENSE
 └── packages/
     ├── agent/                          # 问答服务
-    │   ├── src/text_react_agent/       # ReAct 主循环、HTTP/SSE/CLI/Web UI
+    │   ├── src/text_react_agent/       # ReAct 主循环、HTTP/SSE/CLI/单页界面（web/）
     │   └── demo/ evaluation/ tests/
     └── rag/                            # 知识库引擎
         ├── src/evidence_reflective_rag/  # 检索、门控、确定性推理、校验

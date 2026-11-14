@@ -48,3 +48,7 @@ exclude = [".venv", ".pytest_cache", "workspace"]
 
 [tool.ruff.lint]
 ignore = ["BLE001"]
+
+[tool.setuptools.package-data]
+# 单页界面随包分发：不打包的话容器镜像里 / 会 500。
+"text_react_agent" = ["web/*.html", "web/*.svg"]

@@ -21,11 +21,18 @@ import re
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    StreamingResponse,
+)
 from pydantic import BaseModel, Field
 
 from text_react_agent import knowledge_backend, security
@@ -99,7 +106,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         reset_redis_clients()
 
 
-app = FastAPI(title="可溯源知识库问答 · 问答服务", lifespan=lifespan)
+#: 单页界面的资源目录（随包分发，见 pyproject 的 package-data）。
+_WEB_DIR = Path(__file__).parent / "web"
+
+app = FastAPI(title="有据 · 可溯源知识库问答", lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -162,6 +172,24 @@ def _error_kind(status: int, detail: str) -> str:
     """从分类结果里提炼一个稳定的错误种类，便于在 /metrics 里聚合。"""
     text = re.split(r"[（(：:]", detail, maxsplit=1)[0].strip()
     return f"{status}:{text[:24]}" if text else f"{status}:unknown"
+
+
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+async def index() -> HTMLResponse:
+    """单页界面：提问 + 引用展开。页面不携带业务数据，故不挂鉴权。"""
+    return HTMLResponse((_WEB_DIR / "index.html").read_text(encoding="utf-8"))
+
+
+@app.get("/ui", include_in_schema=False)
+async def ui() -> RedirectResponse:
+    """兼容旧入口：``/ui`` 跳到 ``/``。"""
+    return RedirectResponse("/", status_code=307)
+
+
+@app.get("/og.svg", include_in_schema=False)
+async def og_image() -> FileResponse:
+    """分享卡片图（排版型，无摄影素材）。"""
+    return FileResponse(_WEB_DIR / "og.svg", media_type="image/svg+xml")
 
 
 @app.get("/health")

@@ -25,14 +25,34 @@ import sys
 from pathlib import Path
 
 from text_react_agent.defaults import DEFAULT_KB, DEFAULT_KB_ALIASES
+from text_react_agent.errors import KnowledgeBaseUnavailable
 
 # Windows 控制台中文输出兜底；不支持时静默跳过。
 with contextlib.suppress(AttributeError, ValueError):
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
 
 
+def _require_knowledge_engine(component: str) -> None:
+    """校验知识库引擎是否在场，缺失时给出可操作的提示。
+
+    知识点：``text-react-agent`` 对 ``evidence-reflective-rag`` 是**运行期硬依赖**
+    （serve 要拉起 ``evidence_reflective_rag.mcp_server`` 子进程，ingest/eval 还要
+    进程内驱动它的容器），但它俩是同一 workspace 的两个独立包，pip 的依赖声明里
+    没有这一条。所以必须在用到的地方显式检查，否则用户只会看到一句
+    ``No module named 'evidence_reflective_rag'``，不知道要装什么。
+    """
+    try:
+        __import__("evidence_reflective_rag")
+    except ImportError as error:  # pragma: no cover - 只在缺包的环境触发
+        raise KnowledgeBaseUnavailable(
+            f"{component} 需要知识库引擎 evidence-reflective-rag，但当前环境没有安装；"
+            "同仓库部署请执行 `uv sync`，独立部署请一并安装该包"
+        ) from error
+
+
 def _supported_suffixes() -> frozenset[str]:
     """导入后缀以知识库引擎为准，避免 CLI 收集层与引擎校验层各写一份后漂移。"""
+    _require_knowledge_engine("ingest")
     from evidence_reflective_rag.documents import SUPPORTED_DOC_SUFFIXES
 
     return SUPPORTED_DOC_SUFFIXES
@@ -77,6 +97,7 @@ def _open_rag_container(data_dir: Path):
     **不要**在这里手写 ``Settings(embedding_provider=os.getenv(...))``：那会和 serve
     用两套配置，导入的文档可能落到不同的向量空间（例如确定性 384 维 vs 语义 1024 维）。
     """
+    _require_knowledge_engine("ingest / eval")
     from evidence_reflective_rag.config import Settings
     from evidence_reflective_rag.container import Container
 
@@ -649,6 +670,17 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             line(True, f"import {module}")
         except ImportError as exc:
             line(False, f"import {module}", str(exc))
+    # 知识库引擎：不在 pyproject 的 dependencies 里（同 workspace 的另一个包），
+    # 但 serve 要拉起它的 MCP 子进程、ingest/eval 要进程内驱动它，属运行期硬依赖。
+    try:
+        __import__("evidence_reflective_rag")
+        line(True, "import evidence_reflective_rag（知识库引擎，serve 必需）")
+    except ImportError:
+        line(
+            False,
+            "import evidence_reflective_rag",
+            "未安装知识库引擎：同仓库部署执行 `uv sync`；独立部署需另装 evidence-reflective-rag",
+        )
 
     print("- LLM 配置")
     from text_react_agent import config as config_module

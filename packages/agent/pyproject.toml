@@ -8,6 +8,13 @@ name = "text-react-agent"
 version = "0.1.0"
 description = "可溯源知识库问答的问答服务：ReAct 主循环、HTTP/SSE/CLI/Web UI 与知识库工具编排"
 requires-python = ">=3.11"
+# 运行期还有一条**不在下面列表里**的依赖：evidence-reflective-rag（知识库引擎）。
+# 原因：两者是同一 uv workspace 下的两个独立包，serve 通过 MCP 子进程拉起它、
+# ingest/eval 进程内驱动它的容器，属运行期硬依赖；但它在 workspace 内由根
+# `uv sync` 一起安装，写进 dependencies 会让「独立安装 agent」时把自己也装成
+# 一个仓库依赖。折中做法：不声明，但由 `react-agent doctor` 与
+# `_require_knowledge_engine()` 在缺包时给出可操作提示。
+# 若将来确实要独立发布本包，把下面换成 optional-dependencies（extra: rag）。
 dependencies = [
     "python-dotenv==1.0.1",
     "redis==5.2.1",

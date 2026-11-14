@@ -20,19 +20,15 @@ _CITATION = re.compile(r"\[S\d+\]")
 def split_answer(answer: str | None) -> tuple[list[str], list[str]]:
     """把答案拆成（去掉引用后的事实列表, 引用列表）。
 
-    ``「毛利率为35%。 [S1]\\n研发费用为8万元。 [S2]」``
+    ``「毛利率为35%。 [S1]\n研发费用为8万元。 [S2]」``
     -> ``([「毛利率为35%。」, 「研发费用为8万元。」], ["S1", "S2"])``
+
+    知识点：复用 :func:`rows_of` 的同一套行解析，避免「拆事实」与「拆行引用」
+    各写一份正则后在边界（一行多引用、引用独占一行）上产生分歧。
     """
-    facts: list[str] = []
-    citations: list[str] = []
-    for line in (answer or "").splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        citations.extend(item.strip("[]") for item in _CITATION.findall(stripped))
-        fact = _CITATION.sub("", stripped).strip()
-        if fact:
-            facts.append(fact)
+    rows = rows_of(answer)
+    facts = [fact for fact, _ in rows]
+    citations = [citation for _, row_citations in rows for citation in row_citations]
     return facts, citations
 
 

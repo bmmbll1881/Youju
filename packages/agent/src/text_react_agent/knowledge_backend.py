@@ -97,48 +97,6 @@ class McpKnowledgeBackend:
         await self._client.close()
 
 
-class StubKnowledgeBackend:
-    """测试替身：按顺序返回预置结果，或抛出预置异常。
-
-    Args:
-        responses: 单个字典 / 字典列表 / 异常实例；列表按调用顺序消费，
-            用尽后重复最后一项
-        delay: 每次调用前的模拟耗时（秒），用于超时测试
-    """
-
-    def __init__(
-        self,
-        responses: dict[str, Any] | list[dict[str, Any] | Exception] | Exception,
-        *,
-        delay: float = 0.0,
-    ) -> None:
-        if isinstance(responses, (dict, Exception)):
-            responses = [responses]
-        self._responses = list(responses)
-        self._delay = delay
-        self.calls: list[tuple[str, str | None]] = []
-        self.closed = False
-
-    async def search(
-        self,
-        question: str,
-        knowledge_base: str | None = None,
-    ) -> dict[str, Any]:
-        """记录调用并返回预置结果。"""
-        self.calls.append((question, knowledge_base))
-        if self._delay:
-            await asyncio.sleep(self._delay)
-        index = min(len(self.calls) - 1, len(self._responses) - 1)
-        response = self._responses[index]
-        if isinstance(response, Exception):
-            raise response
-        return response
-
-    async def aclose(self) -> None:
-        """标记已关闭。"""
-        self.closed = True
-
-
 class NullKnowledgeBackend:
     """未启用 MCP 时的降级实现：明确告知调用方能力不可用。"""
 
@@ -184,7 +142,6 @@ __all__ = [
     "KnowledgeBackend",
     "McpKnowledgeBackend",
     "NullKnowledgeBackend",
-    "StubKnowledgeBackend",
     "get_backend",
     "set_backend",
 ]

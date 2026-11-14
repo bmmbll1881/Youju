@@ -1,8 +1,19 @@
+"""Embedding 客户端与答案生成器：多后端适配、降级与向量缓存。
+
+工程化要点（面试知识点）
+------------------------
+- **SecretStr 解耦**：API Key 从 ``Settings`` 以 SecretStr 保存，构造客户端时
+  统一经 ``_embedding_api_key`` 解包，避免把掩码字符串当作真实密钥发出。
+- **透明代理缓存**：``CachedEmbeddingClient`` 转发 ``backend`` / ``last_backend``
+  / ``fallback``，调用方无需感知缓存层；缓存键含后端 + 模型，避免向量空间串用。
+- **统一异常与结构化日志**：``EmbeddingProviderUnavailable`` 来自 errors.py
+  （保持 RuntimeError 兼容），降级告警改用结构化日志而非 print(stderr)。
+"""
+
 import asyncio
 import hashlib
 import json
 import math
-import sys
 import threading
 import unicodedata
 from collections import OrderedDict
@@ -12,7 +23,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
+from .errors import EmbeddingProviderUnavailable
+from .observability import get_logger
 from .schemas import EvidenceSet
+
+# 知识点：结构化日志替代 print(stderr)——降级告警带级别/上下文，可被采集与按字段检索。
+_log = get_logger(__name__)
 
 
 class EmbeddingBackend(StrEnum):
@@ -23,11 +39,22 @@ class EmbeddingBackend(StrEnum):
     OLLAMA = "ollama"
 
 
-class EmbeddingProviderUnavailable(RuntimeError):
-    """Embedding 服务不可用时抛出"""
-
-
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
+
+
+def _embedding_api_key(settings: Any) -> str | None:
+    """读取嵌入 API Key 明文：兼容 SecretStr 与裸 str 两种配置对象。
+
+    知识点：SecretStr 必须显式 ``get_secret_value()`` 才能用于 Authorization 头，
+    这层封装让客户端构造逻辑与「配置怎么存密钥」解耦。
+    """
+    getter = getattr(settings, "secret", None)
+    if callable(getter):
+        return getter("embedding_api_key")
+    value = getattr(settings, "embedding_api_key", None)
+    if value is None:
+        return None
+    return value.get_secret_value() if hasattr(value, "get_secret_value") else str(value)
 
 
 def _open_url(request: Request, timeout: float):
@@ -198,10 +225,11 @@ class OpenAICompatibleEmbeddingClient:
         # 这里显式告警（只提示一次），索引 provenance 也会如实记录 deterministic。
         if not self._fallback_warned:
             self._fallback_warned = True
-            print(
-                f"[embedding] 远端 Embedding 不可用（{message}），已降级为本地确定性向量；"
+            _log.warning(
+                "远端 Embedding 不可用（%s），已降级为本地确定性向量；"
                 "索引将以字符 n-gram 记录，语义检索能力会明显下降。",
-                file=sys.stderr,
+                message,
+                extra={"event": "embedding_fallback", "reason": message},
             )
         vectors = await self.fallback.embed(texts)
         self.last_backend = self.fallback.backend
@@ -374,7 +402,7 @@ def embedding_client_for_build(settings: Any) -> EmbeddingClient:
         )
     client = OpenAICompatibleEmbeddingClient(
         dim=settings.embedding_dimensions,
-        api_key=settings.embedding_api_key,
+        api_key=_embedding_api_key(settings),
         model=settings.embedding_model,
         base_url=settings.embedding_base_url,
         timeout_seconds=settings.embedding_timeout_seconds,
@@ -422,7 +450,7 @@ def embedding_client_for_index(settings: Any, index_config: dict[str, Any]) -> E
         return _wrap_cache(
             OpenAICompatibleEmbeddingClient(
                 dim=dim,
-                api_key=settings.embedding_api_key,
+                api_key=_embedding_api_key(settings),
                 model=model,
                 base_url=base_url,
                 timeout_seconds=settings.embedding_timeout_seconds,

@@ -6,7 +6,7 @@
 
 > 一句话定位：**可溯源优先**的本地知识库问答系统 —— 答案能回查原文，算出来的数字能重算复现，答不出时说清缺什么。
 
-**输入范围**：知识库导入 UTF-8 纯文本（`.md` / `.markdown` / `.txt` / `.py` / `.json` / `.yml` / `.yaml` / `.example`）以及 PDF、Word（`.docx`）、HTML（`.html` / `.htm`）；后三类在内存中抽成纯文本再索引，不落盘、不改文件名与内容哈希。除问答接口外，还提供 ReAct Agent 工具接入、REST / SSE / OpenAI 兼容接口与内置 Web UI。
+**输入范围**：知识库导入 UTF-8 纯文本（`.md` / `.markdown` / `.txt` / `.py` / `.json` / `.yml` / `.yaml` / `.example`）以及 PDF、Word（`.docx`）、HTML（`.html` / `.htm`）；后三类在内存中抽成纯文本再索引，不落盘、不改文件名与内容哈希。对外只保留一条链路：ReAct Agent + MCP 工具（`/invoke`、`/stream` 用于直接调用）。
 
 ## 适用场景
 
@@ -33,8 +33,8 @@
 | 派生数值可重算 | 差值与百分比不在原文里，校验时从引用片段重新取两值重算，不做字面匹配 |
 | 取数与算术不交给模型 | 比较 / 两跳 / 区间 / 排名都是确定性执行器；模型只做分类与改写 |
 | 拒答说明原因 | 失败原因从门控一路带到用户与 `/metrics`，而不是笼统的「证据不足」 |
-| 多知识库 | 纯文本 / PDF / Word / HTML 统一建索引、混合检索（Dense + BM25 + RRF），4 个演示库开箱可用 |
-| 多种接入 | CLI、REST `/invoke`、SSE `/stream`、OpenAI 兼容 `/v1`、内置 Web UI、MCP 工具 |
+| 多知识库 | 纯文本 / PDF / Word / HTML 统一建索引、混合检索（Dense + BM25 + RRF + 父块上下文），2 个演示库开箱可用 |
+| 接入方式 | CLI（`serve` / `ask` / `ingest` / `doctor`）、HTTP（`/invoke`、`/stream`）、MCP 工具 |
 | 可观测 | `/metrics` 含路由、延迟、用量、知识库结果分布与失败原因 Top N |
 
 ## 快速开始
@@ -46,9 +46,9 @@
 uv sync                                  # 一次装齐两端运行时、测试与评测依赖
 Copy-Item .env.example .env              # 填 DEEPSEEK_API_KEY（在线问答需要），其余保持默认
 uv run react-agent doctor --full         # 自检：依赖 / LLM / 会话后端 / 知识库 / MCP 握手
-uv run react-agent serve                 # 首跑自动 seed 四个演示库
-#   -> http://127.0.0.1:8000        健康检查 /health
-#   -> http://127.0.0.1:8000/ui     内置聊天页
+uv run react-agent serve                 # 首跑自动 seed 两个演示库（财务报告 / 合同条款）
+#   -> http://127.0.0.1:8000/health/ready   就绪探针
+#   -> http://127.0.0.1:8000/metrics        运行指标
 ```
 
 ```powershell
@@ -60,25 +60,57 @@ curl -X POST http://127.0.0.1:8000/invoke -H "Content-Type: application/json" `
 uv run react-agent ask "合同是否约定违约金比例？" --session-id cli-1
 ```
 
-也提供 OpenAI 兼容接口（`/v1/models`、`/v1/chat/completions`），可接 Open WebUI / Chatbox。
-完整说明见 [使用说明](docs/usage.md)。
+完整说明见 [使用说明](docs/usage.md)；为什么只留一条链路（去掉 REST/OpenAI/UI 三套壳）
+见 [演进记录](docs/history.md)。
+
+## 生产部署
+
+```bash
+cp .env.example .env          # 填 AUTH_API_KEY / DEEPSEEK_API_KEY / CHAT_URL
+make check-config             # 按生产标准校验配置（鉴权、绝对路径、嵌入后端、CORS）
+make preflight                # + ruff + mypy
+docker compose up -d --build  # 多阶段镜像、非 root、健康检查、日志轮转
+docker compose ps             # 期望 healthy
+```
+
+生产护栏（`ENVIRONMENT=production` 生效）：
+
+| 护栏 | 行为 |
+|---|---|
+| 配置校验 | 鉴权为空 / CORS 通配 / 相对数据目录 / 确定性嵌入 → **拒绝启动**，一次列出全部问题 |
+| 演示数据 | 生产默认**不**自动灌入演示知识库（需显式 `RAG_MCP_AUTO_SEED=true`） |
+| 探针 | `/health/live` 只看进程；`/health/ready` 查数据库/工作区/知识库后端，不就绪返回 503 |
+| 指标 | `/metrics` JSON（请求/延迟/用量/知识库状态），接任意采集器 |
+| 并发 | `serve --workers N`；多 worker + 内存会话会被拦下，须改用 redis/sqlite |
+
+上线逐项确认用 [生产就绪清单](docs/operations/production-checklist.md)；
+出事看 [运维手册](docs/operations/README.md)（SLO、处置、回滚、备份恢复）。
+`make help` 一览全部常用命令；**没有 make 的环境**（如 Windows 默认）用等价入口：
+`uv run python scripts/ops.py {check-config|preflight|test|cov|eval|bench}`（同一套判定逻辑）。
 
 ## 当前状态
 
 | 项目 | 状态 |
 |---|---|
-| 端到端评测 | **48/48**（语义嵌入与确定性嵌入各跑一遍） |
-| 知识库引擎测试 | 389 项通过，覆盖率 92% |
-| 问答服务测试 | 170 通过 / 1 跳过（真实 MCP 子进程集成需 `RAG_INTEGRATION=1`） |
-| 效果对比 | 见 [docs/overview.md §7](docs/overview.md#7-效果对比消融实验)：检索 47/48→48/48、门控误答 90%→0%、数值错配 18/18 拦截 |
-| 静态检查 | `ruff check` + `ruff format --check` 全绿 |
-| 部署形态 | 单进程、无鉴权，定位个人 / 小团队本地部署 |
+| 端到端评测 | **20/20**（确定性嵌入离线跑通：路由 / 答案 / 引用 / 原因四项全中） |
+| 知识库引擎测试 | **423 项通过**，覆盖率 85% |
+| 问答服务测试 | **149 项通过**，覆盖率 72% |
+| 效果对比 | 见 [docs/overview.md §7](docs/overview.md#7-效果对比消融实验)：门控误答 90%→0%、数值错配全拦截 |
+| 类型检查 | `mypy` 60 个源文件 **0 错误** |
+| 静态检查 | `ruff check` + `ruff format --check` 全绿（141 文件） |
+| 质量门禁 | pre-commit + CI（lint / format / mypy / 两套测试 / 覆盖率 / 密钥扫描） |
+| 企业级治理 | 错误契约、配置治理、结构化日志、可选鉴权与限流、缓存与数据库工程化，见 [演进记录](docs/history.md) |
+| 部署形态 | 单进程（MCP 子进程托管知识库引擎）；Docker 多阶段镜像 + compose；默认无鉴权，生产模式强制开启 |
+| 可观测性 | `/health/live` `·` `/health/ready` `·` `/metrics`(JSON) `·` X-Trace-Id 贯穿 |
+| 生产门禁 | `ENVIRONMENT=production` 启动校验；`make check-config` / `preflight` / `security` |
 
 ```powershell
-uv run react-agent eval            # 48 条端到端用例：路由 / 答案 / 引用 / 原因
+uv run react-agent eval            # 20 条端到端用例：路由 / 答案 / 引用 / 原因
 uv run pytest packages/rag/tests   # 知识库引擎
 cd packages/agent; uv run pytest   # 问答服务
 uv run ruff check . && uv run ruff format --check .
+uv run python scripts/ops.py audit   # 代码减负体检：死代码 / 重复 / 复杂度 / 依赖 / 分层
+uv run mypy packages/agent/src/text_react_agent packages/rag/src/evidence_reflective_rag
 ```
 
 > 评测与服务共用同一个 SQLite 库（单写者），**跑评测前先停掉 `serve`**。
@@ -88,7 +120,8 @@ uv run ruff check . && uv run ruff format --check .
 ### 已知边界
 
 - **单进程**：每进程一个 MCP 子进程、一个 SQLite 连接，`--workers` 必须为 1；
-- **无鉴权与多租户**：MCP 走本机管道，定位个人 / 小团队本地部署；
+- **无鉴权（默认）与多租户**：默认仍是个人 / 小团队本地部署，但已提供可选 API Key 鉴权、
+  令牌桶限流、请求体与上传上限；**不提供多租户权限模型**，见 [usage.md §12](docs/usage.md#12-安全与可靠性配置企业级治理新增)；
 - **序列 / 趋势问句不支持**：「第一到第四季度连续增长吗」明确拒答，不用猜测填充；
 - **抽取式生成**：表达不如自由生成流畅，这是可溯源性的成本；
 - **导入格式**：UTF-8 纯文本与 PDF / DOCX / HTML；后三类由 pypdf / python-docx / BeautifulSoup 在内存抽成文本，引用回查到该文本，不保留页码与版式，图片不抽取，表格按行转文本。扫描件 / 图片型 PDF 无文本会被拒绝，老版 `.doc` 不支持；HTML 需为 UTF-8 编码。
@@ -103,11 +136,15 @@ traceable-kb-qa/
 │   ├── overview.md           # 定位、场景、功能与验收状态
 │   ├── usage.md              # 安装、调用、配置、观测、排障
 │   ├── testing.md            # 测试与评测
-│   └── design/               # 系统设计、答案契约、当前设计约束
+│   ├── history.md            # 演进记录：时间线、关键变更、决策代价、遗留问题
+│   ├── design/               # 系统设计、答案契约、当前设计约束
+│   ├── operations/           # 运维手册与生产就绪清单
+│   └── interview/            # 知识点↔模块映射、简历表述与讲解稿
 ├── pyproject.toml            # uv workspace（成员 + 统一 dev 依赖组）
 ├── uv.lock                   # 唯一锁文件
+├── .pre-commit-config.yaml   # 提交前门禁（lint / format / mypy / 密钥扫描）
 ├── .env.example              # 配置模板（.env 永不入库）
-├── .github/workflows/ci.yml  # 静态检查 + 两套测试
+├── .github/workflows/ci.yml  # 静态检查 + 类型检查 + 两套测试 + 覆盖率门禁
 ├── LICENSE
 └── packages/
     ├── agent/                          # 问答服务
@@ -141,6 +178,9 @@ traceable-kb-qa/
 | [docs/design/architecture.md](docs/design/architecture.md) | 分层、流水线、推理层、检索、校验、接口 |
 | [docs/design/answer-contract.md](docs/design/answer-contract.md) | 答案格式契约 |
 | [docs/design/constraints.md](docs/design/constraints.md) | 当前设计约束与代价 |
+| [docs/history.md](docs/history.md) | 项目演进记录：六轮时间线、关键变更、决策与代价、遗留问题、未实施方案 |
+| [docs/operations/](docs/operations/README.md) | 运维手册（SLO、故障处置、回滚、备份恢复）与生产就绪清单 |
+| [docs/interview/](docs/interview/knowledge-map.md) | 面试知识点↔模块映射、简历表述、STAR 讲解稿 |
 
 包级说明：[问答服务](packages/agent/README.md) · [知识库引擎](packages/rag/README.md)。
 

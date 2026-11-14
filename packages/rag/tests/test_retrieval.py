@@ -235,31 +235,6 @@ def test_fuse_query_results_deduplicates_and_reranks_hits(container):
     assert fused.hits[0].dense_score == pytest.approx(0.9)
 
 
-def test_retrieve_endpoint_contract(client, container):
-    kb = container.repository.create_knowledge_base("API")
-    content = "2025 年第三季度营收为 100 万元。"
-    container.ingestion.accept_upload(kb.id, "report.txt", content.encode("utf-8"))
-    client.post(f"/v1/knowledge-bases/{kb.id}/index-builds")
-    # query 与 chunk.text 完全一致：确定性 embedding 同文本同向量，相似度恒为 1.0
-    response = client.post("/v1/retrieve", json={"knowledge_base_id": kb.id, "query": content})
-    assert response.status_code == 200
-    body = response.json()
-    assert body["hits"][0]["rank"] == 1
-    assert body["hits"][0]["dense_score"] == pytest.approx(1.0)
-    assert body["index_version_id"] == container.repository.resolve_active_index(kb.id)
-
-
-def test_retrieve_endpoint_validates_requests(client, container):
-    missing = client.post("/v1/retrieve", json={"knowledge_base_id": "kb_x", "query": "q"})
-    assert missing.status_code == 404
-    kb = container.repository.create_knowledge_base("Validation")
-    invalid = client.post(
-        "/v1/retrieve",
-        json={"knowledge_base_id": kb.id, "query": "q", "index_version_id": "idx_missing"},
-    )
-    assert invalid.status_code == 400
-
-
 # ---------------------------------------------------------- 混合检索（Dense + BM25 + RRF）
 
 

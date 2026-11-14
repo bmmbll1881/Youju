@@ -18,15 +18,19 @@ from __future__ import annotations
 from .bm25 import tokenize
 from .schemas import RetrievalHit, RetrievalResult
 from .textutil import normalize_temporal_text, temporal_constraints
+from .thresholds import RERANK_WEIGHTS
 
 
 class Reranker:
-    """对检索结果做多信号重排；只重排前 ``top_n`` 条，尾部保持原顺序。"""
+    """对检索结果做多信号重排；只重排前 ``top_n`` 条，尾部保持原顺序。
+
+    四路权重默认值来自 ``thresholds.RERANK_WEIGHTS``（单一事实来源），容器可按配置注入。
+    """
 
     def __init__(
         self,
         top_n: int = 20,
-        weights: tuple[float, float, float, float] = (0.40, 0.25, 0.25, 0.10),
+        weights: tuple[float, float, float, float] = RERANK_WEIGHTS,
     ):
         if top_n < 1:
             raise ValueError("top_n must be at least 1")

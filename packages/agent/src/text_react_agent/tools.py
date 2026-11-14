@@ -4,19 +4,39 @@
 - ``LOCAL_TOOL_REGISTRY``：本地同步工具，带可执行 ``func``；
 - ``MCP_TOOL_SPECS``：MCP 工具，只有入参模型与描述，执行走 ``tool_dispatch``。
 ``TOOL_REGISTRY`` 是两者的合并视图，仅供入参校验与提示词生成使用。
+
+知识点：文件读缓存用 TTL + LRU 双策略。``lru_cache`` 没有 TTL，外部改写文件后
+会一直读到旧内容；这里缓存 key 带 ``(path, mtime_ns, size)`` 指纹，并给指纹本身
+也加 TTL——在 TTL 窗口内服务缓存（有界 stale），窗口到期后重新 stat，指纹变化即
+自然失效。写操作只删对应文件的 key，不再全量 ``cache_clear()``。
 """
 
 import os
-from functools import lru_cache
 from pathlib import Path, PureWindowsPath
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from text_react_agent.config import ALLOWED_SUFFIXES, MAX_READ_CHARS, MAX_WRITE_CHARS, WORKSPACE
+from text_react_agent.cache import TTLCache
+from text_react_agent.config import (
+    ALLOWED_SUFFIXES,
+    FILE_CACHE_TTL_SECONDS,
+    MAX_READ_CHARS,
+    MAX_WRITE_CHARS,
+    WORKSPACE,
+)
 from text_react_agent.logger import log_event
 
 WORK_SPACE = WORKSPACE
+
+#: 指纹快照（path -> (mtime_ns, size)），带 TTL：避免窗口内反复 stat，也保证最终一致性。
+_STAT_SNAPSHOTS: TTLCache[str, tuple[int, int]] = TTLCache(
+    maxsize=64, ttl_seconds=FILE_CACHE_TTL_SECONDS
+)
+#: 内容缓存，key 含 (path, mtime_ns, size)，LRU + TTL 双淘汰。
+_FILE_CACHE: TTLCache[tuple[str, int, int], str] = TTLCache(
+    maxsize=32, ttl_seconds=FILE_CACHE_TTL_SECONDS
+)
 
 
 class ReadFileInput(BaseModel):
@@ -68,18 +88,46 @@ def safe_path(relative_path: str) -> Path:
     return path
 
 
-@lru_cache(maxsize=32)
-def _read_file_cached(resolved_path_str: str) -> str:
-    return Path(resolved_path_str).read_text(encoding="utf-8")
+def _file_fingerprint(path: Path) -> tuple[int, int]:
+    """返回带 TTL 缓存的文件指纹 ``(mtime_ns, size)``。"""
+    cached = _STAT_SNAPSHOTS.get(str(path))
+    if cached is not None:
+        return cached
+    stat = path.stat()
+    fingerprint = (stat.st_mtime_ns, stat.st_size)
+    _STAT_SNAPSHOTS.set(str(path), fingerprint)
+    return fingerprint
+
+
+def _read_file_cached(path: Path, fingerprint: tuple[int, int]) -> str:
+    """按 ``(path, mtime_ns, size)`` 命中内容缓存；未命中则读盘并写入。"""
+    key = (str(path), fingerprint[0], fingerprint[1])
+    cached = _FILE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    content = path.read_text(encoding="utf-8")
+    _FILE_CACHE.set(key, content)
+    return content
+
+
+def _invalidate_file_cache(path: Path) -> None:
+    """写操作后只失效该文件的指纹与内容缓存，不影响其它文件。
+
+    用 ``TTLCache.delete_where`` 一次原子清掉该路径的全部版本（内容缓存的 key 是
+    ``(path, mtime_ns, size)``，同一文件可能有多个历史版本），而不是「快照 + 逐个删」。
+    """
+    key = str(path)
+    _STAT_SNAPSHOTS.delete(key)
+    _FILE_CACHE.delete_where(lambda cached_key: cached_key[0] == key)
 
 
 def _read_file(inp: ReadFileInput) -> str:
-    """读取白名单文件；内容过长时仅返回前 20,000 个字符。"""
+    """读取白名单文件；内容超过 MAX_READ_CHARS（默认 100000）字符时截断。"""
     path = safe_path(inp.path)
     if not path.exists():
         raise FileNotFoundError(f"未找到文件：{inp.path}")
 
-    content = _read_file_cached(str(path))
+    content = _read_file_cached(path, _file_fingerprint(path))
     if len(content) > MAX_READ_CHARS:
         log_event(
             "tool_content_truncated",
@@ -115,7 +163,7 @@ def _write_file(inp: WriteFileInput) -> str:
     with path.open(mode=mode, encoding="utf-8") as file:
         file.write(content)
 
-    _read_file_cached.cache_clear()  # 写操作后清空读缓存
+    _invalidate_file_cache(path)  # 只失效本文件，不再全量清空
     return f"已向 {path.relative_to(WORK_SPACE)} 写入 {len(content)} 个字符"
 
 

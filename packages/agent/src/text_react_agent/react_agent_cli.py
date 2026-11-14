@@ -28,7 +28,7 @@ from text_react_agent.defaults import DEFAULT_KB, DEFAULT_KB_ALIASES
 
 # Windows 控制台中文输出兜底；不支持时静默跳过。
 with contextlib.suppress(AttributeError, ValueError):
-    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
 
 
 def _supported_suffixes() -> frozenset[str]:
@@ -57,14 +57,17 @@ def _resolve_kb_name(kb_arg: str | None) -> str:
     """把 --kb（别名或名称）解析为物理知识库名称。
 
     别名来自 ``RAG_MCP_KB_ALIASES``（格式 ``alias=名称,...``）；未命中则原样使用。
+    env 读取统一走 ``config.runtime_env``，避免 CLI 层再散落一份 ``os.getenv``。
     """
+    from text_react_agent import config as config_module
+
     aliases: dict[str, str] = {}
-    raw = os.environ.get("RAG_MCP_KB_ALIASES") or DEFAULT_KB_ALIASES
+    raw = config_module.runtime_env("RAG_MCP_KB_ALIASES", DEFAULT_KB_ALIASES)
     for entry in raw.split(","):
         key, separator, value = entry.strip().partition("=")
         if separator and key.strip() and value.strip():
             aliases[key.strip()] = value.strip()
-    reference = (kb_arg or os.environ.get("RAG_MCP_DEFAULT_KB") or DEFAULT_KB).strip()
+    reference = (kb_arg or config_module.runtime_env("RAG_MCP_DEFAULT_KB", DEFAULT_KB)).strip()
     return aliases.get(reference, reference)
 
 
@@ -172,11 +175,33 @@ def _collect_documents(target: Path) -> list[Path]:
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
-    """首跑自动 seed，然后启动 uvicorn（单 worker，MCP 子进程生命周期要求）。"""
+    """启动 API 服务：生产校验 → （开发环境）演示数据 → uvicorn。
+
+    知识点：**启动路径是最便宜的门禁位置**。鉴权为空、CORS 通配、多 worker 配内存会话，
+    这些都必须在进程起来之前失败——否则要等到线上出事才发现。
+    """
     _bootstrap_env()
+    from text_react_agent import runtime
     from text_react_agent.config import config
 
-    if config.rag_mcp_enabled:
+    workers = max(1, int(getattr(args, "workers", 1)))
+    if args.reload and workers > 1:
+        print("[react-agent] --reload 与 --workers>1 不能同时使用")
+        return 2
+    # 让校验逻辑能看到真实的并发度（k8s/容器里通常注入 WEB_CONCURRENCY）
+    os.environ.setdefault("WEB_CONCURRENCY", str(workers))
+    try:
+        runtime.validate_runtime(config)
+    except Exception as error:  # ConfigurationError：生产配置不合格就直接拒绝启动
+        print(f"[react-agent] 启动被拒绝：\n{error}")
+        return 2
+    if workers > 1 and config.session_backend == "memory":
+        print(
+            "[react-agent] 警告：多 worker 配 SESSION_BACKEND=memory，会话/预算不共享；"
+            "请改用 redis 或 sqlite"
+        )
+
+    if config.rag_mcp_enabled and runtime.auto_seed_enabled(config):
         if config.rag_mcp_project is None or config.rag_mcp_data_dir is None:
             print("[react-agent] RAG 路径推导失败，请检查 RAG_MCP_PROJECT / RAG_MCP_DATA_DIR")
             return 2
@@ -199,7 +224,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         "text_react_agent.api:app",
         host=args.host,
         port=args.port,
-        workers=1,
+        # 多 worker 时 uvicorn 要求传 import string 而非 app 实例（这里正是）
+        workers=workers,
         reload=args.reload,
     )
     return 0
@@ -213,7 +239,10 @@ def _cmd_ask(args: argparse.Namespace) -> int:
     if config.rag_mcp_project is None or config.rag_mcp_data_dir is None:
         print("[react-agent] RAG 路径推导失败")
         return 2
-    _ensure_seeded(config.rag_mcp_project, config.rag_mcp_data_dir)
+    from text_react_agent import runtime
+
+    if runtime.auto_seed_enabled(config):
+        _ensure_seeded(config.rag_mcp_project, config.rag_mcp_data_dir)
 
     usage: dict = {}
 
@@ -414,213 +443,11 @@ def _embedding_section(line, data_dir: Path | None) -> None:
             f"  [WARN] 现有索引使用 {backend} / {model} / {dim} 维，"
             f"与当前配置不一致；检索会沿用索引自身的向量空间。"
         )
-    print("  [WARN] 想让新配置生效需重建索引：uv run react-agent reindex")
+    print("  [WARN] 想让新配置生效需重建索引：重新执行 uv run react-agent ingest --rebuild")
 
 
-def _cmd_kb_list(args: argparse.Namespace) -> int:
-    """列出所有知识库：别名、文档/片段数、活跃索引的向量空间。"""
-    _bootstrap_env()
-    from text_react_agent.config import config
-
-    data_dir = config.rag_mcp_data_dir
-    if data_dir is None:
-        print("[react-agent] 未启用 RAG 或数据目录未推导出来")
-        return 2
-    if not (data_dir / "evidence_reflective_rag.sqlite3").exists():
-        print("[react-agent] 还没有知识库，先跑 `react-agent serve` 或 `react-agent ingest`")
-        return 0
-
-    container = _open_rag_container(data_dir)
-    knowledge_bases = container.repository.list_knowledge_bases()
-    if not knowledge_bases:
-        print("[react-agent] 没有知识库，先跑 `react-agent ingest <path>`")
-        return 0
-
-    aliases = _alias_by_kb_name(data_dir)
-    print(f"{_pad('NAME', 18)} {_pad('ALIAS', 18)} {'DOCS':>4} {'CHUNKS':>6}  VECTOR SPACE")
-    for knowledge_base in knowledge_bases:
-        stats = container.repository.knowledge_base_stats(knowledge_base.id)
-        index_id = container.repository.resolve_active_index(knowledge_base.id)
-        version = container.repository.get_index_version(index_id) if index_id else None
-        print(
-            f"{_pad(knowledge_base.name, 18)} {_pad(aliases.get(knowledge_base.name, '-'), 18)} "
-            f"{stats['documents']:>4} {stats['active_chunks']:>6}  {_vector_space(version)}"
-        )
-    print(
-        "\n提示：`react-agent kb info <name>` 看文档明细；`react-agent kb delete <name> --yes` 删除"
-    )
-    return 0
-
-
-def _cmd_kb_info(args: argparse.Namespace) -> int:
-    """查看单个知识库的文档与索引版本。"""
-    _bootstrap_env()
-    from text_react_agent.config import config
-
-    data_dir = config.rag_mcp_data_dir
-    if data_dir is None:
-        print("[react-agent] 未启用 RAG 或数据目录未推导出来")
-        return 2
-
-    container = _open_rag_container(data_dir)
-    repository = container.repository
-    name = _resolve_kb_name(args.name)
-    knowledge_base = repository.find_knowledge_base_by_name(name) or repository.get_knowledge_base(
-        args.name
-    )
-    if knowledge_base is None:
-        known = ", ".join(kb.name for kb in repository.list_knowledge_bases()) or "（无）"
-        print(f"[react-agent] 未找到知识库：{args.name}\n可用：{known}")
-        return 2
-
-    stats = repository.knowledge_base_stats(knowledge_base.id)
-    print(f"[react-agent] {knowledge_base.name}  ({knowledge_base.id})")
-    print(
-        f"  文档 {stats['documents']} · 活跃片段 {stats['active_chunks']}"
-        f"（含历史版本共 {stats['chunks']}）· 索引版本 {stats['index_versions']}"
-        f" · 问答记录 {stats['runs']}"
-    )
-
-    print("- 文档")
-    documents = repository.list_documents(knowledge_base.id)
-    if not documents:
-        print("  （无）")
-    for document in documents:
-        print(
-            f"  {document.filename:<28} {document.status.value:<8} "
-            f"sha={document.content_sha256[:8]}  {document.created_at:%Y-%m-%d %H:%M}"
-        )
-
-    print("- 索引版本")
-    for version in repository.list_index_versions(knowledge_base.id):
-        active = repository.resolve_active_index(knowledge_base.id) == version.id
-        mark = "*" if active else " "
-        print(
-            f" {mark}{version.id[:20]} {version.status.value:<9} "
-            f"{version.chunk_count:>5} 片段  {_vector_space(version)}"
-        )
-    return 0
-
-
-def _cmd_kb_delete(args: argparse.Namespace) -> int:
-    """删除知识库：DB 记录（级联）+ 不再被引用的对象文件 + 运行时清单条目。"""
-    _bootstrap_env()
-    from text_react_agent.config import config
-
-    data_dir = config.rag_mcp_data_dir
-    if data_dir is None:
-        print("[react-agent] 未启用 RAG 或数据目录未推导出来")
-        return 2
-
-    container = _open_rag_container(data_dir)
-    repository = container.repository
-    name = _resolve_kb_name(args.name)
-    knowledge_base = repository.find_knowledge_base_by_name(name) or repository.get_knowledge_base(
-        args.name
-    )
-    if knowledge_base is None:
-        print(f"[react-agent] 未找到知识库：{args.name}")
-        return 2
-
-    stats = repository.knowledge_base_stats(knowledge_base.id)
-    print(
-        f"[react-agent] 准备删除：{knowledge_base.name}\n"
-        f"  文档 {stats['documents']} · 片段 {stats['chunks']} · "
-        f"索引版本 {stats['index_versions']} · 问答记录 {stats['runs']}"
-    )
-    if not args.yes:
-        print("  这是不可逆操作。确认请加 --yes：")
-        print(f"    react-agent kb delete {knowledge_base.name} --yes")
-        return 1
-
-    result = repository.delete_knowledge_base(knowledge_base.id)
-    if result is None:  # 极小概率：预览后被并发删除
-        print("[react-agent] 知识库已不存在")
-        return 2
-
-    removed = 0
-    for sha in result.get("object_shas", []):
-        path = data_dir / "objects" / str(sha)[:2] / str(sha)
-        try:
-            if path.exists():
-                path.unlink()
-                removed += 1
-        except OSError as error:  # 文件被占用时不必让整个删除失败
-            print(f"  [warn] 删除对象失败 {path.name}：{error}")
-
-    # 同步运行时清单：否则 eval / 联调 Demo 还会去找这个已经不存在的库
-    manifest = _load_manifest(data_dir)
-    entries = manifest.get("knowledge_bases") or {}
-    dropped = [
-        alias for alias, entry in entries.items() if entry.get("name") == knowledge_base.name
-    ]
-    for alias in dropped:
-        entries.pop(alias, None)
-    if dropped:
-        (data_dir / "runtime_manifest.json").write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
-
-    print(
-        f"[react-agent] 已删除 {knowledge_base.name}："
-        f"文档 {stats['documents']} · 索引 {stats['index_versions']} · "
-        f"回收对象文件 {removed} 个" + (f" · 清单条目 {', '.join(dropped)}" if dropped else "")
-    )
-    print("提示：若服务正在运行，重启后生效。")
-    return 0
-
-
-def _cmd_reindex(args: argparse.Namespace) -> int:
-    """用当前嵌入配置重建所有（或指定）知识库的索引。"""
-    _bootstrap_env()
-    from text_react_agent.config import config
-
-    data_dir = config.rag_mcp_data_dir
-    if data_dir is None:
-        print("[react-agent] 未启用 RAG 或数据目录未推导出来，无法重建索引")
-        return 2
-
-    from evidence_reflective_rag.config import Settings as RagSettings
-    from evidence_reflective_rag.container import Container
-
-    settings = RagSettings(data_dir=data_dir)
-    print(
-        f"[react-agent] 重建索引：{settings.embedding_provider} / "
-        f"{settings.embedding_model} / {settings.embedding_dimensions} 维"
-    )
-    container = Container(settings)
-    container.initialize()
-
-    targets = container.repository.list_knowledge_bases()
-    if args.kb:
-        wanted = _resolve_kb_name(args.kb)
-        targets = [kb for kb in targets if kb.name == wanted or kb.id == wanted]
-        if not targets:
-            print(f"[react-agent] 未找到知识库：{args.kb}")
-            return 2
-
-    rebuilt = 0
-    for kb in targets:
-        documents = container.repository.get_ready_documents(kb.id)
-        if not documents:
-            print(f"  [skip] {kb.name}：没有可用文档")
-            continue
-        version_id = asyncio.run(container.ingestion.build_index(kb.id, activate=True))
-        version = container.repository.get_index_version(version_id)
-        print(f"  [ok  ] {kb.name}：{version.chunk_count} 个片段，索引 {version_id}")
-        rebuilt += 1
-
-    print(f"[react-agent] 完成，重建 {rebuilt} 个知识库索引")
-    return 0
-
-
-def _cmd_eval(args: argparse.Namespace) -> int:
-    """跑 demo/cases.json 端到端评测：路由、答案、引用、原因四项指标。
-
-    判分口径与 demo 回归测试一致（``evidence_reflective_rag.scoring``）：
-    答案按**事实集合**比较，引用编号随排序变化不计入差异，但每句事实都必须带引用。
-    """
-    _bootstrap_env()
+def _eval_inputs(args: argparse.Namespace):
+    """准备评测输入（路径、用例、清单、Settings）；失败时打印原因并返回错误码。"""
     from text_react_agent.config import config
 
     project = config.rag_mcp_project
@@ -636,15 +463,121 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         return 2
 
     from evidence_reflective_rag.config import Settings as RagSettings
-    from evidence_reflective_rag.container import Container
-    from evidence_reflective_rag.scoring import answer_matches, citations_complete
 
     cases = json.loads(cases_path.read_text(encoding="utf-8"))["cases"]
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if args.filter:
         cases = [case for case in cases if args.filter in case["id"]]
+    return cases, manifest, RagSettings(data_dir=data_dir)
 
-    settings = RagSettings(data_dir=data_dir)
+
+def _judge_case(case: dict, run, report) -> dict:
+    """给一条用例判分：路由 / 答案 / 引用 / 原因。
+
+    知识点：四项分开记而不是合成一个布尔——"答错了"和"答对了但没给引用"
+    是两类完全不同的缺陷，混在一起就没法定位是检索问题还是生成问题。
+    """
+    from evidence_reflective_rag.scoring import answer_matches, citations_complete
+
+    answer_ok = answer_matches(run.answer, case["expected_answer"])
+    citation_ok = citations_complete(run.answer)
+    if case["expected_route"] != "success":
+        # 拒答用例没有答案，引用项不适用，跟随答案项判定
+        citation_ok = answer_ok
+
+    # 拒答原因：说清「缺什么」，而不只是失败类型。成功用例要求「没有失败报告」。
+    expected_reason = case.get("expected_failure_reason")
+    if expected_reason:
+        reason_ok = bool(report and report.detail and expected_reason in report.detail)
+    else:
+        reason_ok = (report is None) if case["expected_route"] == "success" else True
+
+    return {
+        "id": case["id"],
+        "expected_route": case["expected_route"],
+        "route": run.route.value,
+        "route_ok": run.route.value == case["expected_route"],
+        "answer_ok": answer_ok,
+        "citation_ok": citation_ok,
+        "reason_ok": reason_ok,
+        "expected_failure_reason": expected_reason,
+        "failure_reason": report.detail if report else None,
+        "question": case["question"],
+        "expected_answer": case["expected_answer"],
+        "answer": run.answer,
+        "run_id": run.id,
+    }
+
+
+def _eval_summary(results: list[dict], settings) -> dict:
+    """汇总指标：整体四项准确率 + 可答/拒答分桶。"""
+    total = len(results)
+
+    def count(key: str) -> int:
+        return sum(1 for item in results if item.get(key))
+
+    def bucket(route: str) -> tuple[int, int]:
+        items = [item for item in results if item.get("expected_route") == route]
+        ok = sum(1 for item in items if item.get("route_ok") and item.get("answer_ok"))
+        return ok, len(items)
+
+    answerable_ok, answerable_total = bucket("success")
+    abstain_ok, abstain_total = bucket("abstain")
+    return {
+        "total": total,
+        "passed": sum(1 for i in results if i.get("route_ok") and i.get("answer_ok")),
+        "route_accuracy": f"{count('route_ok')}/{total}",
+        "answer_accuracy": f"{count('answer_ok')}/{total}",
+        "citation_accuracy": f"{count('citation_ok')}/{total}",
+        "reason_accuracy": f"{count('reason_ok')}/{total}",
+        "answerable": f"{answerable_ok}/{answerable_total}",
+        "abstain": f"{abstain_ok}/{abstain_total}",
+        "provider": settings.embedding_provider,
+        "model": (
+            settings.embedding_model
+            if settings.embedding_provider != "deterministic"
+            else "char-ngram"
+        ),
+        "dimensions": settings.embedding_dimensions,
+    }
+
+
+def _print_eval_failures(results: list[dict], *, verbose: bool) -> None:
+    """逐条打印未通过项，并指出是哪一项（路由/答案/引用/原因）没对。"""
+    for item in results:
+        if item.get("status") == "skipped":
+            print(f"  [skip] {item['id']}：{item['reason']}")
+            continue
+        if item["route_ok"] and item["answer_ok"]:
+            if verbose:
+                print(f"  [pass] {item['id']}")
+            continue
+        print(f"  [FAIL] {item['id']}")
+        if not item["route_ok"]:
+            print(f"         route 期待 {item['expected_route']} / 实际 {item['route']}")
+        if not item["answer_ok"]:
+            print(f"         answer 期待 {item['expected_answer']}")
+            print(f"                实际 {item['answer']}")
+        if not item["citation_ok"]:
+            print("         引用 每条事实都应带一个引用")
+        if not item["reason_ok"]:
+            print(f"         原因 期待包含 {item.get('expected_failure_reason')!r}")
+            print(f"                实际 {item.get('failure_reason')!r}")
+
+
+def _cmd_eval(args: argparse.Namespace) -> int:
+    """跑 demo/cases.json 端到端评测：路由、答案、引用、原因四项指标。
+
+    判分口径与 demo 回归测试一致（``evidence_reflective_rag.scoring``）：
+    答案按**事实集合**比较，引用编号随排序变化不计入差异，但每句事实都必须带引用。
+    """
+    _bootstrap_env()
+    prepared = _eval_inputs(args)
+    if isinstance(prepared, int):
+        return prepared
+    cases, manifest, settings = prepared
+    from evidence_reflective_rag.container import Container
+
     if not args.json:
         # 确定性后端没有「模型」，显示 qwen 的模型名会让人以为在用语义检索
         model = (
@@ -672,101 +605,18 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         if entry is None:
             results.append({"id": case["id"], "status": "skipped", "reason": "知识库缺失"})
             continue
-
         top_k = max(int(case.get("min_top_k", 1)), int(settings.retrieve_top_k or 1))
-        run = asyncio.run(
-            container_for(top_k).agent.query(entry["knowledge_base_id"], case["question"])
-        )
+        container = container_for(top_k)
+        run = asyncio.run(container.agent.query(entry["knowledge_base_id"], case["question"]))
+        results.append(_judge_case(case, run, container.repository.get_failure_report(run.id)))
 
-        route_ok = run.route.value == case["expected_route"]
-        answer_ok = answer_matches(run.answer, case["expected_answer"])
-        citation_ok = citations_complete(run.answer)
-        if case["expected_route"] != "success":
-            # 拒答用例没有答案，引用项不适用，跟随答案项判定
-            citation_ok = answer_ok
-
-        # 拒答原因：说清「缺什么」，而不只是失败类型。成功用例要求「没有失败报告」。
-        report = container_for(top_k).repository.get_failure_report(run.id)
-        expected_reason = case.get("expected_failure_reason")
-        if expected_reason:
-            reason_ok = bool(report and report.detail and expected_reason in report.detail)
-        else:
-            reason_ok = (report is None) if case["expected_route"] == "success" else True
-
-        results.append(
-            {
-                "id": case["id"],
-                "expected_route": case["expected_route"],
-                "route": run.route.value,
-                "route_ok": route_ok,
-                "answer_ok": answer_ok,
-                "citation_ok": citation_ok,
-                "reason_ok": reason_ok,
-                "expected_failure_reason": expected_reason,
-                "failure_reason": report.detail if report else None,
-                "question": case["question"],
-                "expected_answer": case["expected_answer"],
-                "answer": run.answer,
-                "run_id": run.id,
-            }
-        )
-
-    passed = [item for item in results if item.get("route_ok") and item.get("answer_ok")]
-    total = len(results)
-    route_ok_count = sum(1 for item in results if item.get("route_ok"))
-    answer_ok_count = sum(1 for item in results if item.get("answer_ok"))
-    citation_ok_count = sum(1 for item in results if item.get("citation_ok"))
-    reason_ok_count = sum(1 for item in results if item.get("reason_ok"))
-
-    def bucket(route: str) -> tuple[int, int]:
-        items = [item for item in results if item.get("expected_route") == route]
-        ok = sum(1 for item in items if item.get("route_ok") and item.get("answer_ok"))
-        return ok, len(items)
-
-    answerable_ok, answerable_total = bucket("success")
-    abstain_ok, abstain_total = bucket("abstain")
-    summary = {
-        "total": total,
-        "passed": len(passed),
-        "route_accuracy": f"{route_ok_count}/{total}",
-        "answer_accuracy": f"{answer_ok_count}/{total}",
-        "citation_accuracy": f"{citation_ok_count}/{total}",
-        "reason_accuracy": f"{reason_ok_count}/{total}",
-        "answerable": f"{answerable_ok}/{answerable_total}",
-        "abstain": f"{abstain_ok}/{abstain_total}",
-        "provider": settings.embedding_provider,
-        "model": (
-            settings.embedding_model
-            if settings.embedding_provider != "deterministic"
-            else "char-ngram"
-        ),
-        "dimensions": settings.embedding_dimensions,
-    }
-
+    summary = _eval_summary(results, settings)
     if args.json:
         print(json.dumps({"summary": summary, "results": results}, ensure_ascii=False, indent=2))
     else:
-        for item in results:
-            if item.get("status") == "skipped":
-                print(f"  [skip] {item['id']}：{item['reason']}")
-                continue
-            if item["route_ok"] and item["answer_ok"]:
-                if args.verbose:
-                    print(f"  [pass] {item['id']}")
-                continue
-            print(f"  [FAIL] {item['id']}")
-            if not item["route_ok"]:
-                print(f"         route 期待 {item['expected_route']} / 实际 {item['route']}")
-            if not item["answer_ok"]:
-                print(f"         answer 期待 {item['expected_answer']}")
-                print(f"                实际 {item['answer']}")
-            if not item["citation_ok"]:
-                print("         引用 每条事实都应带一个引用")
-            if not item["reason_ok"]:
-                print(f"         原因 期待包含 {item.get('expected_failure_reason')!r}")
-                print(f"                实际 {item.get('failure_reason')!r}")
+        _print_eval_failures(results, verbose=args.verbose)
         print(
-            f"通过 {len(passed)}/{total} | 路由 {summary['route_accuracy']} | "
+            f"通过 {summary['passed']}/{summary['total']} | 路由 {summary['route_accuracy']} | "
             f"答案 {summary['answer_accuracy']} | 引用 {summary['citation_accuracy']} | "
             f"原因 {summary['reason_accuracy']}"
         )
@@ -775,7 +625,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
             f"| 嵌入 {summary['provider']}/{summary['model']}"
         )
 
-    return 0 if len(passed) == total else 1
+    return 0 if summary["passed"] == summary["total"] else 1
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
@@ -801,17 +651,27 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             line(False, f"import {module}", str(exc))
 
     print("- LLM 配置")
+    from text_react_agent import config as config_module
+
     line(
         bool(config.chat_url) and config.chat_url != "http://localhost", "CHAT_URL", config.chat_url
     )
-    api_key = os.getenv("DEEPSEEK_API_KEY", "")
+    api_key = config_module.runtime_env("DEEPSEEK_API_KEY", "")
     line(bool(api_key), "DEEPSEEK_API_KEY", "未设置时在线问答不可用" if not api_key else "已设置")
 
     print("- 用量与成本")
-    from text_react_agent.usage import estimate_cost
+    from text_react_agent.usage import (
+        DEFAULT_COMPLETION_PRICE_PER_MTOK,
+        DEFAULT_PROMPT_PRICE_PER_MTOK,
+        effective_prices,
+        estimate_cost,
+    )
 
-    prompt_price = os.getenv("LLM_PRICE_PROMPT_PER_MTOK", "").strip() or "2.0"
-    completion_price = os.getenv("LLM_PRICE_COMPLETION_PER_MTOK", "").strip() or "8.0"
+    prices = effective_prices()
+    prompt_price = prices.get("LLM_PRICE_PROMPT_PER_MTOK", DEFAULT_PROMPT_PRICE_PER_MTOK)
+    completion_price = prices.get(
+        "LLM_PRICE_COMPLETION_PER_MTOK", DEFAULT_COMPLETION_PRICE_PER_MTOK
+    )
     print(f"  [INFO] 单价 {prompt_price} / {completion_price} 元每百万 tokens（输入/输出）")
     # 一次典型问答约 2k 输入 + 300 输出，用它给个直观量级
     print(f"  [INFO] 典型一问约 {estimate_cost(2000, 300):.6f} 元（按当前单价估算）")
@@ -820,9 +680,10 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     print("- 会话后端")
     line(True, "SESSION_BACKEND", config.session_backend)
     if config.session_backend == "sqlite":
+        from text_react_agent import config as config_module
         from text_react_agent.budget import DEFAULT_SQLITE_PATH, get_sqlite_store
 
-        configured = os.getenv("SESSION_SQLITE_PATH", "").strip()
+        configured = config_module.runtime_env("SESSION_SQLITE_PATH", config.session_sqlite_path)
         db_path = Path(configured) if configured else DEFAULT_SQLITE_PATH
         try:
             store = get_sqlite_store(db_path)
@@ -847,7 +708,12 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
     # --full 时先把数据补齐，再判定就绪状态，避免首跑自检出现「先判 FAIL 后 seed」的误报。
     if args.full and config.rag_mcp_enabled and project and data_dir:
-        _ensure_seeded(project, data_dir)
+        from text_react_agent import runtime
+
+        if runtime.auto_seed_enabled(config):
+            _ensure_seeded(project, data_dir)
+        else:
+            print("  （生产环境跳过自动灌入演示数据；如需请显式设 RAG_MCP_AUTO_SEED=true）")
 
     if data_dir is not None:
         manifest = data_dir / "runtime_manifest.json"
@@ -898,6 +764,12 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--reload", action="store_true", help="开发热重载（会重启 MCP 子进程）")
+    serve.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="worker 数（>1 时须用 redis/sqlite 会话后端；MCP 子进程每 worker 一个）",
+    )
     serve.set_defaults(func=_cmd_serve)
 
     ask = sub.add_parser("ask", help="直接跑一次 ReAct 任务")
@@ -911,22 +783,6 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--kb", default=None, help="知识库别名或名称（默认取 RAG_MCP_DEFAULT_KB）")
     ingest.add_argument("--rebuild", action="store_true", help="无新增文档时也强制重建索引")
     ingest.set_defaults(func=_cmd_ingest)
-
-    kb = sub.add_parser("kb", help="知识库管理：list / info / delete")
-    kb_commands = kb.add_subparsers(dest="kb_command", required=True)
-    kb_list = kb_commands.add_parser("list", help="列出所有知识库与向量空间")
-    kb_list.set_defaults(func=_cmd_kb_list)
-    kb_info = kb_commands.add_parser("info", help="查看某个知识库的文档与索引")
-    kb_info.add_argument("name", help="知识库名称或别名")
-    kb_info.set_defaults(func=_cmd_kb_info)
-    kb_delete = kb_commands.add_parser("delete", help="删除知识库（文档/索引/问答记录）")
-    kb_delete.add_argument("name", help="知识库名称或别名")
-    kb_delete.add_argument("--yes", action="store_true", help="确认删除（不加则只预览）")
-    kb_delete.set_defaults(func=_cmd_kb_delete)
-
-    reindex = sub.add_parser("reindex", help="用当前嵌入配置重建索引（换模型后必做）")
-    reindex.add_argument("--kb", default=None, help="只重建指定知识库（别名或名称）")
-    reindex.set_defaults(func=_cmd_reindex)
 
     evaluate = sub.add_parser("eval", help="跑 demo/cases.json 评测（路由 / 答案 / 引用 / 原因）")
     evaluate.add_argument("--filter", default=None, help="只跑 id 含该子串的用例")

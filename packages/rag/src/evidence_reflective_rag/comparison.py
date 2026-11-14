@@ -19,9 +19,11 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
-from .entities import label_for as _entity_label_for
+from . import entities
 from .factcheck import extract_facts
 
 #: 触发词：出现这些词才认为用户在要求比较
@@ -152,16 +154,6 @@ def sentence_containing(sentences: list[str], display: str) -> str | None:
     return None
 
 
-def label_for(sentence: str) -> str:
-    """抽取实体标签（季度/产品/机构/年份），用于明细行区分候选。抽不到返回空串。
-
-    具体优先级在 :mod:`entities` 里：季度 > 产品 > 机构 > 年份。
-    产品/机构标签是「比较多个公司、多个型号」这类问题的可读性前提——
-    只有年份标签时，明细行会变成一串重复的 「2025年」。
-    """
-    return _entity_label_for(sentence)
-
-
 def _render_item(item: ComparedItem) -> str:
     return f"{item.label} {item.display}" if item.label else item.display
 
@@ -237,7 +229,7 @@ def compare_with_direction(
                     display=fact.value,
                     sentence=sentence,
                     citation=citation,
-                    label=label_for(sentence),
+                    label=entities.label_for(sentence),
                 )
             )
 
@@ -273,6 +265,54 @@ def compare_with_direction(
     )
 
 
+def find_item(
+    pool: Sequence[tuple[int, Any]],
+    attribute: str,
+    entity: entities.Entity | None,
+    *,
+    skip_sentence: str = "",
+    label: str = "",
+    fallback_label: str = "",
+) -> ComparedItem | None:
+    """在片段池里找「同一实体 + 同一属性」的原句，并构造明细项。
+
+    知识点：这是 **delta（区间比较）与 multihop（两跳追问）的唯一取值点**。
+    改造前两处各写一份「遍历片段 → 匹配实体 → 抽事实 → 解析数值 → 构造明细」的
+    五层嵌套循环（pylint duplicate-code 报的就是这段），任何一处调整实体匹配或
+    数值解析口径，两条推理路径的取值就会悄悄分叉。
+
+    Args:
+        pool: ``(引用序号, 片段)`` 列表，引用序号用于生成 ``[S{n}]``
+        attribute: 要取的指标（如「营业收入」）
+        entity: 期望的实体；``None`` 表示不限制实体
+        skip_sentence: 需要跳过的句子（第一跳的结论句，已由结论行覆盖）
+        label: 显式指定行标签；为空时退回 ``entities.label_for(sentence)``
+        fallback_label: 标签兜底（抽不到实体时用）
+    """
+    for index, hit in pool:
+        for sentence in sentences_of(hit.text):
+            if entity is not None and not entities.matches(entity, sentence):
+                continue
+            if skip_sentence and sentence == skip_sentence:
+                continue
+            for fact in extract_facts(sentence):
+                if fact.attribute != attribute:
+                    continue
+                parsed = parse_value(fact.value)
+                if parsed is None:
+                    continue
+                value, _ = parsed
+                return ComparedItem(
+                    attribute=attribute,
+                    value=value,
+                    display=fact.value,
+                    sentence=sentence,
+                    citation=f"S{index}",
+                    label=label or entities.label_for(sentence) or fallback_label,
+                )
+    return None
+
+
 def compare(question: str, hits: list) -> ComparisonResult | None:
     """在候选片段上做极值比较（对外主入口）。"""
     intent = detect(question)
@@ -297,7 +337,7 @@ __all__ = [
     "describe",
     "detect",
     "detect_direction",
-    "label_for",
+    "find_item",
     "parse_value",
     "sentence_containing",
     "sentences_of",

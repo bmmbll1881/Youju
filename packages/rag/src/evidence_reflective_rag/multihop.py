@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from . import comparison, entities
 from .comparison import ComparedItem, ComparisonResult
@@ -167,7 +168,7 @@ def _is_kind(token: str, kind: str) -> bool:
     return token.startswith("Q") if kind == "Q" else token.isdigit()
 
 
-def _requested_attributes(followup: str, pool: list[tuple[int, object]]) -> list[str]:
+def _requested_attributes(followup: str, pool: list[tuple[int, Any]]) -> list[str]:
     """第二跳要取哪些属性：证据里抽到的属性词必须出现在后半句里。
 
     多属性（「营业收入和净利润分别是多少」）按**用户提问顺序**返回，
@@ -270,34 +271,14 @@ def resolve(plan: MultiHopPlan, hits: list) -> MultiHopResult | None:
 
 def _find_value(
     attribute: str,
-    pool: list[tuple[int, object]],
+    pool: list[tuple[int, Any]],
     key: entities.Entity | None,
     winner: ComparedItem,
 ) -> ComparedItem | None:
-    """在片段池里找「同一实体 + 同一属性」的那句原句。"""
-    for index, hit in pool:
-        for sentence in comparison.sentences_of(hit.text):
-            if key and not _matches_entity(sentence, key):
-                continue
-            if sentence == winner.sentence and attribute in winner.sentence:
-                # 就是第一跳那句：已经由结论行覆盖
-                continue
-            for fact in extract_facts(sentence):
-                if fact.attribute != attribute:
-                    continue
-                parsed = comparison.parse_value(fact.value)
-                if parsed is None:
-                    continue
-                value, _ = parsed
-                return ComparedItem(
-                    attribute=attribute,
-                    value=value,
-                    display=fact.value,
-                    sentence=sentence,
-                    citation=f"S{index}",
-                    label=winner.label,
-                )
-    return None
+    """在片段池里找「同一实体 + 同一属性」的原句（取值口径见 :func:`comparison.find_item`）。"""
+    return comparison.find_item(
+        pool, attribute, key, skip_sentence=winner.sentence, label=winner.label
+    )
 
 
 def describe(result: MultiHopResult) -> str:

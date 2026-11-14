@@ -17,17 +17,14 @@ from typing import Any, Self
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import get_default_environment, stdio_client
 
+# 知识点：re-export 别名。异常类统一定义在 errors.py，这里按旧名字再导出，
+# 使 ``from text_react_agent.mcp_client import McpToolError`` 的既有调用方无需改动，
+# 同时避免 errors.py 反向 import 本模块造成循环依赖。
+from text_react_agent.errors import McpStartupError, McpToolError
+
 #: 握手时只校验主链路依赖的工具，缺失说明版本不匹配。
 #: 其余 4 个 MCP 工具是调试入口，不进入 ReAct 决策，也不列为必需（见 constraints C19）。
 REQUIRED_TOOLS = ("knowledge_search",)
-
-
-class McpStartupError(RuntimeError):
-    """MCP 子进程启动或握手失败。"""
-
-
-class McpToolError(RuntimeError):
-    """MCP 工具返回 isError，携带服务端错误文本。"""
 
 
 def _extract_text(result: Any) -> str:

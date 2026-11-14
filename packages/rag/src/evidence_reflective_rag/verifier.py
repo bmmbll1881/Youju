@@ -1,3 +1,9 @@
+"""答案校验流水线：引用格式、断言覆盖、数值/时间一致性的确定性规则检查。
+
+阈值收敛：``coverage_threshold`` 默认值来自 ``thresholds.py``（单一事实来源），
+容器可按 ``Settings`` 注入，保留原默认值且行为不变（知识点：配置外置）。
+"""
+
 import re
 from dataclasses import dataclass, field
 
@@ -12,6 +18,8 @@ from .schemas import (
     VerificationReport,
     VerificationStatus,
 )
+from .textutil import bigrams
+from .thresholds import VERIFIER_COVERAGE_THRESHOLD
 
 # 中文句末标点，或后面跟空白/行尾的英文 .!?。
 # 负向回顾用于避免在带点缩写内部错误切句，例如
@@ -201,19 +209,13 @@ class CitationFormatVerifier:
         return issues
 
 
-def _bigrams(text: str) -> set[str]:
-    """移除标点和空白后的字符二元组。"""
-    compact = re.sub(r"[\W_]+", "", text, flags=re.UNICODE)
-    return {compact[i : i + 2] for i in range(len(compact) - 1)}
-
-
 class ClaimCitationVerifier:
     """确定性规则检查，不是语义评审模型。
     要求断言与引用 Chunk 具有足够的 bigram 覆盖率，或至少一个时间/数值 token 原样出现在引用 Chunk 中。
     数字精确性由NumericConsistencyVerifier 处理。
     """
 
-    def __init__(self, coverage_threshold: float = 0.5):
+    def __init__(self, coverage_threshold: float = VERIFIER_COVERAGE_THRESHOLD):
         if not 0.0 <= coverage_threshold <= 1.0:
             raise ValueError("coverage_threshold must be within [0, 1]")
         self.coverage_threshold = coverage_threshold
@@ -227,10 +229,10 @@ class ClaimCitationVerifier:
         # 缓存拼接后的 Chunk 二元组，避免多个断言引用相同命中项时重复扫描。
         bigram_cache: dict[str, set[str]] = {}
 
-        def chunk_bigrams(text: str) -> set[str]:
+        def chunkbigrams(text: str) -> set[str]:
             cached = bigram_cache.get(text)
             if cached is None:
-                cached = _bigrams(text)
+                cached = bigrams(text)
                 bigram_cache[text] = cached
             return cached
 
@@ -242,12 +244,12 @@ class ClaimCitationVerifier:
                 continue
 
             chunk_text = " ".join(hit.text for hit in hits)
-            claim_bigrams = _bigrams(claim.text)
+            claim_bigrams = bigrams(claim.text)
             if not claim_bigrams:
                 # 断言内容为空，没有可比较的内容。
                 continue
 
-            coverage = len(claim_bigrams & chunk_bigrams(chunk_text)) / len(claim_bigrams)
+            coverage = len(claim_bigrams & chunkbigrams(chunk_text)) / len(claim_bigrams)
             if coverage >= self.coverage_threshold:
                 continue
 
@@ -376,7 +378,7 @@ class VerificationService:
     因此无需重新检索。
     """
 
-    def __init__(self, coverage_threshold: float = 0.5):
+    def __init__(self, coverage_threshold: float = VERIFIER_COVERAGE_THRESHOLD):
         self.parser = AnswerParser()
         self.format_verifier = CitationFormatVerifier()
         self.claim_verifier = ClaimCitationVerifier(coverage_threshold)

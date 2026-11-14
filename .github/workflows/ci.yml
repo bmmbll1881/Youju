@@ -14,7 +14,9 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
+          enable-cache: true
 
+      # --frozen 保证 CI 与本地使用完全相同的依赖树，避免「本地过、CI 挂」。
       - name: Install dependencies
         run: uv sync --frozen
 
@@ -23,9 +25,84 @@ jobs:
           uv run ruff check .
           uv run ruff format --check .
 
-      - name: Agent tests
-        working-directory: packages/agent
-        run: uv run pytest tests -q
+      - name: Type check (incremental)
+        run: uv run mypy packages/agent/src/text_react_agent packages/rag/src/evidence_reflective_rag
 
-      - name: RAG tests
-        run: uv run pytest packages/rag/tests -q --cov=packages/rag/src/evidence_reflective_rag --cov-report=term
+      - name: Agent tests (with coverage gate)
+        working-directory: packages/agent
+        run: |
+          uv run pytest tests -q \
+            --cov=text_react_agent --cov-report=term --cov-fail-under=68
+
+      - name: RAG tests (with coverage gate)
+        run: |
+          uv run pytest packages/rag/tests -q \
+            --cov=packages/rag/src/evidence_reflective_rag --cov-report=term \
+            --cov-fail-under=82
+
+      # 源码里不允许出现真实密钥或私钥块；.env 永不入库。
+      - name: Debt audit (dead code / duplication / deps / layering)
+        # 只报告复杂度（E 级以上打印出来），净度类检查阻断合并：
+        # 死代码、8 行以上重复、依赖声明不一致、跨包反向依赖，都是"改坏了不会红"的隐患。
+        run: uv run python scripts/ops.py audit
+
+      - name: Secret scan
+        run: |
+          if git grep -nEI '(sk-[A-Za-z0-9_-]{20,}|-----BEGIN (RSA|OPENSSH|EC|DSA) PRIVATE KEY-----)' -- ':!*.md' ':!*.lock' ':!.env.example'; then
+            echo "::error::疑似密钥出现在源码中，请移除后再提交"
+            exit 1
+          fi
+          if git ls-files | grep -qE '(^|/)\.env$'; then
+            echo "::error::.env 不应入库"
+            exit 1
+          fi
+
+      # pre-commit 供本地开发者使用；CI 直接做等价校验，不克隆第三方 hook 仓库，
+      # 避免把门禁绑在外部网络/镜像的可用性上。
+      - name: Config sanity
+        run: |
+          uv run python - <<'PY'
+          import json
+          import tomllib
+          from pathlib import Path
+
+          import yaml
+
+          skip = {'.venv', 'data', 'workspace', '.git', '__pycache__'}
+          checked = 0
+          for path in Path('.').rglob('*'):
+              if not path.is_file() or skip.intersection(path.parts):
+                  continue
+              if path.suffix not in {'.yml', '.yaml', '.toml', '.json', '.md'}:
+                  continue
+              text = path.read_text(encoding='utf-8')
+              if path.suffix in {'.yml', '.yaml'}:
+                  yaml.safe_load(text)
+              elif path.suffix == '.toml':
+                  tomllib.loads(text)
+              elif path.suffix == '.json':
+                  json.loads(text)
+              # 运行时拼串：避免脚本里出现连续冲突标记，导致它把自己判成冲突文件。
+              if ('<' * 7 + ' ') in text or ('>' * 7 + ' ') in text:
+                  raise SystemExit(f'merge conflict marker in {path}')
+              checked += 1
+          print(f'config sanity OK: {checked} files')
+          PY
+
+  # 真实 MCP 子进程集成用例默认跳过，由独立 job 按需开启，避免把外部服务稳定性
+  # 绑进常规 PR 门禁。
+  integration:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen
+      - name: Real MCP integration (best effort)
+        working-directory: packages/agent
+        env:
+          RAG_INTEGRATION: "1"
+        run: uv run pytest tests -q -m integration

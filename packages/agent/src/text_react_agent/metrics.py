@@ -109,7 +109,7 @@ class Metrics:
                 for (route, klass, status), count in sorted(self._requests.items())
             ]
             latencies = {
-                route: _percentiles(list(samples))
+                route: percentiles(list(samples))
                 for route, samples in sorted(self._latencies.items())
             }
             total = sum(self._requests.values())
@@ -160,17 +160,29 @@ def _method_bucket(status_code: int) -> str:
     return f"{status_code // 100}xx"
 
 
-def _percentiles(samples: list[float]) -> dict[str, float]:
+def percentiles(samples: list[float], points: tuple[int, ...] = _PERCENTILES) -> dict[str, float]:
+    """计算分位数摘要（p50/p95/p99 + max + samples）。
+
+    公开而非下划线私有：评测模块（``text_react_agent.evaluation``）的耗时汇总需要
+    完全相同的口径，复用同一份实现，避免两处各写一套分位算法后对比数据不可比。
+
+    知识点：分位用「最近秩」近似（``round(p/100 * (n-1))`` 取有序数组下标），
+    实现 O(n log n) 排序、O(1) 查询，样本量小（进程内 ≤ 500）时足够且无依赖。
+    """
     if not samples:
         return {}
     ordered = sorted(samples)
     result: dict[str, float] = {}
-    for point in _PERCENTILES:
+    for point in points:
         index = min(len(ordered) - 1, max(0, round((point / 100) * (len(ordered) - 1))))
         result[f"p{point}"] = round(ordered[index], 1)
     result["max"] = round(ordered[-1], 1)
     result["samples"] = len(ordered)
     return result
+
+
+#: 向后兼容别名：既有内部调用点/测试仍可用旧名字。
+_percentiles = percentiles
 
 
 #: 进程级单例，API 与测试共用

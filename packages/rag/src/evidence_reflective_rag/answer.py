@@ -21,7 +21,8 @@ from dataclasses import dataclass
 
 from .bm25 import BM25Index, tokenize
 from .schemas import EvidenceSet
-from .textutil import normalize_temporal_text, split_aspects, temporal_constraints
+from .textutil import bigrams, normalize_temporal_text, split_aspects, temporal_constraints
+from .thresholds import ANSWER_SELECTOR_WEIGHTS
 
 _RE_HEADING = re.compile(r"(?m)^\s*#{1,6}\s+.*$")
 #: 中文句末标点，或后接空白/行尾的英文 .!?（负向回顾避免切在 "U.S." 这类缩写内部）
@@ -75,13 +76,8 @@ class SentenceCandidate:
     score: float = 0.0
 
 
-def _bigrams_of(text: str) -> set[str]:
-    compact = re.sub(r"[\W_]+", "", text, flags=re.UNICODE)
-    return {compact[index : index + 2] for index in range(len(compact) - 1)}
-
-
 def _is_near_duplicate(first: str, second: str, threshold: float = 0.85) -> bool:
-    left, right = _bigrams_of(first), _bigrams_of(second)
+    left, right = bigrams(first), bigrams(second)
     if not left or not right:
         return False
     return len(left & right) / len(left | right) >= threshold
@@ -95,7 +91,7 @@ class AnswerSelector:
         max_sentences: int = 2,
         min_score: float = 0.25,
         score_ratio: float = 0.55,
-        weights: tuple[float, float, float, float] = (0.35, 0.25, 0.15, 0.25),
+        weights: tuple[float, float, float, float] = ANSWER_SELECTOR_WEIGHTS,
     ):
         if max_sentences < 1:
             raise ValueError("max_sentences must be at least 1")

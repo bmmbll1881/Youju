@@ -377,12 +377,13 @@ def test_v1_v2_activation_keeps_old_version_queryable(container):
     assert len(container.repository.load_dense_chunks(v2)) > len(v1_chunks)
 
 
-def test_index_build_api_builds_and_activates_index(client, container):
+def test_build_index_activates_the_new_version(container):
+    """建索引的领域行为：返回新版本并原子切换 active 指针（不再经由 HTTP 层）。"""
     kb = container.repository.create_knowledge_base("API")
     container.ingestion.accept_upload(kb.id, "api.md", b"# API\nindex content")
-    response = client.post(f"/v1/knowledge-bases/{kb.id}/index-builds")
-    assert response.status_code == 200
-    version_id = response.json()["index_version_id"]
+
+    version_id = asyncio.run(container.ingestion.build_index(kb.id))
+
     assert container.repository.resolve_active_index(kb.id) == version_id
     assert container.repository.get_index_version(version_id).status is IndexStatus.ACTIVE
 

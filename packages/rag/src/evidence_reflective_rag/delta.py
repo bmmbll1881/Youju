@@ -212,27 +212,10 @@ def _item_for(
     attribute: str,
     hits: list,
 ) -> ComparedItem | None:
-    """找到「这个实体 + 这个指标」的原句。"""
-    for index, hit in enumerate(hits, start=1):
-        for sentence in comparison.sentences_of(hit.text):
-            if not entities.matches(entity, sentence):
-                continue
-            for fact in extract_facts(sentence):
-                if fact.attribute != attribute:
-                    continue
-                parsed = comparison.parse_value(fact.value)
-                if parsed is None:
-                    continue
-                value, _ = parsed
-                return ComparedItem(
-                    attribute=attribute,
-                    value=value,
-                    display=fact.value,
-                    sentence=sentence,
-                    citation=f"S{index}",
-                    label=entities.label_for(sentence) or entity.text,
-                )
-    return None
+    """找到「这个实体 + 这个指标」的原句（取值口径见 :func:`comparison.find_item`）。"""
+    return comparison.find_item(
+        list(enumerate(hits, start=1)), attribute, entity, fallback_label=entity.text
+    )
 
 
 def compute(plan: DeltaPlan, hits: list) -> DeltaOutcome:
@@ -252,10 +235,10 @@ def compute(plan: DeltaPlan, hits: list) -> DeltaOutcome:
 
     left = _item_for(plan.left, attribute, hits)
     right = _item_for(plan.right, attribute, hits)
-    missing = [
-        entity.text for entity, item in ((plan.left, left), (plan.right, right)) if item is None
-    ]
-    if missing:
+    if left is None or right is None:
+        missing = [
+            entity.text for entity, item in ((plan.left, left), (plan.right, right)) if item is None
+        ]
         return DeltaOutcome(None, f"no evidence for {attribute} on {', '.join(missing)}")
 
     return _outcome(left, right, attribute)

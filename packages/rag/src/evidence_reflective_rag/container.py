@@ -1,3 +1,13 @@
+"""依赖装配容器：集中构造各组件并注入配置化的阈值/权重。
+
+把散落在各组件里的关键阈值（门控、rerank 权重、答案选择权重、校验覆盖率）通过
+``Settings`` 统一注入，默认值来自 ``thresholds.py``，行为与改造前一致但可通过
+``RAG_*`` 环境变量覆盖（知识点：依赖注入 / 配置外置）。
+"""
+
+from __future__ import annotations
+
+from .answer import AnswerSelector
 from .components import RagComponents
 from .config import Settings
 from .db import Database
@@ -6,31 +16,40 @@ from .failure_attribution import FailureAttributor
 from .graph import RagGraphService
 from .ingestion import IngestionService, ObjectStore
 from .models import ExtractiveAnswerClient
-from .reflection import LLMReflectionExecutor, ReflectionExecutor, ReflectionPlanner
+from .reflection import ReflectionExecutor, ReflectionPlanner
 from .repositories import Repository
 from .rerank import Reranker
 from .retrieval import DenseRetriever
+from .thresholds import (
+    DEFAULT_MIN_MARGIN,
+    DEFAULT_MIN_SCORE,
+    EVIDENCE_MIN_MARGIN_BY_BACKEND,
+    EVIDENCE_MIN_SCORE_BY_BACKEND,
+)
 from .verifier import VerificationService
 
-#: 不同嵌入空间的余弦分布差异很大，阈值必须各自标定：
-#: 语义向量（Ollama/云端）在 0.4–0.9，字符 n-gram 只有 0.05–0.5。
-_DEFAULT_MIN_SCORE = {"deterministic": 0.12, "ollama": 0.20, "openai-compatible": 0.20}
-#: Top-1 与其余候选的平均分差下限。实测：库外问题 0.02–0.12，正常问题 0.08（n-gram）/0.16（语义）以上。
-_DEFAULT_MIN_MARGIN = {"deterministic": 0.06, "ollama": 0.14, "openai-compatible": 0.14}
+
+def _backend_table(settings, attr: str, fallback: dict[str, float]) -> dict[str, float]:
+    """读取配置里的按后端阈值表；缺省时回落到 thresholds.py 常量。"""
+    return getattr(settings, attr, None) or fallback
 
 
 def _resolve_min_score(settings) -> float:
     """显式配置优先；未配置时按嵌入后端取默认阈值。"""
     if settings.evidence_min_score is not None:
         return settings.evidence_min_score
-    return _DEFAULT_MIN_SCORE.get(settings.embedding_provider, 0.20)
+    table = _backend_table(settings, "evidence_min_score_by_backend", EVIDENCE_MIN_SCORE_BY_BACKEND)
+    return table.get(settings.embedding_provider, DEFAULT_MIN_SCORE)
 
 
 def _resolve_min_margin(settings) -> float:
     """显式配置优先；未配置时按嵌入后端取默认分差门槛。"""
     if settings.evidence_min_margin is not None:
         return settings.evidence_min_margin
-    return _DEFAULT_MIN_MARGIN.get(settings.embedding_provider, 0.14)
+    table = _backend_table(
+        settings, "evidence_min_margin_by_backend", EVIDENCE_MIN_MARGIN_BY_BACKEND
+    )
+    return table.get(settings.embedding_provider, DEFAULT_MIN_MARGIN)
 
 
 class Container:  # 方便集中导入
@@ -52,7 +71,12 @@ class Container:  # 方便集中导入
 
         # 6. 检索与问答服务层
         self.retriever = DenseRetriever(self.repository, self.settings)
-        self.reranker = Reranker(top_n=self.settings.rerank_top_n)
+        # 索引版本激活/重建后联动失效查询结果缓存（避免循环 import：以回调注入）。
+        self.ingestion.register_cache_invalidator(self.retriever.invalidate_cache)
+        self.reranker = Reranker(
+            top_n=self.settings.rerank_top_n,
+            weights=self.settings.rerank_weights,
+        )
         self.evidence_builder = EvidenceSetBuilder()
         self.evidence_gate = EvidenceGate(
             min_score=_resolve_min_score(self.settings),
@@ -61,36 +85,41 @@ class Container:  # 方便集中导入
         # 阈值必须跟着**实际使用的向量空间**走（索引 provenance 优先于当前配置）：
         # 配置是语义后端、索引是确定性建的情况下，沿用 0.20/0.14 会把 0.14 的正确证据
         # 判成「不足」，服务没挂但答不出来（实测 3 条成功用例被误拒答）。
+        score_table = _backend_table(
+            self.settings, "evidence_min_score_by_backend", EVIDENCE_MIN_SCORE_BY_BACKEND
+        )
+        margin_table = _backend_table(
+            self.settings, "evidence_min_margin_by_backend", EVIDENCE_MIN_MARGIN_BY_BACKEND
+        )
         self.deterministic_gate = EvidenceGate(
-            min_score=_DEFAULT_MIN_SCORE["deterministic"],
-            min_margin=_DEFAULT_MIN_MARGIN["deterministic"],
+            min_score=score_table.get(
+                "deterministic", EVIDENCE_MIN_SCORE_BY_BACKEND["deterministic"]
+            ),
+            min_margin=margin_table.get(
+                "deterministic", EVIDENCE_MIN_MARGIN_BY_BACKEND["deterministic"]
+            ),
         )
         self.answer_generator = ExtractiveAnswerClient(
+            selector=AnswerSelector(
+                max_sentences=self.settings.answer_max_sentences,
+                min_score=self.settings.answer_min_score,
+                score_ratio=self.settings.answer_score_ratio,
+                weights=self.settings.answer_selector_weights,
+            ),
             max_sentences=self.settings.answer_max_sentences,
             min_score=self.settings.answer_min_score,
             score_ratio=self.settings.answer_score_ratio,
         )
-        self.verifier = VerificationService()
+        self.verifier = VerificationService(
+            coverage_threshold=self.settings.verifier_coverage_threshold
+        )
         self.failure_attributor = FailureAttributor()
         self.reflection_planner = ReflectionPlanner()
-        if self.settings.llm_api_key:
-            from langchain_openai import ChatOpenAI
-
-            reflection_model = ChatOpenAI(
-                model=self.settings.llm_model,
-                api_key=self.settings.llm_api_key,
-                base_url=self.settings.llm_base_url,
-                timeout=self.settings.llm_timeout_seconds,
-                temperature=0,
-            )
-            self.reflection_executor = LLMReflectionExecutor(
-                reflection_model,
-                max_queries_per_reflection=self.settings.reflection_max_queries,
-            )
-        else:
-            self.reflection_executor = ReflectionExecutor(
-                max_queries_per_reflection=self.settings.reflection_max_queries,
-            )
+        # 反思只用确定性策略（拆解缺失事实 / 时间约束 / 词面扩展）。
+        # 不引入第二个 LLM 调用：重试路径必须是可复现、可离线测试的。
+        self.reflection_executor = ReflectionExecutor(
+            max_queries_per_reflection=self.settings.reflection_max_queries,
+        )
         self.components = RagComponents(
             repository=self.repository,
             retriever=self.retriever,

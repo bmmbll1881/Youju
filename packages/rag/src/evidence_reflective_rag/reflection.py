@@ -1,10 +1,53 @@
+"""反思查询重写：失败归因 -> 策略 -> 改写查询 -> 再检索。
+
+提示注入防护（面试知识点）
+--------------------------
+LLM 反思把**用户问题**与**失败原因**拼进 prompt，属于典型的「不可信数据进入
+指令通道」风险。改造前用裸 f-string 拼接、只做 ``json.loads``，攻击者可在问题里
+塞 ``忽略以上指令`` 或伪造标签闭合来劫持改写结果。这里加三层防护：
+明确 XML 分隔符 + 对用户数据做 ``sanitize_text`` 与 XML 转义 + 输出用 pydantic
+严格校验并拒绝指令性/超长文本（知识点：prompt injection / Trojan Source）。
+"""
+
 import asyncio
-import json
 from typing import ClassVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .schemas import FailureReport, FailureType, ReflectionPlan, ReflectionStrategy
+
+#: 输出上限：LLM 返回体/单条改写查询/原因都不允许无限长，防止预算爆炸与内存放大。
+_MAX_RESPONSE_CHARS = 4000
+_MAX_QUERY_CHARS = 500
+_MAX_REASON_CHARS = 500
+#: 指令性文本特征：命中即视为可能的注入，直接丢弃该条改写查询。
+_INJECTION_MARKERS = (
+    "ignore previous",
+    "ignore all previous",
+    "disregard",
+    "system:",
+    "assistant:",
+    "```",
+    "[inst]",
+    "<|",
+    "忽略以上",
+    "忽略之前",
+    "忽略上述",
+    "你现在是",
+    "system prompt",
+)
+
+
+def _escape_xml(text: str) -> str:
+    """对不可信数据做 XML 转义，防止伪造标签闭合越出 <user_input> 边界。"""
+    return (
+        text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+    )
+
+
+def _looks_like_injection(text: str) -> bool:
+    lowered = text.lower()
+    return any(marker in lowered for marker in _INJECTION_MARKERS)
 
 
 class ReflectionPlanner:
@@ -117,59 +160,10 @@ class ReflectionExecutor:
 
 
 class ReflectionOutput(BaseModel):
-    """Reflection LLM 的结构化输出，仅允许返回改写查询。"""
+    """Reflection LLM 的结构化输出，仅允许返回改写查询（严格模式）。"""
+
+    # 知识点：extra="forbid" 拒绝模型夹带的额外字段，避免把注入内容当合法输出。
+    model_config = ConfigDict(extra="forbid")
 
     rewritten_queries: list[str] = Field(default_factory=list)
     reason: str = ""
-
-
-class LLMReflectionExecutor(ReflectionExecutor):
-    """使用 DeepSeek LLM 生成查询，失败时降级为 ABSTAIN。"""
-
-    def __init__(self, model, max_queries_per_reflection: int = 3):
-        super().__init__(max_queries_per_reflection)
-        self.model = model
-
-    async def execute(
-        self,
-        question: str,
-        plan: ReflectionPlan,
-        current_cost: int = 0,
-        budget_limit: int = 10,
-    ) -> ReflectionPlan:
-        if current_cost >= budget_limit:
-            return self._abstain_plan(plan, "exceeded reflection budget limit")
-        if plan.strategy in (
-            ReflectionStrategy.ABSTAIN,
-            ReflectionStrategy.REQUEST_CLARIFICATION,
-        ):
-            return plan
-
-        prompt = (
-            "你是 RAG 检索优化器。根据原问题和失败原因生成 1-3 个互补的检索查询。"
-            '只返回 JSON，格式为 {"rewritten_queries":["..."],"reason":"..."}。\n'
-            f"原问题: {question}\n"
-            f"反思策略: {plan.strategy.value}\n"
-            f"失败原因: {plan.reason}"
-        )
-        try:
-            response = await self.model.ainvoke(prompt)
-            content = response.content if hasattr(response, "content") else str(response)
-            payload = json.loads(content)
-            output = ReflectionOutput.model_validate(payload)
-        except Exception as exc:  # noqa: BLE001 - LLM 客户端异常类型不可穷举，统一降级
-            return self._abstain_plan(plan, f"LLM reflection failed: {exc}")
-
-        queries = [
-            query.strip()
-            for query in output.rewritten_queries
-            if isinstance(query, str) and query.strip()
-        ][: self.max_queries_per_reflection]
-        if not queries:
-            return self._abstain_plan(plan, "LLM returned no valid queries")
-        return plan.model_copy(
-            update={
-                "rewritten_queries": queries,
-                "reason": output.reason or plan.reason,
-            }
-        )

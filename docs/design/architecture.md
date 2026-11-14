@@ -41,6 +41,39 @@ Agent 按「工具」粒度决策（模型选一个工具 → 一次 observation
 Agent 也无法表达「只检索不生成」这类 `rag_retrieve` 级意图——尽管引擎本身支持。
 这是刻意取舍（见 [constraints.md](constraints.md) C01），不是待补的功能缺口。
 
+### 1.2 治理后的横切层（企业级优化专项）
+
+业务分层不变，新增的四个**横切关注点**各自独立成模块，两个包各有一套、互不 import，
+避免为了复用把两个本来靠 MCP 解耦的进程重新编译期耦合：
+
+```text
+                    ┌──────── 接入层（api / openai_compat / CLI / mcp_server）────────┐
+                    │  鉴权 · 限流 · 请求体上限 · 错误码映射 · trace_id 注入          │
+                    ├──────────────────────────────────────────────────────────────┤
+                    │  编排层（agent.py ReAct / graph.py StateGraph）                 │
+                    ├──────────────────────────────────────────────────────────────┤
+                    │  领域层（检索 / 门控 / 确定性推理 / 校验 / 归因）               │
+                    ├──────────────────────────────────────────────────────────────┤
+                    │  基础设施层（db / repositories / ObjectStore / MCP client）     │
+                    └──────────────────────────────────────────────────────────────┘
+       横切：errors.py（异常与错误码）· config.py（类型化配置）· observability.py / logger.py
+             （结构化日志与计时）· cache.py（TTLCache）· security.py（安全边界）
+             · thresholds.py（阈值单一事实来源，仅 RAG 侧）
+```
+
+依赖方向规则（由 code review 与 CI 共同约束）：
+
+1. **横切层不依赖领域层**：异常、配置、日志、缓存只依赖标准库；
+   改造前 `errors.py` 反向 import `agent.py` 的依赖关系已消除（异常类定义在 `errors.py`，
+   业务模块 re-export 别名保持兼容）。
+2. **接入层负责协议转换**：HTTP 状态码、SSE 事件、OpenAI `type` 只在接入层决定；
+   领域层只抛带错误码的异常，不知道自己被哪个接口调用。
+3. **基础设施层不感知业务语义**：`db.py` 只提供连接/事务/序列化原语，
+   所有 SQL 集中在 `repositories.py`；编排层通过 `container.py` 注入依赖，不自己造客户端。
+4. **生命周期统一在 lifespan**：HTTP 客户端、SQLite 连接、MCP 子进程的关闭钩子只有一处。
+
+逐项落地与验证见 [演进记录 §2](../history.md)。
+
 ## 2. RAG 流水线（LangGraph 状态机）
 
 ```text
@@ -153,6 +186,22 @@ query ─┬─ Dense（余弦，字符 n-gram / 真实 embedding）─┐
 | 关键词无命中 | 自动退化为纯 Dense | 行为与未启用混合检索一致 |
 | 向量缓存 | 按索引版本缓存向量矩阵与 BM25 索引 | 20k 片段实测 9.8s → 127ms |
 
+> 存储形态（向量以 `chunks.embedding` JSON 存放、何时该换二进制或引入 ANN）与「候选生成后端
+> 可插拔」的分层与触发条件，见 [演进记录 §6.1](../history.md)。
+
+### 5.1 高级召回（可选，默认关闭）
+
+| 能力 | 开启方式 | 作用点 |
+|---|---|---|
+| 父块上下文 / 子块检索 | `RAG_CHUNK_STRATEGY=parent_child` | 分块两级粒度；命中子块回填 `context_text` |
+| 父块召回 | `RAG_RETRIEVAL_UNIT=parent` | 检索单元换成父块，子块作为精确上下文 |
+| 向量索引（IVF） | `RAG_RETRIEVAL_ENGINE=ivf` | 候选生成走 `.npz` 倒排桶索引，缺失自动回退精确扫描 |
+| 查询重写 × 多路召回 | `RAG_ENABLE_QUERY_REWRITE=true` | 归一化/去疑问词/同义/季度/并列拆分，各自检索后 RRF 统一融合 |
+
+不变量不变：`dense_score` 仍是真实余弦（门控用它），`fused_score` 只用于排序；
+默认配置（flat + exact + 关重写）与改造前逐位一致。实现与选型见
+[advanced-retrieval.md](advanced-retrieval.md)。
+
 ## 6. 答案生成与校验
 
 生成：抽取式，从命中片段里挑**回答问题所需的最少整句**（coverage / BM25 / 时间约束 /
@@ -240,7 +289,12 @@ Agent 侧的 `REQUIRED_TOOLS` 只校验 `knowledge_search` 存在。其余 4 个
 `reason` 是本次失败的具体原因（缺哪条证据、哪个时间对不上）。它和 `failure_type` 分工不同：
 前者给人看，后者用于聚合统计。
 
-知识库解析优先级：`kb_` 前缀 ID → 精确名称 → 别名（`RAG_MCP_KB_ALIASES`）→ 默认库（`RAG_MCP_DEFAULT_KB`）。
+知识库解析优先级：`kb_` 前缀 ID → 精确名称 → 别名 → 默认库。
+
+> **两套变量别混淆**：`RAG_MCP_KB_ALIASES` / `RAG_MCP_DEFAULT_KB` 是 **Agent 侧**配置（`.env`、
+> `mcp_client.py` 读取并用于提示词生成）；启动 MCP 子进程时，Agent 会把它们转换成
+> **引擎侧**的 `RAG_KB_ALIASES` / `RAG_DEFAULT_KB` 写入子进程环境（`mcp_client.py` 的环境变量白名单），
+> 引擎 `Settings` 与 `mcp_server.py` 读的是后者。两套命名都有意保留，不要互相替换。
 
 ### 8.2 HTTP（Agent 侧）
 

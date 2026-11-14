@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -22,8 +23,19 @@ from dataclasses import dataclass, field
 DEFAULT_PROMPT_PRICE_PER_MTOK = 2.0
 DEFAULT_COMPLETION_PRICE_PER_MTOK = 8.0
 
+_PRICE_ENV: dict[str, float] = {
+    "LLM_PRICE_PROMPT_PER_MTOK": DEFAULT_PROMPT_PRICE_PER_MTOK,
+    "LLM_PRICE_COMPLETION_PER_MTOK": DEFAULT_COMPLETION_PRICE_PER_MTOK,
+}
 
-def _price(name: str, default: float) -> float:
+# 知识点：模块级解析一次。改造前每次 estimate_cost() 都读两次 env 并做 float 解析；
+# 单价属于启动期配置，缓存到进程生命周期结束即可。显式 reset_price_cache() 供测试
+# 在 monkeypatch 环境变量后强制重读（见 tests/conftest.py 的 autouse fixture）。
+_PRICE_CACHE: dict[str, float] | None = None
+_PRICE_LOCK = threading.Lock()
+
+
+def _parse_price(name: str, default: float) -> float:
     raw = os.getenv(name)
     if raw is None or not raw.strip():
         return default
@@ -32,6 +44,30 @@ def _price(name: str, default: float) -> float:
     except ValueError:
         return default
     return value if value >= 0 else default
+
+
+def reset_price_cache() -> None:
+    """清空单价缓存；测试改了环境变量后调用即可让下次估算重新解析。"""
+    global _PRICE_CACHE
+    with _PRICE_LOCK:
+        _PRICE_CACHE = None
+
+
+def effective_prices() -> dict[str, float]:
+    """返回当前生效的单价表（惰性解析一次，双重检查锁保护）。"""
+    global _PRICE_CACHE
+    if _PRICE_CACHE is None:
+        with _PRICE_LOCK:
+            if _PRICE_CACHE is None:
+                _PRICE_CACHE = {
+                    name: _parse_price(name, default) for name, default in _PRICE_ENV.items()
+                }
+    return _PRICE_CACHE
+
+
+def _price(name: str, default: float) -> float:
+    """读取单个单价（命中进程级缓存，不再每次读 env）。"""
+    return effective_prices().get(name, default)
 
 
 def estimate_cost(prompt_tokens: int, completion_tokens: int) -> float:

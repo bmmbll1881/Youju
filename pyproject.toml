@@ -25,13 +25,78 @@ dev = [
     "pytest-asyncio==0.25.3",
     "pytest-cov==6.0.0",
     "ruff==0.16.6",
-    "ragas>=0.2,<0.3",
-    "langchain-community>=0.3,<0.4",
-    "langchain-ollama",
-    "datasets",
-    "pandas",
+    "mypy>=1.13,<3",
+    "pre-commit>=4.0,<5",
+    "vulture>=2.14",
+    "radon>=6.0",
+    "deptry>=0.21",
+    "pylint>=3.3",
+    "import-linter>=2.1",
+    "pyupgrade>=3.19",
 ]
 
 [tool.ruff]
 line-length = 100
 exclude = [".venv", "data", "workspace", ".pytest_cache", ".ruff_cache"]
+
+# 渐进式类型检查：现有代码注解覆盖不均，先守住「有注解的函数」与缺失导入，
+# 不强制 disallow_untyped_defs，避免一次性产生上千条历史告警而失去门禁意义。
+# 新增/重构模块要求完整注解，由 code review 与 CI 的 mypy 步骤共同约束。
+[tool.mypy]
+python_version = "3.11"
+check_untyped_defs = false
+ignore_missing_imports = true
+follow_imports = "silent"
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = false
+show_error_codes = true
+exclude = ["(^|/)(tests|demo|evaluation|\\.venv|data|workspace)/"]
+
+[[tool.mypy.overrides]]
+module = ["text_react_agent.*", "evidence_reflective_rag.*"]
+warn_return_any = false
+
+# ---------------------------------------------------------------- 代码减负工具链
+# 设计原则（来自实践）：先 reporting、看误报、调阈值，再把稳定的提升为阻断。
+# 这四个工具各自回答一个不同的问题，不重复：
+#   vulture  → 有没有没人调用的代码    radon    → 有没有难维护的函数
+#   pylint   → 有没有复制粘贴的段落    deptry   → 依赖声明与使用是否一致
+
+[tool.vulture]
+min_confidence = 80
+paths = ["packages/rag/src", "packages/agent/src"]
+# thread_local 是对齐 redis-py `lock()` 签名的兼容参数（有测试断言它被传入），
+# 属故意的未使用参数，不是死代码。
+ignore_names = ["thread_local"]
+
+[tool.pylint.main]
+py-version = "3.11"
+jobs = 0
+# 只启用重复代码检查：其余规则由 ruff 覆盖，避免两套风格规则互相打架。
+disable = ["all"]
+enable = ["duplicate-code"]
+ignore-paths = ["^packages/.*/(tests|demo|evaluation)/"]
+
+[tool.pylint.similarities]
+# 8 行起报：低于 8 行的相似多为「同一数据结构的两次构造」，抽象收益为负。
+min-similarity-lines = 8
+
+[tool.deptry]
+# uv workspace 下 deptry 无法正确解析「成员包自己声明的依赖」，
+# 会把 numpy/pydantic/langgraph 等误报为 transitive（DEP003）；
+# 测试与脚本目录本就使用 dev 依赖（DEP004）。这两类在这里统一忽略。
+ignore = ["DEP003", "DEP004"]
+extend_exclude = ["packages/.*/(tests|demo|evaluation)"]
+known_first_party = ["evidence_reflective_rag", "text_react_agent"]
+
+[tool.importlinter]
+root_packages = ["evidence_reflective_rag", "text_react_agent"]
+
+# 架构契约：rag 是被 MCP 子进程托管的引擎，绝不能反向依赖问答服务。
+# 这条一旦被破坏，两个包就不再能独立部署（也就失去"进程边界"这个设计前提）。
+[[tool.importlinter.contracts]]
+name = "知识库引擎不得反向依赖问答服务"
+type = "forbidden"
+source_modules = ["evidence_reflective_rag"]
+forbidden_modules = ["text_react_agent"]

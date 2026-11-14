@@ -1,3 +1,11 @@
+"""领域 DTO（pydantic 模型），全链路共享的数据结构。
+
+检索结果 ``RetrievalHit`` 保留 dense/bm25/fused/rerank 全部信号，供融合与重排使用；
+``chunk_level`` / ``parent_chunk_id`` / ``context_text`` 表达父子分块的两种粒度。
+
+说明：本项目只保留一条对外链路（MCP 工具），因此不再维护 HTTP 请求/响应模型。
+"""
+
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
@@ -115,6 +123,10 @@ class Chunk(BaseModel):
     contextual_text: str  # 含上下文的增强文本
     source: SourceLocation
     embedding: list[float] = Field(default_factory=list)
+    #: flat（普通）/ parent（父块，给上下文）/ child（子块，检索单元）
+    level: str = "flat"
+    #: 子块所属父块 id；父块或普通块为 None
+    parent_id: str | None = None
 
 
 class Run(BaseModel):
@@ -153,6 +165,15 @@ class RetrievalHit(BaseModel):
     fused_score: float = 0.0
     #: rerank 后的多信号组合分（仅用于排序；0.0 表示未参与重排）
     rerank_score: float = 0.0
+    # ---- 多路召回 / 父子分块的附加信号（只增不改，默认值保证旧调用方无感）----
+    #: 命中的是哪一级块：flat / child / parent
+    chunk_level: str = "flat"
+    #: 子块所属父块 id（父子分块开启时有值）
+    parent_chunk_id: str | None = None
+    #: 父块全文（父子分块开启时用于给答案补上下文；``text`` 保持检索单元原文不变）
+    context_text: str | None = None
+    #: 本命中被哪些召回通道捞到（dense / bm25 / rewrite:xxx），用于可观测与调参
+    channels: list[str] = Field(default_factory=list)
 
 
 class RetrievalResult(BaseModel):
@@ -227,46 +248,6 @@ class ReflectionPlan(BaseModel):
     rewritten_queries: list[str] = []
     retrieval_options: dict[str, Any] = {}
     reason: str
-
-
-# 4. API 契约
-
-
-class UploadResponse(BaseModel):
-    id: str
-    filename: str
-    status: DocumentStatus
-
-
-class DocumentRead(Document):
-    pass
-
-
-class RetrieveRequest(BaseModel):
-    knowledge_base_id: str
-    query: str
-    top_k: int | None = None
-    index_version_id: str | None = None
-
-
-class RetrieveResponse(RetrievalResult):
-    pass
-
-
-class QueryRequest(BaseModel):
-    knowledge_base_id: str
-    question: str
-
-
-class QueryResponse(BaseModel):
-    run_id: str
-    answer: str | None = None
-    route: Route
-
-
-class RunDetail(BaseModel):
-    run: Run
-    traces: list[TraceEvent] = Field(default_factory=list)
 
 
 # SourceLocation 定义在 Chunk 之后，Python 运行时无法提前解析类型注解 ， 修复前向引用

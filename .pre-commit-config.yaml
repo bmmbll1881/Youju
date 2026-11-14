@@ -1,0 +1,60 @@
+# 提交前质量门禁：与 .github/workflows/ci.yml 保持同一套判据。
+# 安装：uv run pre-commit install   （需先把 pre-commit 加入 dev 依赖组）
+# 手动全量：uv run pre-commit run --all-files
+# 说明：钩子统一走 `uv run`，确保与 CI 使用同一个锁文件与虚拟环境，避免本地/CI 行为漂移。
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: ^(uv\.lock|.*\.jsonl)$
+      - id: end-of-file-fixer
+        exclude: ^(uv\.lock|.*\.jsonl)$
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ["--maxkb=2048"]
+        exclude: ^uv\.lock$
+      - id: detect-private-key
+        exclude: ^\.env\.example$
+      - id: mixed-line-ending
+        args: ["--fix=lf"]
+
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check (lint)
+        entry: uv run ruff check --fix
+        language: system
+        types: [python]
+        pass_filenames: true
+
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format
+        language: system
+        types: [python]
+        pass_filenames: true
+
+      - id: mypy
+        name: mypy (type check)
+        entry: uv run mypy
+        language: system
+        types: [python]
+        pass_filenames: false
+        args:
+          - packages/agent/src/text_react_agent
+          - packages/rag/src/evidence_reflective_rag
+
+      - id: forbid-env-commit
+        name: forbid committing .env or private keys
+        # 折叠块标量：避免脚本里的冒号被 YAML 当成映射分隔符。
+        # 末尾的 `--` 是 bash -c 的 $0 占位，保证所有文件名都进入 $@。
+        entry: >-
+          bash -c 'for f in "$@"; do
+          case "$f" in *.env|.env|*.pem|*_rsa|*_dsa)
+          echo "blocked secret file $f"; exit 1;; esac; done' --
+        language: system
+        pass_filenames: true

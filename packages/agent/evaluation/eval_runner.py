@@ -6,7 +6,6 @@ import argparse
 import asyncio
 import json
 import os
-import re
 import tempfile
 import time
 import uuid
@@ -20,6 +19,7 @@ from demo.scripted_llm import ScriptedLLM
 from text_react_agent import tools
 from text_react_agent.agent import call_llm
 from text_react_agent.agent import run_agent as _run_agent
+from text_react_agent.evaluation import check_expected as _check_expected
 
 run_agent = _run_agent
 
@@ -79,18 +79,13 @@ def isolated_workspace(path: Path):
 
 
 def check_expected(output: str, expected: Any) -> bool:
-    if isinstance(expected, list):
-        return all(str(item).lower() in output.lower() for item in expected)
-    if isinstance(expected, dict):
-        all_items = expected.get("all", [])
-        any_items = expected.get("any", [])
-        regex_items = expected.get("regex", [])
-        if not all(str(item).lower() in output.lower() for item in all_items):
-            return False
-        if any_items and not any(str(item).lower() in output.lower() for item in any_items):
-            return False
-        return all(re.search(pattern, output, re.IGNORECASE) for pattern in regex_items)
-    return False
+    """期望匹配（兼容入口）。
+
+    实现已收敛到 ``text_react_agent.evaluation.check_expected``：脚本与评测引擎共用
+    同一份断言口径，避免「本地脚本绿、引擎红」这类两套实现导致的分歧。
+    保留本函数是为了既有测试与外部脚本的 ``eval_runner.check_expected`` 调用不变。
+    """
+    return _check_expected(output, expected)
 
 
 def _write_setup(workspace: Path, setup: Iterable[dict[str, str]]) -> None:

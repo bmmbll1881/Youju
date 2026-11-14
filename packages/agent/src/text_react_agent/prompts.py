@@ -9,7 +9,12 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any
 
-from text_react_agent.config import RAG_MCP_DEFAULT_KB, RAG_MCP_KB_ALIASES
+from text_react_agent.config import (
+    ALLOWED_SUFFIXES,
+    MAX_WRITE_CHARS,
+    RAG_MCP_DEFAULT_KB,
+    RAG_MCP_KB_ALIASES,
+)
 from text_react_agent.tools import MCP_TOOL_SPECS, TOOL_REGISTRY
 
 _PROMPT_TEMPLATE = """你是一个文本处理 ReAct Agent，负责在工作目录内安全地读写文件。
@@ -19,9 +24,9 @@ _PROMPT_TEMPLATE = """你是一个文本处理 ReAct Agent，负责在工作目�
 
 约束条件：
 - 所有路径必须相对于工作目录，禁止使用绝对路径或 ../ 越界访问。
-- 只允许操作 .txt、.json、.md 文件。
+- 只允许操作以下后缀的文件：{allowed_suffixes}。
 - write_file 的 mode 只能是 w（覆盖）或 a（追加）。
-- 单次写入内容不得超过 1,000,000 个字符。
+- 单次写入内容不得超过 {max_write_chars} 个字符。
 - 每轮只能执行一个工具；得到 Observation 后才能决定下一步。
 - 不要使用 Markdown 代码围栏。
 - Action Input 必须是合法且完整的 JSON 对象，键和字符串值使用双引号。
@@ -110,9 +115,14 @@ def build_system_prompt() -> str:
     knowledge_rules = (
         _KNOWLEDGE_RULES.replace("{library_hint}", _library_hint()) if MCP_TOOL_SPECS else ""
     )
+    # 知识点：单一事实来源。后缀白名单与写入上限从 config 动态生成，
+    # 不再把「3 种后缀 / 1,000,000 字符」这类与运行时不符的数字写死在提示词里。
+    suffixes = "、".join(sorted(ALLOWED_SUFFIXES))
     return (
         _PROMPT_TEMPLATE.replace("{tool_list}", tool_list)
         .replace("{knowledge_rules}", knowledge_rules)
+        .replace("{allowed_suffixes}", suffixes)
+        .replace("{max_write_chars}", f"{MAX_WRITE_CHARS:,}")
         .strip()
     )
 

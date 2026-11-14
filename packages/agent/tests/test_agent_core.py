@@ -597,7 +597,7 @@ def test_knowledge_search_is_registered_as_mcp_spec():
 
 @pytest.mark.asyncio
 async def test_execute_tool_async_routes_to_backend():
-    stub = knowledge_backend.StubKnowledgeBackend(
+    stub = StubKnowledgeBackend(
         {"status": "success", "answer": "营收 100 万 [S1]", "citations": ["S1"]}
     )
     knowledge_backend.set_backend(stub)
@@ -628,7 +628,7 @@ async def test_disabled_backend_returns_disabled_status():
 @pytest.mark.asyncio
 async def test_knowledge_result_reaches_observation_as_json():
     """端到端（不启子进程）：工具返回 dict → observation 是合法 JSON 且保留引用。"""
-    stub = knowledge_backend.StubKnowledgeBackend(
+    stub = StubKnowledgeBackend(
         {
             "status": "success",
             "route": "success",
@@ -1007,3 +1007,28 @@ def test_file_tool_suffixes_are_subset_of_ingest_formats():
     )
     # 反向不成立：二进制 / 标记格式只导入，不交给文件工具读写。
     assert {".pdf", ".docx", ".html"} <= SUPPORTED_DOC_SUFFIXES - allowed
+
+
+class StubKnowledgeBackend:
+    """测试替身：按顺序返回预置结果，或抛出预置异常（仅测试用，不进驻生产模块）。"""
+
+    def __init__(self, responses, *, delay: float = 0.0) -> None:
+        if isinstance(responses, (dict, Exception)):
+            responses = [responses]
+        self._responses = list(responses)
+        self._delay = delay
+        self.calls: list[tuple[str, str | None]] = []
+        self.closed = False
+
+    async def search(self, question: str, knowledge_base: str | None = None):
+        self.calls.append((question, knowledge_base))
+        if self._delay:
+            await asyncio.sleep(self._delay)
+        index = min(len(self.calls) - 1, len(self._responses) - 1)
+        response = self._responses[index]
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    async def aclose(self) -> None:
+        self.closed = True

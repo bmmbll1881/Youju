@@ -1,10 +1,17 @@
-"""Evidence-reflective RAG 的 LangGraph 工作流。"""
+"""Evidence-reflective RAG 的 LangGraph 工作流。
 
+可观测性：每个节点用 ``_instrument`` 包装，``timed`` 上下文管理器记录 stage 耗时与
+异常（结构化日志带 event/duration_ms/status），不改动流水线逻辑本身。
+"""
+
+import functools
+import inspect
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
 from . import comparison, delta, multihop
+from .observability import timed
 from .schemas import (
     EvidenceDecision,
     EvidenceDecisionType,
@@ -12,6 +19,25 @@ from .schemas import (
     Route,
     VerificationStatus,
 )
+
+
+def _instrument(name, fn):
+    """为 Graph 节点套一层耗时打点，兼容同步/异步节点（知识点：装饰器 + ContextVar）。"""
+    if inspect.iscoroutinefunction(fn):
+
+        @functools.wraps(fn)
+        async def async_wrapper(state):
+            with timed(f"node.{name}"):
+                return await fn(state)
+
+        return async_wrapper
+
+    @functools.wraps(fn)
+    def sync_wrapper(state):
+        with timed(f"node.{name}"):
+            return fn(state)
+
+    return sync_wrapper
 
 
 class RagGraphState(TypedDict, total=False):
@@ -409,13 +435,13 @@ def build_rag_graph(components, checkpointer=None):
         return "retrieve" if plan and plan.rewritten_queries else "finalize"
 
     graph = StateGraph(RagGraphState)
-    graph.add_node("initialize", initialize)
-    graph.add_node("retrieve", retrieve)
-    graph.add_node("evidence_gate", evidence_gate)
-    graph.add_node("reflection", reflection)
-    graph.add_node("generation", generation)
-    graph.add_node("verification", verification)
-    graph.add_node("finalize", finalize)
+    graph.add_node("initialize", _instrument("initialize", initialize))
+    graph.add_node("retrieve", _instrument("retrieve", retrieve))
+    graph.add_node("evidence_gate", _instrument("evidence_gate", evidence_gate))
+    graph.add_node("reflection", _instrument("reflection", reflection))
+    graph.add_node("generation", _instrument("generation", generation))
+    graph.add_node("verification", _instrument("verification", verification))
+    graph.add_node("finalize", _instrument("finalize", finalize))
     graph.add_edge(START, "initialize")
     graph.add_edge("initialize", "retrieve")
     graph.add_edge("retrieve", "evidence_gate")

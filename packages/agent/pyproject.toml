@@ -18,8 +18,6 @@ dependencies = [
     "starlette==0.41.3",
     "uvicorn[standard]==0.34.0",
     "mcp>=1.0,<2.0",
-    # 与知识库引擎保持同一 Web 栈，避免 SSE 依赖冲突。
-    "sse-starlette<3",
 ]
 
 [project.scripts]

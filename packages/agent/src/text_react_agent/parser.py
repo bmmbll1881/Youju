@@ -1,8 +1,17 @@
-"""解析模型返回的 ReAct 文本协议。"""
+"""解析模型返回的 ReAct 文本协议。
+
+JSON 部分不再手写括号匹配：用一个模块级 ``json.JSONDecoder`` 的 ``raw_decode``
+在指定偏移处解析对象（它内部已经正确处理字符串、转义与嵌套）。知识点：``raw_decode``
+是标准库的「从任意位置解析一个 JSON 值」入口，比自写状态机少一类边界 bug
+（转义引号、字符串里的花括号、Unicode 转义），行为上等价且更快。
+"""
 
 import json
 import re
 from dataclasses import dataclass
+
+#: 复用一个解码器实例：``raw_decode`` 无状态，重复构造纯属浪费。
+_JSON_DECODER = json.JSONDecoder()
 
 
 @dataclass
@@ -24,45 +33,22 @@ def _strip_fences(text: str) -> str:
 
 
 def _extract_json_object(text: str, start: int) -> tuple[dict | None, int | None]:
-    """从指定位置读取一个完整且独占后续内容的 JSON 对象。"""
+    """从指定位置读取一个完整且独占后续内容的 JSON 对象。
+
+    ``raw_decode`` 返回 ``(值, 结束位置)``；这里额外要求「对象之后除空白外没有其它内容」，
+    与历史协议（``Action Input`` 必须是一整段 JSON）保持一致。
+    """
     remainder = text[start:].lstrip()
     if not remainder.startswith("{"):
         return None, None
-    brace_start = start + len(text[start:]) - len(remainder)
-    end_pos = _find_matching_brace(text, brace_start)
-    if end_pos is None or text[end_pos + 1 :].strip():
-        return None, None
+    brace_start = len(text) - len(remainder)
     try:
-        return json.loads(text[brace_start : end_pos + 1]), end_pos + 1
+        parsed, end_pos = _JSON_DECODER.raw_decode(text, brace_start)
     except json.JSONDecodeError:
         return None, None
-
-
-def _find_matching_brace(text: str, brace_start: int) -> int | None:
-    """找到起始左花括号对应的右花括号，忽略字符串内的括号。"""
-    if text[brace_start] != "{":
-        return None
-    in_string = False
-    escape = False
-    depth = 0
-    for index in range(brace_start, len(text)):
-        char = text[index]
-        if in_string:
-            if escape:
-                escape = False
-            elif char == "\\":
-                escape = True
-            elif char == '"':
-                in_string = False
-        elif char == '"':
-            in_string = True
-        elif char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-            if depth == 0:
-                return index
-    return None
+    if not isinstance(parsed, dict) or text[end_pos:].strip():
+        return None, None
+    return parsed, end_pos
 
 
 def parse_response(text: str) -> ParseResult:

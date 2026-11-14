@@ -73,3 +73,9 @@ def split_aspects(question: str) -> list[str]:
         if len(aspect) >= 2:
             aspects.append(aspect)
     return aspects if 2 <= len(aspects) <= 3 else []
+
+
+def bigrams(text: str) -> set[str]:
+    """去掉标点与空白后的字符二元组（答案去重与引用覆盖率校验共用一份实现）。"""
+    compact = re.sub(r"[\W_]+", "", text, flags=re.UNICODE)
+    return {compact[index : index + 2] for index in range(len(compact) - 1)}

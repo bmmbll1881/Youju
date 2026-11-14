@@ -1,0 +1,22 @@
+# 构建上下文瘦身：镜像只需要源码、锁文件与包定义。
+# 不加这个文件，.venv（数百 MB）、data/（业务数据）、.git 都会被打进构建上下文。
+.git
+.venv
+.idea
+.mypy_cache
+.ruff_cache
+.pytest_cache
+.coverage
+data
+workspace
+docs
+tests
+**/__pycache__
+**/*.pyc
+**/tests
+.env
+.env.*
+!.env.example
+*.sqlite3
+*.npz
+*.log

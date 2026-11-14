@@ -24,10 +24,14 @@ packages/rag/
 │   ├── factcheck.py  verifier.py  scoring.py   # 事实级校验 / 三道校验 / 判分口径
 │   ├── failure_attribution.py  # 失败归因（failure_type + detail）
 │   ├── mcp_server.py  api.py   # MCP 工具与 HTTP API
+│   ├── errors.py  observability.py   # 领域异常 / 稳定错误码、结构化日志与节点耗时
+│   ├── cache.py  security.py  thresholds.py  # TTL LRU、上传三闸、阈值单一事实来源
+│   ├── vector_store.py         # 向量索引（精确 / IVF）+ .npz 存取（候选生成后端）
+│   ├── query_rewrite.py        # 查询重写（归一化/去疑问词/同义/季度/并列拆分）
 │   └── config.py ingestion.py repositories.py db.py …
 ├── demo/                       # 演示语料 + cases.json（两端共用测试数据）+ seed/run
 ├── evaluation/                 # 评测器与数据集
-└── tests/                      # 9 个按域组织的测试文件
+└── tests/                      # 12 个按域组织的测试文件（含治理专项、BM25 等价性、高级检索）
 ```
 
 ## 单独运行
@@ -44,7 +48,7 @@ uv run python -m demo.run_demo
 uv run python -m demo.seed_demo --data-dir demo/data
 uv run python -m demo.run_demo --data-dir demo/data
 
-# 测试（389 项，覆盖率 92%）
+# 测试（564 项，覆盖率 91%）
 uv run pytest -q
 uv run pytest -q --cov=src/evidence_reflective_rag --cov-report=term
 ```

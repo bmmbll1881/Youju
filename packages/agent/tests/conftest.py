@@ -18,6 +18,17 @@ def pytest_pyfunc_call(pyfuncitem):
     return None
 
 
+@pytest.fixture(autouse=True)
+def _fresh_price_cache():
+    """单价是模块级缓存，每个用例前重置，保证 monkeypatch 环境变量一定生效。
+
+    知识点：缓存需要在测试间隔离，否则前一条用例解析出的单价会污染后一条用例。
+    """
+    from text_react_agent.usage import reset_price_cache
+
+    reset_price_cache()
+
+
 @pytest.fixture
 def workspace(monkeypatch, tmp_path):
     monkeypatch.setenv("WORK_SPACE", str(tmp_path))

@@ -12,15 +12,19 @@
    留下半截工具输出，模型会读到没有上下文的残句。
 """
 
+import threading
 from collections.abc import Awaitable, Callable
 
 from text_react_agent.config import config
 from text_react_agent.logger import log_event
 
-# 模块级全局标志，防止压缩过程中再次触发压缩
-# 正在压缩中的消息列表集合（按 id 区分会话），
-# 仅阻止同一对话在压缩期间被再次触发压缩，不同会话可并发进行
-_compressing: set[int] = set()
+# 知识点：全局可变状态必须加锁。改造前用 ``set[int]`` + ``id(messages)``，既没有锁
+# （GIL 只保证单条字节码原子，不保证 check-then-act 的复合操作），又因 list 不可
+# weakref、id 可能在对象回收后被复用而误判为「同一会话正在压缩」。
+# 这里改成 dict[id, messages]：持有对消息列表的**强引用**，压缩期间该对象不会被回收，
+# id 复用问题自然消失；再用 threading.Lock 把 check-then-act 变成原子段。
+_compressing: dict[int, list[dict]] = {}
+_compressing_lock = threading.Lock()
 
 # LLM 调用类型别名
 LLMCallable = Callable[[list[dict[str, str]], str | None, str, int | None], Awaitable[str]]
@@ -114,10 +118,10 @@ async def compress_conversation(
         压缩后的消息列表；无法压缩或摘要失败时返回原始 ``messages``（调用方按同一对象判断）。
     """
     key = id(messages)
-    if key in _compressing:
-        return messages
-
-    _compressing.add(key)
+    with _compressing_lock:
+        if key in _compressing:
+            return messages
+        _compressing[key] = messages
     try:
         recent_messages = _align_to_user_turn(messages, keep_recent)
         condensed_count = len(messages) - len(recent_messages)
@@ -176,4 +180,5 @@ async def compress_conversation(
         return new_messages
 
     finally:
-        _compressing.discard(key)
+        with _compressing_lock:
+            _compressing.pop(key, None)

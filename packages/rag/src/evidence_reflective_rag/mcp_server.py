@@ -1,20 +1,21 @@
-"""Local MCP server exposing the RAG application as model-callable tools.
+"""本地 MCP server：把 RAG 能力暴露为模型可调用工具（stdio 传输）。
 
-The server uses stdio transport.  Keep stdout reserved for MCP protocol
-messages; diagnostics should be written to stderr by the MCP SDK/logger.
+使用 stdio 传输；stdout 只留给 MCP 协议消息，诊断信息由 MCP SDK/logger 写 stderr。
+两层工具：
 
-Two layers of tools are exposed:
+* ``rag_query`` / ``rag_retrieve`` / ``rag_run_detail``：低级工具，使用知识库 id。
+* ``knowledge_search`` / ``rag_health``：面向 Agent，接受名称/别名，返回稳定 JSON。
 
-* ``rag_query`` / ``rag_retrieve`` / ``rag_run_detail`` -- low level tools that
-  speak in knowledge base ids and raw run records.
-* ``knowledge_search`` / ``rag_health`` -- agent-facing tools that accept a
-  knowledge base name or alias and return one stable JSON contract.
+安全加固（面试知识点）：``rag_retrieve`` 的 ``top_k`` 加硬上限防资源放大；
+``rag_health`` 不再回吐 ``data_dir`` 绝对路径（信息泄露），改为磁盘健康布尔量。
 """
 
 from __future__ import annotations
 
+import os
 import re
 import threading
+from pathlib import Path
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
@@ -27,6 +28,8 @@ mcp = FastMCP("evidence-reflective-rag")
 
 _CITATION_PATTERN = re.compile(r"\[S(\d+)\]")
 _KB_ID_PREFIX = "kb_"
+#: 单次检索的 top_k 硬上限，防止 LLM 传入超大值放大候选与上下文（资源防护）。
+MAX_RETRIEVE_TOP_K = 50
 
 #: route -> Agent 侧稳定状态。Agent 只允许对 success 保留引用后作答。
 _STATUS_BY_ROUTE: dict[Route, str] = {
@@ -203,7 +206,7 @@ def _shape_result(run: Run, knowledge_base: str) -> dict[str, Any]:
                 {
                     "citation_id": citation,
                     "chunk_id": chunk_id,
-                    "score": scores.get(chunk_id),
+                    "score": scores.get(chunk_id) if chunk_id is not None else None,
                     "preview": previews.get(citation),
                 }
             )
@@ -289,6 +292,8 @@ async def rag_retrieve(
         raise ValueError("query must not be empty")
     if top_k is not None and top_k < 1:
         raise ValueError("top_k must be greater than zero")
+    if top_k is not None and top_k > MAX_RETRIEVE_TOP_K:
+        raise ValueError(f"top_k must not exceed {MAX_RETRIEVE_TOP_K}")
     container = get_container()
     if not container.repository.get_knowledge_base(knowledge_base_id):
         raise ValueError(f"knowledge base not found: {knowledge_base_id}")
@@ -344,7 +349,7 @@ async def knowledge_search(question: str, knowledge_base: str | None = None) -> 
 
 @mcp.tool()
 async def rag_health() -> dict[str, Any]:
-    """Report the data directory and the readiness of every knowledge base."""
+    """Report disk-health booleans and the readiness of every knowledge base."""
     container = get_container()
     aliases = _parse_aliases(container.settings)
     knowledge_bases: list[dict[str, Any]] = []
@@ -365,9 +370,12 @@ async def rag_health() -> dict[str, Any]:
                 "ready": bool(index_id),
             }
         )
+    # 不暴露 data_dir 绝对路径（信息泄露）；只回布尔量的磁盘健康状态。
+    data_dir = Path(container.settings.data_dir)
     return {
         "status": "ok",
-        "data_dir": str(container.settings.data_dir),
+        "data_dir_exists": data_dir.exists(),
+        "data_dir_writable": bool(data_dir.exists() and os.access(data_dir, os.W_OK)),
         "default_knowledge_base": container.settings.default_kb,
         "knowledge_bases": knowledge_bases,
     }

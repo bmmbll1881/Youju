@@ -68,7 +68,8 @@ uv run react-agent ask "合同是否约定违约金比例？" --session-id cli-1
 
 ### 3.2 OpenAI 兼容接口
 
-可接 Open WebUI / Chatbox / NextChat 等任意 OpenAI 客户端，本服务不校验 API Key。
+可接 Open WebUI / Chatbox / NextChat 等任意 OpenAI 客户端。**默认不校验 API Key**（保持本地零配置可用）；
+配置 `AUTH_API_KEY` 后，所有业务端点要求 `X-API-Key` 或 `Authorization: Bearer`，详见 [§12](#12-安全与可靠性配置企业级治理新增)。
 
 ```powershell
 curl http://127.0.0.1:8000/v1/models
@@ -97,10 +98,8 @@ uv run react-agent ingest .\my_docs\报告.md --kb financial_report   # 导入�
 uv run react-agent ingest .\my_docs --kb contract                   # 导入整个目录
 uv run react-agent ingest .\notes --kb mykb                         # 导入到新库
 
-uv run react-agent kb list              # 名字、别名、文档数、活跃片段数、向量空间
-uv run react-agent kb info contract     # 文档明细 + 索引版本（* 标记当前活跃）
-uv run react-agent kb delete mykb       # 预览：会删什么（返回码非 0）
-uv run react-agent kb delete mykb --yes # 确认删除
+# 知识库的增删查改走 RAG 侧 MCP 工具（rag_kb_list / rag_kb_info / rag_kb_delete）：
+# 本项目只保留一条工具链路，不再在 CLI 里复制一套同义命令。
 ```
 
 - 支持 UTF-8 纯文本（`.md` / `.markdown` / `.txt` / `.py` / `.json` / `.yml` / `.yaml` / `.example`）与 PDF（`.pdf`）、Word（`.docx`）、HTML（`.html` / `.htm`）。`.example` 对应 `.env.example` 一类；非 Markdown 后缀按整段文本解析，不会把代码里的 `# 注释` 当成标题切分；文件名与内容哈希都相同则跳过（幂等）。
@@ -142,8 +141,8 @@ uv run react-agent kb delete mykb --yes # 确认删除
 
 ```powershell
 # 1) 改 .env 的 PROVIDER / MODEL / DIMENSIONS
-uv run react-agent reindex              # 2) 重建（全部库）
-uv run react-agent reindex --kb mykb    #    或只重建某个
+uv run react-agent ingest data/docs --rebuild          # 2) 重建（全部库）
+uv run react-agent ingest data/docs --kb mykb --rebuild #    或只重建某个
 uv run react-agent doctor               # 3) 确认配置与活跃索引一致
 ```
 
@@ -198,6 +197,56 @@ uv run react-agent doctor               # 3) 确认配置与活跃索引一致
 | `RAG_ENABLE_MULTIHOP` | `true` | 两跳 |
 | `RAG_ENABLE_DELTA` | `true` | 区间比较 |
 
+### 7.2.1 高级检索（父子分块 / 向量索引 / 查询重写）
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `RAG_CHUNK_STRATEGY` | `flat` | `flat`（既有行为）/ `parent_child`（父块上下文 + 子块检索） |
+| `RAG_PARENT_CHUNK_CHARS` / `RAG_CHILD_CHUNK_CHARS` | `2400` / `400` | 两级粒度；父块必须大于子块（启动校验） |
+| `RAG_CHILD_CHUNK_OVERLAP` | `60` | 子块重叠字符数 |
+| `RAG_RETRIEVAL_UNIT` | `child` | `child`（small-to-big）/ `parent`（父块召回、子块上下文） |
+| `RAG_ENABLE_PARENT_CONTEXT` | `true` | 是否回填 `context_text`（不改 `text` 与引用编号） |
+| `RAG_RETRIEVAL_ENGINE` | `exact` | `exact` / `ivf`（倒排桶 ANN，落盘 `.npz`）/ `auto` |
+| `RAG_IVF_NLIST` / `RAG_IVF_NPROBE` | `32` / `4` | 桶数与探测数；`nprobe` 越大越准越慢 |
+| `RAG_ENABLE_QUERY_REWRITE` | `false` | 确定性查询重写（当归一化/去疑问词/同义/季度/并列拆分）纳入多路召回 |
+| `RAG_QUERY_REWRITE_MAX_VARIANTS` | `3` | 变体上限 |
+| `RAG_ENABLE_MULTI_QUERY_FUSION` | `true` | 多变体结果是否 RRF 融合 |
+
+检索结果里新增（只增不改）的字段：`chunk_level`（flat/child/parent）、`parent_chunk_id`、
+`context_text`（父块或子块上下文）、`channels`（本命中被哪些通道召回）。
+`dense_score` 始终是真实余弦值，`fused_score` 只用于排序——门控阈值按前者标定。
+设计与选型见 [design/advanced-retrieval.md](design/advanced-retrieval.md)。
+
+### 7.3 评测与长期记忆（新增模块）
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `EVAL_FAIL_UNDER` | `0.8` | 评测通过率门槛（写入报告，并用 `report.passed()` 判定） |
+| `EVAL_MAX_CASES` | `500` | 单次评测用例上限，防止误把大目录当套件跑 |
+| `EVAL_REPORT_DIR` | `evaluation/results` | 报告默认落盘目录 |
+| `EVAL_SAMPLE_TIMEOUT_SECONDS` | `120` | 单条用例超时；超时记为 `error` 并继续下一条 |
+| `EVAL_REGRESSION_TOLERANCE` | `0` | 允许的通过率跌幅；逐用例回归不受容差影响 |
+| `MEMORY_ENABLED` | `false` | 总开关；关闭时不读写任何记忆 |
+| `MEMORY_BACKEND` | `memory` | `memory`（进程内，零依赖）/ `sqlite`（跨重启保留） |
+| `MEMORY_SQLITE_PATH` | 空 → `data/agent_memory.sqlite3` | SQLite 后端库文件 |
+| `MEMORY_TTL_SECONDS` | `604800` | 默认存活 7 天；`0` 表示不过期 |
+| `MEMORY_MAX_ENTRIES` | `2000` | 内存后端容量上限（超出按最久未访问淘汰） |
+| `MEMORY_RECALL_TOP_K` | `5` | 默认召回条数 |
+| `MEMORY_MIN_SCORE` | `0.05` | 召回最低分，低于它视为不相关（宁缺毋滥） |
+| `MEMORY_CONTEXT_MAX_CHARS` | `1200` | `enrich_task` 注入提示词的记忆块字符上限 |
+
+用法示例（可选，不接入时既有行为不变）：
+
+```python
+from text_react_agent.memory import LongTermMemory
+
+memory = LongTermMemory.from_config()
+answer = await run_agent("总结上季度经营情况", "s1", memory=memory)  # 召回背景 + 写回结论
+memory.purge_expired()  # 定期清理过期记忆
+```
+
+评测引擎见 [演进记录 §2.3](history.md)。
+
 ## 8. 观测
 
 ```powershell
@@ -216,6 +265,19 @@ curl http://127.0.0.1:8000/metrics
 | `config` | MCP 状态、会话后端、并发上限 |
 
 `/metrics` 自身不计数（避免看指标污染指标）；多 worker 时指标按进程独立。
+
+**结构化日志与链路追踪**（企业级治理新增）：服务端每个请求生成一个 `trace_id`，写入
+响应头 `X-Trace-Id`；Agent 与 RAG 两个进程的日志都是单行 JSON，带
+`timestamp` / `level` / `event` / `trace_id` / `session_id` / `duration_ms` 等字段。
+排障时先拿响应头或错误提示里的 `trace_id`，再跨进程 grep 同一条链路的事件：
+
+```powershell
+uv run react-agent serve *>&1 | Select-String '"trace_id": "<上一步拿到的 ID>"'
+```
+
+日志按「键名黑名单 + 值模式（`sk-` 前缀、Bearer token、URL query 中的密钥）」双重脱敏，
+文件内容只记录长度与 SHA-256 前 8 位；**不提供可记录原文的调试开关**，避免生产误开泄露密钥。
+事件名是稳定枚举（中文说明放在字段里，不放进 `event`），避免指标基数随输入膨胀。
 
 一次知识库问答的用量实测：
 
@@ -248,7 +310,7 @@ curl http://127.0.0.1:8000/metrics
 | 现象（问答质量） | 常见原因 | 处理 |
 |---|---|---|
 | 一律拒答，`reason` 说分数不够 | 索引与当前嵌入配置不一致 | `react-agent doctor` 看是否需 `reindex` |
-| 换了嵌入模型后答案变差 | 未重建索引，查询用了另一个向量空间 | `react-agent reindex` |
+| 换了嵌入模型后答案变差 | 未重建索引，查询用了另一个向量空间 | `react-agent ingest <目录> --rebuild` |
 | 新导入的文档问不到 | 服务未重启，索引未重载 | 重启 `serve` |
 | Ollama 报"模型不存在" | 未设置 `OLLAMA_MODELS` 就启动 | 设环境变量后重启 `ollama serve` |
 
@@ -265,3 +327,78 @@ SESSION_BACKEND=sqlite
 ```
 
 已验证跨进程保留（新进程仍能读回上一个进程的对话历史）。
+
+## 12. 安全与可靠性配置（企业级治理新增）
+
+**默认全部关闭，本地零配置启动的行为不变**。如果要放到非本机可达的网络环境，
+请显式打开下面这些开关 —— 这是把原来写在 README「已知边界」里的**文档约定**变成
+**代码保证**的那部分能力。
+
+### 12.1 Agent 服务
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `AUTH_API_KEY` | 空（不鉴权） | 非空时所有业务端点（含 `/v1/*`、`/ui`、`/metrics`）要求 `X-API-Key` 或 `Authorization: Bearer`；用常量时间比较；`/health` 保持免鉴权便于探活 |
+| `RATE_LIMIT_ENABLED` / `RATE_LIMIT_PER_MINUTE` | `false` / `60` | 令牌桶限流，按会话/IP 分桶，空桶惰性清理 |
+| `MAX_BODY_BYTES` | `1048576` | 请求体上限（读 `Content-Length` + 流式累计），超限 413 |
+| `CORS_ALLOW_ORIGINS` | 空（不挂载 CORS） | 逗号分隔白名单；禁止 `*` 与 credentials 同用 |
+| `LOG_LEVEL` | `INFO` | 结构化日志级别 |
+| `LLM_MAX_RETRIES` | `2` | LLM 瞬态失败重试上限，避免一次失败放大成 `MAX_STEPS` 次付费调用 |
+| `SESSION_MAX_KEYS` | `10000` | 内存/SQLite 会话后端的 LRU 容量上限，防止匿名 session_id 无限增长 |
+| `FILE_CACHE_TTL_SECONDS` | `5` | `read_file` 缓存 TTL；键含 `(path, mtime_ns, size)`，外部改文件后不会读到旧内容 |
+
+启用鉴权后的调用：
+
+```powershell
+curl -X POST http://127.0.0.1:8000/invoke `
+  -H "Content-Type: application/json" -H "X-API-Key: $env:AUTH_API_KEY" `
+  -d '{"task":"合同是否约定违约金比例？","session_id":"demo-1"}'
+```
+
+### 12.2 知识库引擎
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `RAG_MAX_UPLOAD_BYTES` | `20971520`（20 MiB） | 上传流式累计上限，超限 413；避免 `file.read()` 全量入内存 |
+| `RAG_MAX_PDF_PAGES` | `500` | PDF 页数上限，防解压炸弹式大文件 |
+| `RAG_MAX_QUERY_CHARS` | `2000` | 查询/问题长度上限 |
+| `RAG_AUTH_API_KEY` | 空（不鉴权） | 独立 HTTP 调试入口与 MCP 工具的可选鉴权 |
+| `RAG_ENABLE_QUERY_CACHE` / `RAG_QUERY_CACHE_SIZE` / `RAG_QUERY_CACHE_TTL_SECONDS` | `false` / `256` / `30` | 查询结果 TTL 缓存，默认关以保持评测确定性；索引版本变更会主动失效 |
+| `RAG_LOG_LEVEL` | `INFO` | 引擎侧结构化日志级别 |
+
+上传侧除大小与页数外，还做 **magic bytes 校验**（`.pdf` 必须是 `%PDF-`、`.docx` 必须是
+`PK\x03\x04`、纯文本必须能按 UTF-8 解码）与 **Unicode 控制字符 / 零宽字符 / bidi 覆盖字符清洗**，
+降低 Trojan Source 与间接提示注入风险。`rag_health` 不再回显 `data_dir` 绝对路径，
+`rag_retrieve` 的 `top_k` 有上限。
+
+### 12.3 错误契约
+
+对外只返回**稳定错误码 + 可公开提示 + trace_id**，内部异常细节（URL、堆栈、上游响应）
+只写服务端日志。HTTP 状态码语义：
+
+| 状态 | 含义 | 调用方可采取的行动 |
+|---|---|---|
+| 400 | 请求/任务参数不合法、达到最大步数、评测套件非法（`evaluation_invalid`） | 改参数或拆分任务 |
+| 401 | API Key 缺失或无效 | 检查请求头 |
+| 404 | 记忆条目不存在或已被清理（`memory_not_found`） | 重新写入或改用其它 id |
+| 409 | 同一会话正被另一个请求占用（`session_busy`）、评测回归门禁未过（`evaluation_regression`） | 稍后重试 / 换 `session_id` / 查看对比报告 |
+| 413 | 请求体/上传文件超限 | 缩小输入 |
+| 429 | 步骤预算用尽、LLM 限流或服务限流 | 稍后重试 / 调大 `MAX_STEPS` |
+| 502 / 503 / 504 | 上游格式异常 / 不可达（含 `memory_store_error`）/ 超时 | 检查配置与网络 |
+| 500 | 未分类内部错误 | 用 `trace_id` 联系维护者 |
+
+> SSE 与 OpenAI 兼容流式接口在响应头发出后无法再改 HTTP 状态码，错误以
+> `event: error` 事件体里的 `status` 字段表达；非流式接口仍返回真实状态码。
+> 这是协议约束，不是实现不一致。
+
+### 12.4 质量门禁
+
+提交前钩子与 CI 共用同一套判据（同一个 `uv.lock`、同一个 venv）：
+
+```powershell
+uv run pre-commit install          # 首次
+uv run pre-commit run --all-files  # 手动全量：ruff / mypy / 大文件 / 私钥 / .env 拦截
+```
+
+CI 依次执行 lint → format → 两套测试（含覆盖率门槛）→ 类型检查 → 密钥扫描，
+任一红灯阻断合并。详见 [演进记录](history.md)。

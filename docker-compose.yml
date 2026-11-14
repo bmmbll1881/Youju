@@ -1,0 +1,77 @@
+# 生产拓扑：一个应用容器 + 可选 Redis（多 worker 会话共享）。
+#
+# 为什么只有一个应用容器：
+#   本项目的部署约束是「同一份 SQLite 单写者」。问答服务通过 MCP 子进程托管知识库引擎，
+#   两者共享同一数据卷——这正是受支持的单进程形态。若再把 RAG 的 HTTP 服务挂到同一个卷上，
+#   会变成两个进程争抢写锁（部署约束见 docs/usage.md §9）。因此这里不做「两个服务共卷」。
+#
+# 用法：
+#   cp .env.example .env && 填好密钥
+#   docker compose up -d --build            # 单机
+#   docker compose --profile scale up -d    # 多 worker + Redis（会话共享）
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: traceable-kb-qa:local
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # 容器内路径与并发度（覆盖 .env 里的本地开发值）
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      RAG_ENVIRONMENT: ${ENVIRONMENT:-production}
+      RAG_DATA_DIR: /data/rag
+      RAG_MCP_ENABLED: "true"
+      RAG_MCP_PROJECT: /app/packages/rag
+      RAG_MCP_DATA_DIR: /data/rag
+      RAG_MCP_PYTHON: /app/.venv/bin/python
+      RAG_MCP_AUTO_SEED: "false"
+      SESSION_BACKEND: ${SESSION_BACKEND:-sqlite}
+      SESSION_SQLITE_PATH: /data/agent_sessions.sqlite3
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-1}
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    volumes:
+      - app-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import sys, urllib.request
+          sys.exit(0 if urllib.request.urlopen("http://127.0.0.1:8000/health/ready", timeout=4).status == 200 else 1)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          # 单机演示的上限；生产按语料规模调整（矩阵快照 5 万 chunk ≈ 77MB/版本）
+          memory: 2g
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["scale"]
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  app-data:
+  redis-data:

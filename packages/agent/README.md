@@ -30,12 +30,15 @@ packages/agent/
 │   ├── budget.py                # 会话预算、历史与锁（memory / sqlite / redis）
 │   ├── context.py               # 长会话压缩（结构化摘要 + 引用保留 + 节流）
 │   ├── usage.py  metrics.py     # token 计量与成本、进程内运行指标
-│   ├── errors.py  logger.py     # 错误分类、结构化事件日志
-│   ├── config.py                # 环境变量配置与路径推导
+│   ├── errors.py  logger.py     # 异常分层 / 稳定错误码、结构化事件日志与 trace_id
+│   ├── cache.py  security.py    # 线程安全 TTL LRU、鉴权 / 令牌桶 / 请求体上限 / CORS
+│   ├── evaluation.py            # 评测引擎：套件/指标/汇总/回归对比（可注入执行器）
+│   ├── memory.py                # 长期记忆：写入/检索/更新/过期清理，会话与任务维度隔离
+│   ├── config.py                # 类型化配置、路径推导与环境变量单一入口
 │   └── react_agent_cli.py       # react-agent：serve / ask / ingest / kb / reindex / eval / doctor
 ├── demo/                        # 离线演示、MCP 联调 Demo、内存预算
 ├── evaluation/                  # 任务集与评测器（确定性 / 在线 / 压测）
-└── tests/                       # 8 个按域组织的测试文件
+└── tests/                       # 11 个按域组织的测试文件（含治理专项与新增模块用例）
 ```
 
 ## 单独运行
@@ -52,7 +55,7 @@ uv run python -m demo.run_demo
 uv run python -m demo.run_integrated_demo
 uv run python -m demo.run_integrated_demo --offline   # 只跑链路自检
 
-# 测试（170 通过 / 1 跳过；覆盖率 69%）
+# 测试（149 项通过；覆盖率 72%）
 uv run pytest -q
 $env:RAG_INTEGRATION='1'; uv run pytest -q -k real_mcp   # 真实 MCP 子进程集成
 uv run pytest --cov=src/text_react_agent --cov-report=term-missing

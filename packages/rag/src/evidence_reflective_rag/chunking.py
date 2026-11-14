@@ -10,12 +10,16 @@ class ChunkDraft:
     text: 块的实际文本内容
     contextual_text: 用于提供上下文的描述性文本（例如文档名和章节名）
     source: 存储块来源信息的字典，包含 document_id, start, end, section
+    level: ``flat``（普通块）/ ``parent``（父块，用于给上下文）/ ``child``（子块，用于检索）
+    parent_ordinal: 子块所属父块的 ordinal（父块为 None），用于入库时建立 parent_id
     """
 
     ordinal: int
     text: str
     contextual_text: str
     source: dict
+    level: str = "flat"
+    parent_ordinal: int | None = None
 
 
 def _build_contextual_text(section, document_name="Unknown"):
@@ -154,3 +158,85 @@ def chunk_document(sections, target_chars=800, overlap_chars=100, document_name=
             start = max(end - overlap_chars, start + 1)
 
     return out
+
+
+class _SectionView:
+    """``chunk_document`` 只需要 text/start/title 三个属性；用轻量视图避免构造 DTO。"""
+
+    __slots__ = ("start", "text", "title")
+
+    def __init__(self, text: str, start: int, title: str | None) -> None:
+        self.text = text
+        self.start = start
+        self.title = title
+
+
+def chunk_parent_child(
+    sections,
+    *,
+    child_chars: int = 400,
+    parent_chars: int = 2400,
+    child_overlap: int = 60,
+    parent_overlap: int = 0,
+    document_name: str = "Unknown",
+) -> tuple[list[ChunkDraft], list[ChunkDraft]]:
+    """父子分块：父块给上下文，子块给检索（small-to-big 的标准做法）。
+
+    为什么这样切
+    ------------
+    * **检索质量看子块**：块越小，向量越"聚焦"，同一段长文本里只有一句话相关时，
+      小子块不会被无关内容稀释，命中率更高；
+    * **答案质量看父块**：命中子块后只把它那一两百字交给模型，常常缺主语、缺表格标题、
+      缺上下文，抽取式答案容易断章取义——所以返回时用父块补齐；
+    * 父子是**同一份文本的两种粒度**，因此父块与子块的字符区间必须可对齐
+      （``source.start/end`` 都换算成文档全局偏移，子块区间 ⊂ 父块区间）。
+
+    实现上复用 :func:`chunk_document` 的边界寻找逻辑（标题 > 段落 > 列表 > 句子 > 子句），
+    先按 ``parent_chars`` 切父块，再把每个父块当"章节"按 ``child_chars`` 切成子块——
+    这样两级的切分偏好一致，不会出现"父块在段落中间断、子块却在句子中断"的错位。
+
+    Args:
+        sections: 章节对象列表（需含 ``text`` / ``start`` / ``title``）
+        child_chars: 子块目标字符数（检索单元）
+        parent_chars: 父块目标字符数（上下文单元），必须大于 ``child_chars``
+        child_overlap: 子块间重叠字符数
+        parent_overlap: 父块间重叠字符数（默认 0：父块负责"覆盖"，重叠交给子块）
+        document_name: 文档名，用于 contextual_text
+
+    Returns:
+        ``(parents, children)``。父块 ordinal 依次为 0..P-1；子块 ordinal 从 P 开始，
+        并通过 ``parent_ordinal`` 指向父块——入库时据此把 ``parent_id`` 一次填好。
+
+    Raises:
+        ValueError: ``parent_chars <= child_chars`` 或切块参数非法
+    """
+    if parent_chars <= child_chars:
+        raise ValueError("parent_chars must be greater than child_chars")
+    if child_chars < 1 or child_overlap < 0 or child_overlap >= child_chars:
+        raise ValueError("child_chars must be positive and child_overlap must be smaller")
+
+    parents: list[ChunkDraft] = []
+    for source_parent in chunk_document(sections, parent_chars, parent_overlap, document_name):
+        source_parent.ordinal = len(parents)
+        source_parent.level = "parent"
+        source_parent.parent_ordinal = None
+        parents.append(source_parent)
+
+    children: list[ChunkDraft] = []
+    offset = len(parents)
+    for parent in parents:
+        view = _SectionView(
+            text=parent.text,
+            # 换算成文档全局偏移，保证子块区间落在父块区间内
+            start=int(parent.source.get("start") or 0),
+            title=parent.source.get("section"),
+        )
+        for draft in chunk_document([view], child_chars, child_overlap, document_name):
+            draft.ordinal = offset + len(children)
+            draft.level = "child"
+            draft.parent_ordinal = parent.ordinal
+            draft.source["document_id"] = parent.source.get("document_id")
+            # 子块继承父块的位置语义：section 取父块的章节，start/end 已是全局偏移
+            children.append(draft)
+
+    return parents, children

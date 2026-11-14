@@ -9,9 +9,7 @@ from __future__ import annotations
 
 #: 没有 .env 时也能看到全部演示知识库的兜底别名。
 #: 与 .env.example 的 RAG_MCP_KB_ALIASES 默认值一致，由测试钉住；环境变量可整体覆盖。
-DEFAULT_KB_ALIASES = (
-    "financial_report=财务报告,contract=合同条款,quarterly=季度经营数据,products=产品线数据"
-)
+DEFAULT_KB_ALIASES = "financial_report=财务报告,contract=合同条款"
 
 #: 默认知识库别名，与 .env.example 的 RAG_MCP_DEFAULT_KB 一致。
 DEFAULT_KB = "financial_report"

@@ -97,9 +97,9 @@ class EvidenceGate:
         # 与具体句子的相似度天然偏低，而且归一化余弦可能为负——任何正阈值都会误杀。
         # 相关性由确定性比较器判定：凑不齐两个可比取值它就不作答，不会放过库外问题。
         asks_comparison = (
-            detect_comparison(question) is not None
-            or detect_multihop(question)
-            or detect_delta(question) is not None
+            detect_comparison(question or "") is not None
+            or detect_multihop(question or "")
+            or detect_delta(question or "") is not None
         )
         confidence = min(max(top_score, 0.0), 1.0)
         if question:
@@ -192,7 +192,7 @@ class EvidenceGate:
         # 2) 跨片段比较（「哪个季度毛利率最高」，四个季度各一条，分差 0.04）；
         # 3) 两跳与区间比较（要同时拿到两个实体的证据，Top-1 不可能一枝独秀）。
         # 前者交给句子级要素选择兜底，后者交给比较器判断，门控只管「有没有证据」。
-        needs_many_hits = bool(split_aspects(question)) or asks_comparison
+        needs_many_hits = bool(split_aspects(question or "")) or asks_comparison
         if self.min_margin > 0 and len(hits) > 1 and not needs_many_hits:
             rest_mean = sum(hit.dense_score for hit in hits[1:]) / (len(hits) - 1)
             margin = top_score - rest_mean

@@ -7,18 +7,10 @@ version = "0.1.0"
 description = "可溯源知识库问答的知识库引擎：混合检索、证据门控、确定性推理与答案校验"
 requires-python = ">=3.11"
 dependencies = [
-    # 与问答服务端保持一致的 Web 栈，避免 starlette/sse-starlette 版本漂移导致的 SSE 冲突。
-    "fastapi==0.115.6",
-    "starlette==0.41.3",
-    "sse-starlette<3",
-    "anyio>=4.10,<5",
-    "python-multipart",
-    "uvicorn",
+    # 只保留 MCP 工具链路所需的运行时；HTTP/SSE 面已裁掉，不再声明 web 栈。
     "pydantic==2.14.1",
     "pydantic-settings",
     "langgraph",
-    "langchain-core",
-    "langchain-openai",
     "mcp>=1.0,<2.0",
     # PDF / Word / HTML 文本抽取（扫描件/图片型 PDF 无可抽取文本）
     "pypdf>=5.0,<7",
@@ -27,16 +19,6 @@ dependencies = [
     # 向量矩阵运算（检索路径的点积与排序）
     "numpy>=1.26",
 ]
-[project.optional-dependencies]
-evaluation = [
-    "ragas>=0.2,<0.3",
-    "langchain-community>=0.3,<0.4",
-    "langchain-ollama",
-    "datasets",
-    "pandas",
-    "python-dotenv",
-]
-
 # 开发/测试/评测依赖由工作区根 pyproject.toml 的 dev group 统一提供。
 [tool.setuptools.packages.find]
 where = ["src"]

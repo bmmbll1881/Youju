@@ -1,3 +1,16 @@
+"""Repository 层：把 SQL 结果映射为领域 DTO，封装全部数据访问。
+
+工程化要点（面试知识点）
+------------------------
+- **消除 N+1**：``list_knowledge_bases`` / ``list_index_versions`` 用单条
+  ``SELECT *`` 批量映射替代「先取 id 再逐个 get」；``replace_index_chunks`` 用
+  批量 ``IN`` 查询一次性校验文档归属；``delete_knowledge_base`` 用一条
+  ``NOT EXISTS`` 子查询算孤儿对象。
+- **单事务读-改-写**：``delete_knowledge_base`` 把存在性检查、统计、孤儿计算、
+  DELETE 全部放进一个 ``transaction()``（``BEGIN IMMEDIATE``），避免跨连接竞态。
+- **WAL + 写者串行化**：写路径走独立事务连接，读路径走线程本地长连接（见 db.py）。
+"""
+
 import json
 from datetime import datetime
 
@@ -36,16 +49,18 @@ class Repository:
         )
         return obj
 
-    def get_knowledge_base(self, kb_id):
-        r = self.db.fetch_one("SELECT * FROM knowledge_bases WHERE id=?", (kb_id,))
-        if not r:
-            return None
+    @staticmethod
+    def _kb(r):
         return KnowledgeBase(
             id=r["id"],
             name=r["name"],
             created_at=datetime.fromisoformat(r["created_at"]),
             active_index_version_id=r["active_index_version_id"],
         )
+
+    def get_knowledge_base(self, kb_id):
+        r = self.db.fetch_one("SELECT * FROM knowledge_bases WHERE id=?", (kb_id,))
+        return self._kb(r) if r else None
 
     def find_knowledge_base_by_name(self, name):
         """Return the newest knowledge base with an exact name, if present."""
@@ -56,10 +71,14 @@ class Repository:
         return self.get_knowledge_base(r["id"]) if r else None
 
     def list_knowledge_bases(self):
-        """Return every knowledge base in creation order."""
+        """Return every knowledge base in creation order.
+
+        知识点：N+1 -> 单条 SQL。旧实现逐个 ``get_knowledge_base`` 再查一次，
+        现在一次 ``SELECT *`` 直接映射，连接/查询次数从 O(N) 降为 O(1)。
+        """
         return [
-            self.get_knowledge_base(r["id"])
-            for r in self.db.fetch_all("SELECT id FROM knowledge_bases ORDER BY created_at, id")
+            self._kb(r)
+            for r in self.db.fetch_all("SELECT * FROM knowledge_bases ORDER BY created_at, id")
         ]
 
     # Document
@@ -162,29 +181,71 @@ class Repository:
         对象文件**不在这里删**：``objects/<sha256>`` 是内容寻址的，可能被其它知识库的文档
         共享。这里只返回「删除后不再被引用的 sha256」，由调用方决定是否回收磁盘。
 
+        工程化要点（知识点）：
+        - **单事务**：查存在性 -> 统计 -> 查孤儿 -> DELETE 全在 ``transaction()`` 的
+          ``BEGIN IMMEDIATE`` 里完成，避免跨多次独立连接的读-改-写竞态（中途被并发写入
+          会算出错误统计或误删/漏删）。
+        - **N+1 -> 批量**：统计用一条多子查询 SQL；孤儿判定用单条 ``NOT EXISTS``
+          + ``DISTINCT``，不再逐文档 COUNT。
+
         Returns:
             删除统计；知识库不存在时返回 ``None``。
         """
-        knowledge_base = self.get_knowledge_base(kb_id)
-        if knowledge_base is None:
-            return None
+        # 所有查询都走同一个事务连接，绝不混用 self.db.fetch_* 的线程本地连接。
+        with self.db.transaction() as connection:
+            kb_row = connection.execute(
+                "SELECT name, active_index_version_id FROM knowledge_bases WHERE id=?", (kb_id,)
+            ).fetchone()
+            if kb_row is None:
+                return None
+            name = kb_row["name"]
+            active_id = kb_row["active_index_version_id"]
 
-        stats = self.knowledge_base_stats(kb_id)
-        documents = self.list_documents(kb_id)
-        orphan_shas: list[str] = []
-        for document in documents:
-            remaining = self.db.fetch_one(
-                "SELECT COUNT(*) AS n FROM documents WHERE content_sha256=? AND knowledge_base_id!=?",
-                (document.content_sha256, kb_id),
-            )["n"]
-            if not remaining:
-                orphan_shas.append(document.content_sha256)
+            stats = connection.execute(
+                """
+                SELECT
+                  (SELECT COUNT(*) FROM documents WHERE knowledge_base_id=?) AS documents,
+                  (SELECT COUNT(*) FROM index_versions WHERE knowledge_base_id=?) AS index_versions,
+                  (SELECT COUNT(*) FROM runs WHERE knowledge_base_id=?) AS runs,
+                  (SELECT COUNT(*) FROM chunks WHERE index_version_id IN
+                     (SELECT id FROM index_versions WHERE knowledge_base_id=?)) AS chunks
+                """,
+                (kb_id, kb_id, kb_id, kb_id),
+            ).fetchone()
+            active_chunks = (
+                connection.execute(
+                    "SELECT COUNT(*) AS n FROM chunks WHERE index_version_id=?", (active_id,)
+                ).fetchone()["n"]
+                if active_id
+                else 0
+            )
 
-        self.db.execute("DELETE FROM knowledge_bases WHERE id=?", (kb_id,))
+            # 孤儿对象：本库文档的 sha256，且不存在任何其它知识库的同 sha 文档引用。
+            orphan_rows = connection.execute(
+                """
+                SELECT DISTINCT d.content_sha256 FROM documents d
+                WHERE d.knowledge_base_id=?
+                  AND NOT EXISTS (
+                    SELECT 1 FROM documents other
+                    WHERE other.content_sha256=d.content_sha256
+                      AND other.knowledge_base_id!=?
+                  )
+                """,
+                (kb_id, kb_id),
+            ).fetchall()
+            orphan_shas = [row["content_sha256"] for row in orphan_rows]
+
+            connection.execute("DELETE FROM knowledge_bases WHERE id=?", (kb_id,))
+            connection.commit()
+
         return {
             "id": kb_id,
-            "name": knowledge_base.name,
-            **stats,
+            "name": name,
+            "documents": stats["documents"],
+            "index_versions": stats["index_versions"],
+            "chunks": stats["chunks"],
+            "active_chunks": active_chunks,
+            "runs": stats["runs"],
             "object_shas": orphan_shas,
         }
 
@@ -278,10 +339,8 @@ class Repository:
         )
         return i
 
-    def get_index_version(self, index_id):
-        r = self.db.fetch_one("SELECT * FROM index_versions WHERE id=?", (index_id,))
-        if not r:
-            return None
+    @staticmethod
+    def _index_version(r):
         return IndexVersion(
             id=r["id"],
             knowledge_base_id=r["knowledge_base_id"],
@@ -293,11 +352,16 @@ class Repository:
             activated_at=(datetime.fromisoformat(r["activated_at"]) if r["activated_at"] else None),
         )
 
+    def get_index_version(self, index_id):
+        r = self.db.fetch_one("SELECT * FROM index_versions WHERE id=?", (index_id,))
+        return self._index_version(r) if r else None
+
     def list_index_versions(self, kb_id):
+        """单条 SQL 返回全部版本（消除逐个 get_index_version 的 N+1）。"""
         return [
-            self.get_index_version(r["id"])
+            self._index_version(r)
             for r in self.db.fetch_all(
-                "SELECT id FROM index_versions WHERE knowledge_base_id=? ORDER BY created_at",
+                "SELECT * FROM index_versions WHERE knowledge_base_id=? ORDER BY created_at",
                 (kb_id,),
             )
         ]
@@ -324,6 +388,21 @@ class Repository:
             if not isinstance(expected_dim, int) or expected_dim < 1:
                 raise ValueError("index version has invalid embedding dimensions")
 
+            # 知识点：N+1 -> 批量 IN。旧实现逐 chunk 查一次 documents，
+            # 现在一条 ``SELECT id ... WHERE id IN (...)`` 取回全部合法文档 id。
+            document_ids = {chunk["document_id"] for chunk in chunks}
+            valid_documents: set[str] = set()
+            if document_ids:
+                placeholders = ",".join("?" * len(document_ids))
+                valid_documents = {
+                    row["id"]
+                    for row in connection.execute(
+                        f"SELECT id FROM documents WHERE id IN ({placeholders}) "
+                        "AND knowledge_base_id=?",
+                        (*document_ids, version["knowledge_base_id"]),
+                    ).fetchall()
+                }
+
             rows = []
             for chunk in chunks:
                 embedding = chunk["embedding"]
@@ -331,27 +410,66 @@ class Repository:
                     raise ValueError("chunk embedding dimension does not match index version")
                 if chunk["source"].get("document_id") != chunk["document_id"]:
                     raise ValueError("chunk source document does not match chunk document")
-                document = connection.execute(
-                    "SELECT 1 FROM documents WHERE id=? AND knowledge_base_id=?",
-                    (chunk["document_id"], version["knowledge_base_id"]),
-                ).fetchone()
-                if document is None:
+                if chunk["document_id"] not in valid_documents:
                     raise ValueError("chunk document does not belong to index knowledge base")
                 rows.append(
-                    (
-                        new_id("chk_"),
-                        index_id,
-                        chunk["document_id"],
-                        chunk["ordinal"],
-                        chunk["text"],
-                        chunk["contextual_text"],
-                        json.dumps(chunk["source"]),
-                        json.dumps(embedding),
-                        len(embedding),
-                    )
+                    {
+                        "id": new_id("chk_"),
+                        "document_id": chunk["document_id"],
+                        "ordinal": chunk["ordinal"],
+                        "text": chunk["text"],
+                        "contextual_text": chunk["contextual_text"],
+                        "source": json.dumps(chunk["source"]),
+                        "embedding": json.dumps(embedding),
+                        "dim": len(embedding),
+                        "level": chunk.get("level", "flat"),
+                        "parent_ordinal": chunk.get("parent_ordinal"),
+                    }
                 )
+
             connection.execute("DELETE FROM chunks WHERE index_version_id=?", (index_id,))
-            connection.executemany("INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?,?)", rows)
+
+            # 知识点：父子链接要在同一事务里解析。父块先插入并记下 ordinal→id，
+            # 子块再按 parent_ordinal 回填 parent_id——否则子块会指向不存在的行
+            # （外键在 SQLite 里默认不校验跨行的"顺序"，只能靠代码保证）。
+            ordinal_to_id: dict[int, str] = {}
+            schema_columns = (
+                "id, index_version_id, document_id, ordinal, text, contextual_text,"
+                " source_json, embedding, embedding_dim, level, parent_id"
+            )
+
+            def _insert(row: dict, parent_id: str | None) -> None:
+                connection.execute(
+                    f"INSERT INTO chunks ({schema_columns}) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        row["id"],
+                        index_id,
+                        row["document_id"],
+                        row["ordinal"],
+                        row["text"],
+                        row["contextual_text"],
+                        row["source"],
+                        row["embedding"],
+                        row["dim"],
+                        row["level"],
+                        parent_id,
+                    ),
+                )
+
+            for row in rows:
+                if row["level"] == "parent":
+                    _insert(row, None)
+                    ordinal_to_id[int(row["ordinal"])] = row["id"]
+            for row in rows:
+                if row["level"] == "parent":
+                    continue
+                parent_id = (
+                    ordinal_to_id.get(int(row["parent_ordinal"]))
+                    if row["parent_ordinal"] is not None
+                    else None
+                )
+                _insert(row, parent_id)
+
             connection.execute(
                 "UPDATE index_versions SET chunk_count=? WHERE id=?",
                 (len(rows), index_id),
@@ -408,6 +526,7 @@ class Repository:
 
     @staticmethod
     def _chunk(r):
+        keys = set(r.keys())
         return Chunk(
             id=r["id"],
             index_version_id=r["index_version_id"],
@@ -417,16 +536,24 @@ class Repository:
             contextual_text=r["contextual_text"],
             source=SourceLocation.model_validate(json.loads(r["source_json"])),
             embedding=json.loads(r["embedding"]),
+            # 旧库（v3 之前）没有这两列；迁移后列一定存在，这里仍做兼容读取。
+            level=r["level"] if "level" in keys else "flat",
+            parent_id=r["parent_id"] if "parent_id" in keys else None,
         )
 
-    def load_dense_chunks(self, index_id):
-        return [
-            self._chunk(r)
-            for r in self.db.fetch_all(
+    def load_dense_chunks(self, index_id, level=None):
+        """按版本取块；``level`` 用于只取某一级（父子分块时检索只取 child）。"""
+        if level is None:
+            rows = self.db.fetch_all(
                 "SELECT * FROM chunks WHERE index_version_id=? ORDER BY ordinal",
                 (index_id,),
             )
-        ]
+        else:
+            rows = self.db.fetch_all(
+                "SELECT * FROM chunks WHERE index_version_id=? AND level=? ORDER BY ordinal",
+                (index_id, level),
+            )
+        return [self._chunk(r) for r in rows]
 
     def load_chunks_by_ids(self, ids):
         if not ids:
@@ -435,6 +562,16 @@ class Repository:
         return [
             self._chunk(r)
             for r in self.db.fetch_all(f"SELECT * FROM chunks WHERE id IN ({placeholders})", ids)
+        ]
+
+    def load_children(self, index_id):
+        """取某版本的全部子块（父子分块下用于「父块召回 → 子块上下文」回填）。"""
+        return [
+            self._chunk(r)
+            for r in self.db.fetch_all(
+                "SELECT * FROM chunks WHERE index_version_id=? AND level='child' ORDER BY ordinal",
+                (index_id,),
+            )
         ]
 
     # Failure Attribution

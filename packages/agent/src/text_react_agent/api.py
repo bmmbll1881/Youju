@@ -1,3 +1,20 @@
+"""FastAPI 服务层：生命周期、并发上限、SSE 事件流、指标与安全中间件。
+
+解决什么问题
+------------
+改造前 OpenAI 兼容接口绕过 ``_global_semaphore``、错误响应恒为 HTTP 200、队列丢弃事件
+用动态中文当事件名；服务缺 trace_id、鉴权、限流、请求体上限与安全响应头；HTTP 连接池
+与 Redis 客户端在应用退出时没有统一回收。
+
+知识点
+------
+* ``ContextVar`` 协程上下文隔离：每个请求生成独立 trace_id 并写进 ``X-Trace-Id``。
+* 依赖注入式鉴权 / 限流：``Depends`` 挂在路由上，``/health`` 免鉴权保持探活可用。
+* ``lifespan`` 统一管理资源：MCP 子进程、HTTP 连接池、Redis 客户端在 finally 里回收。
+"""
+
+from __future__ import annotations
+
 import asyncio
 import json
 import re
@@ -6,13 +23,16 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from text_react_agent import knowledge_backend, openai_compat
-from text_react_agent.agent import run_agent
+from text_react_agent import knowledge_backend, security
+from text_react_agent.agent import close_http_client, run_agent
+from text_react_agent.budget import reset_redis_clients
 from text_react_agent.config import (
+    CORS_ALLOW_ORIGINS,
     EVENT_QUEUE_PUT_TIMEOUT,
     MAX_CONCURRENT_RUNS,
     MAX_QUEUE_SIZE,
@@ -21,14 +41,18 @@ from text_react_agent.config import (
     RAG_MCP_ENABLED,
     SSE_KEEPALIVE_SECONDS,
 )
-from text_react_agent.config import (
-    config as app_config,
-)
+from text_react_agent.config import config as app_config
 from text_react_agent.errors import classify_error
 from text_react_agent.knowledge_backend import McpKnowledgeBackend
-from text_react_agent.logger import log_event
+from text_react_agent.logger import (
+    bind_trace_id,
+    log_event,
+    new_trace_id,
+    reset_trace_id,
+)
 from text_react_agent.mcp_client import client_from_config
 from text_react_agent.metrics import METRICS
+from text_react_agent.runtime import readiness
 
 
 class TaskRequest(BaseModel):
@@ -38,10 +62,16 @@ class TaskRequest(BaseModel):
 
 _global_semaphore = asyncio.Semaphore(MAX_CONCURRENT_RUNS)
 
+#: 业务端点统一挂载的鉴权 / 限流依赖；/health 不挂，保持免鉴权探活。
+_AUTH_DEPS = [Depends(security.require_api_key), Depends(security.rate_limit_guard)]
+
+#: 进程启动时刻（存活探针暴露 uptime，便于确认「重启过没有」）
+_started_at = time.time()
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """启动时拉起 RAG MCP 子进程，退出时关闭。
+    """启动时拉起 RAG MCP 子进程，退出时关闭所有共享资源。
 
     MCP 启动失败不阻断服务：文件工具仍可用，``/health`` 会报告 error。
     """
@@ -64,11 +94,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         knowledge_backend.set_backend(None)
         if client is not None:
             await client.close()
+        # 知识点：应用退出时统一回收连接池，避免长跑进程泄漏 socket / 文件描述符。
+        await close_http_client()
+        reset_redis_clients()
 
 
 app = FastAPI(title="可溯源知识库问答 · 问答服务", lifespan=lifespan)
-# OpenAI 兼容接口（/v1/models、/v1/chat/completions）与内置 Web UI（/ui）
-app.include_router(openai_compat.router)
 
 
 @app.middleware("http")
@@ -88,13 +119,30 @@ async def _record_metrics(request, call_next):
     return response
 
 
+@app.middleware("http")
+async def _trace_context(request, call_next):
+    """知识点：ContextVar 协程上下文隔离——每请求一个 trace_id，随响应头返回。
+
+    ``call_next`` 在 BaseHTTPMiddleware 里以复制当前 context 的方式启动下游任务，
+    因此端点里 ``log_event`` 读到的 trace_id 与响应头一致，且并发请求互不串号。
+    """
+    trace_id = new_trace_id()
+    token = bind_trace_id(trace_id)
+    try:
+        response = await call_next(request)
+    finally:
+        reset_trace_id(token)
+    response.headers["X-Trace-Id"] = trace_id
+    for name, value in security.SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    return response
+
+
 def _metric_route(path: str) -> str | None:
     """把真实路径归一到指标路由，控制指标基数。"""
     if path == "/metrics":
         return None
-    if path.startswith("/v1/"):
-        return "/v1/*"
-    if path in {"/invoke", "/stream", "/health", "/ui"}:
+    if path in {"/invoke", "/stream", "/health", "/health/live", "/health/ready"}:
         return path
     return "other"
 
@@ -111,22 +159,34 @@ def _note_usage(usage: dict[str, Any]) -> None:
 
 
 def _error_kind(status: int, detail: str) -> str:
-    """从分类结果里提炼一个稳定的错误种类，便于在 /metrics 里聚合。
-
-    括号里的内容（HTTP 401/403、具体 URL、超时数值）都是动态的，留着会让指标基数
-    随输入膨胀，所以统一剥掉。
-    """
+    """从分类结果里提炼一个稳定的错误种类，便于在 /metrics 里聚合。"""
     text = re.split(r"[（(：:]", detail, maxsplit=1)[0].strip()
     return f"{status}:{text[:24]}" if text else f"{status}:unknown"
 
 
 @app.get("/health")
 async def health():
-    """存活与 MCP 依赖状态；``mcp`` 取值 ready / disabled / error: ...。"""
+    """兼容入口：保留 ``status`` / ``mcp`` 字段（既有探活脚本与测试依赖）。
+
+    新部署请改用 ``/health/live`` 与 ``/health/ready``：前者只看进程，后者看依赖。
+    """
     return {"status": "ok", "mcp": getattr(app.state, "mcp_status", "disabled")}
 
 
-@app.get("/metrics")
+@app.get("/health/live")
+async def health_live():
+    """存活探针：只证明事件循环还能响应（不查依赖，避免依赖抖动触发重启风暴）。"""
+    return {"status": "alive", "uptime_seconds": round(time.time() - _started_at, 1)}
+
+
+@app.get("/health/ready")
+async def health_ready():
+    """就绪探针：工作区可写 + 会话后端可用 + 知识库后端可用；不就绪返回 503。"""
+    ok, detail = readiness(app.state, app_config)
+    return JSONResponse(status_code=200 if ok else 503, content={"ready": ok, **detail})
+
+
+@app.get("/metrics", dependencies=_AUTH_DEPS)
 async def metrics():
     """运行指标快照（进程内，多 worker 各自独立）。"""
     snapshot = METRICS.snapshot()
@@ -141,6 +201,7 @@ async def metrics():
 
 @app.post(
     "/invoke",
+    dependencies=_AUTH_DEPS,
     responses={
         409: {
             "description": "Session busy: the session is currently occupied by another request",
@@ -153,7 +214,6 @@ async def metrics():
     },
 )
 async def invoke(task_request: TaskRequest):
-    # usage 用「就地填充」传回：run_agent 的返回类型保持不变，调用方与测试都不受影响
     usage: dict[str, Any] = {}
     try:
         async with _global_semaphore:
@@ -183,10 +243,8 @@ async def _send_final_result(
             _note_usage(usage)
         yield format_sse("done", payload)
     except asyncio.CancelledError:
-        # 任务被取消，直接抛出让上层处理 / Propagate cancellation to the caller
         raise
     except Exception as exc:
-        # 捕获普通异常（如 MaxStepsExceeded 等），并给出可操作的分类提示
         status, detail = classify_error(exc)
         METRICS.note_error(_error_kind(status, detail))
         yield format_sse("error", {"status": status, "detail": detail})
@@ -203,23 +261,19 @@ async def _event_generator(
         async for sse in _sse_event_generator(agent_task, format_sse, queue):
             yield sse
 
-        # 清空队列中剩余的所有事件 / Drain remaining queued events
         while not queue.empty():
             event, data = queue.get_nowait()
             yield format_sse(event, data)
 
-        # 发送最终结果（成功或错误） / Send the final result or error
         async for sse in _send_final_result(agent_task, format_sse, usage):
             yield sse
 
     except asyncio.CancelledError:
-        # 客户端断开连接，取消 Agent 任务并等待清理 / Cancel the agent after client disconnect
         if not agent_task.done():
             agent_task.cancel()
             await asyncio.gather(agent_task, return_exceptions=True)
         raise
     finally:
-        # 确保 Agent 任务被清理 / Always clean up the agent task
         if not agent_task.done():
             agent_task.cancel()
             await asyncio.gather(agent_task, return_exceptions=True)
@@ -227,33 +281,35 @@ async def _event_generator(
 
 async def _sse_event_generator(agent_task: asyncio.Task, format_sse, queue: asyncio.Queue):
     while True:
-        # 如果 Agent 任务已完成且队列为空，结束循环 / Stop when task and queue are complete
         if agent_task.done() and queue.empty():
             break
 
         try:
-            # 等待新事件，15 秒超时用于发送 keep-alive / Wait for events and emit keep-alives
             event, data = await asyncio.wait_for(queue.get(), timeout=SSE_KEEPALIVE_SECONDS)
             yield format_sse(event, data)
         except TimeoutError:
-            # 超时未获取到事件，检查是否需要退出 / Check completion after timeout
             if agent_task.done() and queue.empty():
                 break
-            # 发送 keep-alive 注释 / Send an SSE keep-alive comment
             yield ": keep-alive\n\n"
 
 
-@app.post("/stream")
+@app.post("/stream", dependencies=_AUTH_DEPS)
 async def stream(task_request: TaskRequest):
     """流式返回 ReAct Agent 事件 / Stream ReAct Agent events as SSE."""
     queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue(maxsize=MAX_QUEUE_SIZE)
 
     async def emit(event: str, data: dict[str, Any]) -> None:
         try:
-            # 优先等待队列腾出空间，超时后降级丢弃 / Wait for queue space, then drop on timeout
             await asyncio.wait_for(queue.put((event, data)), timeout=EVENT_QUEUE_PUT_TIMEOUT)
         except TimeoutError:
-            log_event(f"事件队列已满，丢弃事件: {event}", task_request.session_id)
+            # 知识点：稳定事件名 + 字段，动态中文事件名会让指标基数随输入膨胀、无法聚合。
+            log_event(
+                "event_queue_full",
+                task_request.session_id,
+                level="WARN",
+                dropped_event=event,
+                queue_size=MAX_QUEUE_SIZE,
+            )
 
     usage: dict[str, Any] = {}
 
@@ -277,3 +333,18 @@ async def stream(task_request: TaskRequest):
             "X-Accel-Buffering": "no-cache",
         },
     )
+
+
+# ---------------------------------------------------------------- 中间件注册
+# add_middleware 插到用户栈最外层；放在所有路由/装饰器之后注册，保证顺序明确。
+# 纯 ASGI 的 BodySizeLimitMiddleware 同时负责安全响应头与 413，CORS 只在白名单非空时挂载。
+
+
+def _install_middleware() -> None:
+    options = security.cors_kwargs(CORS_ALLOW_ORIGINS)
+    if options:
+        app.add_middleware(CORSMiddleware, **options)
+    app.add_middleware(security.BodySizeLimitMiddleware)
+
+
+_install_middleware()

@@ -90,6 +90,9 @@ async def test_wrong_attribute_binding_falls_back_to_verbatim_evidence(store, ca
     assert result.status == "success"
     assert "毛利率为100万元" not in result.answer
     assert "[S1]" in result.answer
+    # 降级必须如实标注：否则报告会把「抄原文」算成 grounded，污染 grounded-only 统计。
+    assert result.usage["generation"] == "extractive"
+    assert str(result.usage["degraded_reason"]).startswith("verification_failed")
     sentence = result.answer.split(" [S1]")[0]
     evidence = Evidence("S1", "c", SAMPLE_DOCUMENT, SourceRef("d", "report.md"), 0.9)
     report = verify_claims(

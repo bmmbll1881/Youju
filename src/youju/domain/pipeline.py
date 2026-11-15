@@ -452,6 +452,10 @@ class QAPipeline:
             if not report.ok:
                 VERIFICATION_FAILURES.labels(stage="generation").inc()
                 log.warning("verification_failed", failures=list(report.failures))
+                # 校验失败后改用抽取式：生成方式必须跟着改，否则报告会把「抄原文」
+                # 记成 grounded，grounded-only 统计就失真了。
+                generation = "extractive"
+                degraded_reason = "verification_failed: " + "；".join(report.failures[:3])
                 claims = extractive_fallback(decision.evidence, question=question)
                 report = verify_claims(
                     claims,

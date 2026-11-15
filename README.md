@@ -372,7 +372,7 @@ make eval           # 80 题检索/答案质量回归门禁
 curl http://localhost:8000/health/ready
 ```
 
-> **容器化留作最后验证**：`docker-compose.yml` / `Dockerfile` 已按最终拓扑写好并去掉 MinIO，但阶段 0–5 的联调一律用原生服务完成；只有所有功能 gate 通过后，才按 §5.5 跑 `docker compose config -q` / `build` / `up`。本机已安装 Docker Desktop（CLI 29.9.3），`docker compose config -q` 已通过；本轮未启动 daemon，`build/up` 留给 CI 的 `container-final` job（`needs: [static, test]`）执行。
+> **容器化作为最后验证**：阶段 0–5 使用原生服务联调；本机容器化链路已于 2026-11-15 完成配置检查、镜像构建、服务启动、迁移与探针验证，见 §5.5。CI 的 `container-final` job（`needs: [static, test]`）仅回归 Compose 配置检查与镜像构建，不包含服务启动、迁移或探针验收。
 
 ### 5.2 本机联调前置（已实际安装并跑通）
 
@@ -430,7 +430,7 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO youju_app;
 
 ### 5.5 阶段 6 · 容器化最终验证（最后一步）
 
-**只有 §5.4 全部通过且 `make check` 全绿之后才做这一步。** 本机 Docker Desktop（4.99.0，WSL2，Engine 29.9.3）已安装并配置国内镜像加速；容器化链路已于 2026-11-15 在本机完整跑通：`config -q` / `build` / `up` / migrate / 探针全绿（`postgres` / `redis` / `app` 全 healthy，`alembic current` = `0004`，`/health/ready` 与 `/docs` 200，缺 Key 401，`/metrics` 200）。CI 的 `container-final` job（`needs: [static, test]`）持续回归同一链路。
+**只有 §5.4 全部通过且 `make check` 全绿之后才做这一步。** 本机 Docker Desktop（4.99.0，WSL2，Engine 29.9.3）已安装并配置国内镜像加速；根据本机验收记录，容器化链路已于 2026-11-15 跑通：`config -q` / `build` / `up` / migrate / 探针全绿（`postgres` / `redis` / `app` 全 healthy，`alembic current` = `0004`，`/health/ready` 与 `/docs` 200，缺 Key 401，`/metrics` 200）。这是本机部署与基础探针验证，不等于下述生产验收清单全部完成。CI 的 `container-final` job（`needs: [static, test]`）只执行 `docker compose config -q` 与 `docker build`，不执行 `up`、迁移或探针验收；记录见 `reports/verification/2026-11-15.md` §5。
 
 > 国内网络构建需带镜像参数：`--build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ --build-arg UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/ --build-arg PYPI_PACKAGES_MIRROR=https://mirrors.aliyun.com/pypi/packages`（锁文件 wheel URL 重写只影响镜像内副本，不改动仓库 `uv.lock`）。
 
@@ -483,7 +483,7 @@ curl -s http://localhost:8000/health/ready
 
 报告现在逐题记录**生成方式**（`grounded` / `extractive` / `abstained`）与降级原因，并分组统计——`extractive` 是「模型调用失败后抄原文」，把它算进模型成绩是自欺欺人。判定也加严了：派生题要求**方向 + 数值 + 单位**同时成立（只查 `160` 会让 `-160` 过关）。
 
-最近一次真实模型抽检（20 题，`qwen3:4b` + `qwen3-embedding:0.6b`，本机 CPU）：可答题 13/15 正确（13 题全 `grounded`，grounded-only 13/13）、**误答 0**、未完成 2（问「增长多少」算出负数；问「能否结转」只答「有几天」）、**误拒 0**、不可答 5/5 拒答、p50/p95 29.8 s / 56.8 s。**这是 4B 模型 CPU 推理的抽检，不能当在线低延迟服务宣传。** 固定版本的逐题样例见 `reports/samples/eval-2026-11-15-qwen3-4b.md`，本次测试与门禁输出见 `reports/verification/2026-11-15.md`。
+最近一次真实模型抽检（20 题，`qwen3:4b` + `qwen3-embedding:0.6b`，本机 CPU）：15 道可答题正确完成 13 道，另外 2 道因未完成被系统拒答（问「增长多少」算出负数；问「能否结转」只答「有几天」），返回的答案中误答 0；5 道不可答题均拒答，p50/p95 29.8 s / 56.8 s。13 条成功回答均为 `grounded`，本次规则判定 13/13 正确；这是经过检索、门控及运行时校验筛选后的子集，不能代表生成模型整体能力。报告中的「误拒 0」仅指未归入「未完成」的其他拒答，不表示可答题没有被拒答。**这是 4B 模型 CPU 推理的抽检，不能当在线低延迟服务宣传。** 固定版本的逐题样例见 `reports/samples/eval-2026-11-15-qwen3-4b.md`，本次测试与门禁输出见 `reports/verification/2026-11-15.md`。
 
 **正确率 ≠ 成功作答率。** 15 道可答题里 13 道完成、2 道未完成，正确数是 13；被拦住的这两例原本是误答，所以这是**可靠性提升，不是准确率提升**，不能写成「准确率 100%」。准确表述是：**将两类已知错误输出（属性错配、派生方向错误）转为明确拒答，并保留证据与失败归因。**
 

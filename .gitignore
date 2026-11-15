@@ -25,7 +25,14 @@ dist/
 # ---- 本机联调环境与运行时数据（不入库）----
 data/
 .integration/
-reports/
+dump.rdb
+# 评测产物默认不入库；固定版本、已脱敏的样例与验证记录除外。
+reports/*
+!reports/samples/
+!reports/samples/*.md
+!reports/samples/*.json
+!reports/verification/
+!reports/verification/*.md
 
 # ---- IDE 与系统文件 ----
 .idea/

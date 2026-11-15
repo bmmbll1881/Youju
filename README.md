@@ -29,7 +29,7 @@
 - 无租户维度 → `tenant_id` 全表 + PostgreSQL RLS，数据库层强制隔离。
 - 引用只到 chunk 预览 → 页码 / 字符区间 / 标题路径 / bbox 随块入库，`[S1]` 可回查到原件位置。
 - 纯抽取式生成 → 受约束结构化生成（`response_format=json_object`），生成后仍过同一套校验；失败降级抽取式。
-- 旧测试删除后，按四层重建为 **218 用例 / 93% 覆盖**，外加 Ragas 交叉验证与依赖边界测试（§6）。
+- 旧测试删除后，按四层重建为 **218 用例（217 passed + 1 条 live skipped）/ 93.52% 覆盖**，外加 Ragas 交叉验证与依赖边界测试（§6）。
 
 ### 保留下来的核心（唯一特色）
 
@@ -426,7 +426,7 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO youju_app;
 
 ### 5.4 阶段 0–5 验收
 
-阶段 0–5（依赖与迁移、身份与租户、摄取与检索、可溯源问答、模型后端切换、重新测试）已全部用原生服务验证通过。关键 gate：`/health/ready` 200、`alembic current` = `0004`、218 用例全绿、80 题基线 `GATE_PASSED`、`--degrade` 必须 `GATE_BLOCKED`。CI 的 `static` / `test` job 持续守这些结论。
+阶段 0–5（依赖与迁移、身份与租户、摄取与检索、可溯源问答、模型后端切换、重新测试）已全部用原生服务验证通过。关键 gate：`/health/ready` 200、`alembic current` = `0004`、217 passed / 1 skipped（共 218）、80 题基线 `GATE_PASSED`、`--degrade` 必须 `GATE_BLOCKED`。CI 的 `static` / `test` job 持续守这些结论。
 
 ### 5.5 阶段 6 · 容器化最终验证（最后一步，当前未执行）
 
@@ -453,7 +453,7 @@ curl -s http://localhost:8000/health/ready
 | API 契约 | `tests/api/` | 9 | TestClient + 真实依赖：200/201/401/404/413/429、OpenAPI、探针、原件下载响应头与越权 404、`X-Trace-Id` 与 run 回放 |
 | E2E 回归 | `tests/e2e/` | 29 | 8 个可溯源验收用例 + **缓存契约 4 例（证据随响应返回 / run 归属本次请求 / 文档更新后失效 / 配置指纹覆盖 chat 与阈值）** + **文档生命周期 4 例（准备失败不留空窗、旧版本可回取、同名并发只留一份 ready）** + **派生完成度 4 例（只交原文判未完成 / 方向反判未完成 / 正确差值通过 / 百分比必须带 %）** + **是非题 4 例（只陈述相关事实判未完成 / 同义改写判定放行 / 文档沉默时允许说没规定 / 文档有规定时禁说没规定）** + 真实 Ollama `live` 冒烟 + 80 题 / 4 库 golden set |
 
-**共 218 用例（常规 217 + 1 条 `live`），覆盖率 93%**（CI 门槛 85%）。模型用确定性 fake 端口（`tests/support.py`），数据库与缓存用真实实例、不做内存替身；常规套件可复现、无需 Ollama、约 30 秒（含 80 题 golden set 两次全链路），CI 用 `-m "not live"` 排除真实模型用例。
+**共 218 用例（217 passed + 1 条 `live` skipped），覆盖率 93.52%**（CI 门槛 85%）；本次定稿验证记录见 `reports/verification/2026-11-15.md`。模型用确定性 fake 端口（`tests/support.py`），数据库与缓存用真实实例、不做内存替身；常规套件可复现、无需 Ollama、约 30 秒（含 80 题 golden set 两次全链路），CI 用 `-m "not live"` 排除真实模型用例。
 
 `tests/e2e/golden.py` 生成 **80 题 / 4 知识库 / 8 文档**（每题数值全局唯一）。`tests/eval/baseline.json`（version 2）锁定 7 个指标（容差 0.005）：
 
@@ -481,7 +481,11 @@ curl -s http://localhost:8000/health/ready
 
 报告现在逐题记录**生成方式**（`grounded` / `extractive` / `abstained`）与降级原因，并分组统计——`extractive` 是「模型调用失败后抄原文」，把它算进模型成绩是自欺欺人。判定也加严了：派生题要求**方向 + 数值 + 单位**同时成立（只查 `160` 会让 `-160` 过关）。
 
-最近一次真实模型抽检（20 题，`qwen3:4b` + `qwen3-embedding:0.6b`，本机 CPU）：可答题 13/15 正确（13 题全 `grounded`）、**误答 0**、未完成 2（问「增长多少」算出负数；问「能否结转」只答「有几天」）、**误拒 0**、不可答 5/5 拒答、p50/p95 32.8 s / 54.3 s。**这是 4B 模型 CPU 推理的抽检，不能当在线低延迟服务宣传。** 完整报告由 `make eval-report` 生成到 `reports/eval-*.md`（已 gitignore）。
+最近一次真实模型抽检（20 题，`qwen3:4b` + `qwen3-embedding:0.6b`，本机 CPU）：可答题 13/15 正确（13 题全 `grounded`，grounded-only 13/13）、**误答 0**、未完成 2（问「增长多少」算出负数；问「能否结转」只答「有几天」）、**误拒 0**、不可答 5/5 拒答、p50/p95 29.8 s / 56.8 s。**这是 4B 模型 CPU 推理的抽检，不能当在线低延迟服务宣传。** 固定版本的逐题样例见 `reports/samples/eval-2026-11-15-qwen3-4b.md`，本次测试与门禁输出见 `reports/verification/2026-11-15.md`。
+
+**正确率 ≠ 成功作答率。** 15 道可答题里 13 道完成、2 道未完成，正确数是 13；被拦住的这两例原本是误答，所以这是**可靠性提升，不是准确率提升**，不能写成「准确率 100%」。准确表述是：**将两类已知错误输出（属性错配、派生方向错误）转为明确拒答，并保留证据与失败归因。**
+
+**降级标签必须如实回写。** 模型输出未通过校验、改用抽取式回答时，运行时会把 `generation` 置为 `extractive` 并写入 `degraded_reason`；否则报告会把「抄原文」算成 `grounded`，`grounded-only` 统计随之失真。该修复由 `test_wrong_attribute_binding_falls_back_to_verbatim_evidence` 守住。
 
 两例「未完成」的拒答原因都是**可执行的**，不是黑箱：
 

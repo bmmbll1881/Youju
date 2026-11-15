@@ -393,7 +393,8 @@ def render_markdown(summary: dict[str, Any], outcomes: list[Outcome]) -> str:
             "只看 grounded 组：**"
             f"{summary['grounded_only']['correct']}/{summary['grounded_only']['total']}"
             f"（{summary['grounded_only']['accuracy']:.2%}）**——"
-            "这才是生成模型本身的效果；全体数字是「系统含降级路径」的效果。"
+            "这是非抽取式降级、且通过运行时检查的成功回答子集，"
+            "不能代表生成模型整体能力；整体效果应同时看全部可答题的正确完成比例与拒答数量。"
         ),
         "",
         "## 逐题明细",

@@ -372,11 +372,11 @@ make eval           # 80 题检索/答案质量回归门禁
 curl http://localhost:8000/health/ready
 ```
 
-> **容器化留作最后验证**：`docker-compose.yml` / `Dockerfile` 已按最终拓扑写好并去掉 MinIO，但阶段 0–5 的联调一律用原生服务完成；只有所有功能 gate 通过后，才按 §5.5 跑 `docker compose config -q` / `build` / `up`。本机没有 Docker，这一步目前**未执行**；CI 的 `container-final` job（`needs: [static, test]`）会在远端补上。
+> **容器化留作最后验证**：`docker-compose.yml` / `Dockerfile` 已按最终拓扑写好并去掉 MinIO，但阶段 0–5 的联调一律用原生服务完成；只有所有功能 gate 通过后，才按 §5.5 跑 `docker compose config -q` / `build` / `up`。本机已安装 Docker Desktop（CLI 29.9.3），`docker compose config -q` 已通过；本轮未启动 daemon，`build/up` 留给 CI 的 `container-final` job（`needs: [static, test]`）执行。
 
 ### 5.2 本机联调前置（已实际安装并跑通）
 
-本机没有 Docker、WSL 被安全策略拦截（不绕过），因此直接下载 Windows 原生便携二进制，全部放在 `.integration/`（已加入 `.gitignore` / `.dockerignore` / ruff exclude）。
+阶段 0–5 期间本机没有 Docker、WSL 被安全策略拦截（不绕过），因此直接下载 Windows 原生便携二进制，全部放在 `.integration/`（已加入 `.gitignore` / `.dockerignore` / ruff exclude）。
 
 | 组件 | 版本 | 来源 | 启动方式 |
 |---|---|---|---|
@@ -428,9 +428,9 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO youju_app;
 
 阶段 0–5（依赖与迁移、身份与租户、摄取与检索、可溯源问答、模型后端切换、重新测试）已全部用原生服务验证通过。关键 gate：`/health/ready` 200、`alembic current` = `0004`、217 passed / 1 skipped（共 218）、80 题基线 `GATE_PASSED`、`--degrade` 必须 `GATE_BLOCKED`。CI 的 `static` / `test` job 持续守这些结论。
 
-### 5.5 阶段 6 · 容器化最终验证（最后一步，当前未执行）
+### 5.5 阶段 6 · 容器化最终验证（最后一步）
 
-**只有 §5.4 全部通过且 `make check` 全绿之后才做这一步。** 本机没有 Docker 且 WSL 被拦截，CI 的 `container-final` job（`needs: [static, test]`）会在远端执行。
+**只有 §5.4 全部通过且 `make check` 全绿之后才做这一步。** 本机已安装 Docker Desktop（CLI 29.9.3），`docker compose config -q` 已通过；本轮未启动 daemon，`docker build` / `up` 由 CI 的 `container-final` job（`needs: [static, test]`）在远端执行。
 
 ```bash
 docker compose config -q                     # 拓扑校验：不要求本机已有 .env（需 Compose >= 2.24）

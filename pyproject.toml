@@ -1,102 +1,93 @@
-# traceable-kb-qa —— 可溯源知识库问答（uv workspace 根，virtual project）
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
 [project]
-name = "traceable-kb-qa"
-version = "0.1.0"
-description = "可溯源知识库问答：面向企业文档、答案带引用且数值可重算的本地问答系统"
-requires-python = ">=3.11"
+name = "youju"
+version = "2.0.0"
+description = "有据 · 可溯源知识库问答（企业级重建版）"
+requires-python = ">=3.12"
+readme = "README.md"
+license = { text = "MIT" }
 dependencies = [
-    "text-react-agent",
-    "evidence-reflective-rag",
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]>=0.32,<1",
+    "pydantic>=2.9,<3",
+    "pydantic-settings>=2.6,<3",
+    "sqlalchemy[asyncio]>=2.0.36,<3",
+    "asyncpg>=0.30,<1",
+    "alembic>=1.14,<2",
+    "redis>=5.2,<7",
+    "httpx>=0.27,<1",
+    "structlog>=24.4,<26",
+    "opentelemetry-api>=1.28,<2",
+    "opentelemetry-sdk>=1.28,<2",
+    "opentelemetry-exporter-otlp>=1.28,<2",
+    "opentelemetry-instrumentation-fastapi>=0.48b0",
+    "prometheus-client>=0.21,<1",
+    "pypdf>=5,<7",
+    "python-docx>=1.1,<2",
+    "beautifulsoup4>=4.12,<5",
+    "python-multipart>=0.0.12,<1",
 ]
 
-[tool.uv]
-package = false
-
-[tool.uv.workspace]
-members = ["packages/agent", "packages/rag"]
-
-[tool.uv.sources]
-text-react-agent = { workspace = true }
-evidence-reflective-rag = { workspace = true }
+[project.optional-dependencies]
+# 测试栈作为可选依赖：正式测试已重建，CI 用 uv sync --frozen --all-extras 安装。
+test = [
+    "pytest>=8,<9",
+    "pytest-asyncio>=0.24,<1",
+    "pytest-cov>=6,<7",
+    "httpx>=0.27,<1",
+]
+# 评测框架（Ragas）：只在「用裁判模型复核忠实度」时安装。
+# 它会带进 langchain / langgraph / datasets —— 禁止被 src 导入，边界由
+# tests/unit/test_dependency_boundary.py 守住；CI 主流程不安装这一组。
+eval = [
+    "ragas>=0.4.4,<0.5",
+]
 
 [dependency-groups]
 dev = [
-    "pytest==8.3.4",
-    "pytest-asyncio==0.25.3",
-    "pytest-cov==6.0.0",
-    "ruff==0.16.6",
-    "mypy>=1.13,<3",
-    "pre-commit>=4.0,<5",
-    "vulture>=2.14",
-    "radon>=6.0",
-    "deptry>=0.21",
-    "pylint>=3.3",
-    "import-linter>=2.1",
-    "pyupgrade>=3.19",
+    "ruff>=0.8,<1",
+    "mypy>=1.13,<2",
 ]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/youju"]
 
 [tool.ruff]
 line-length = 100
-exclude = [".venv", "data", "workspace", ".pytest_cache", ".ruff_cache"]
+target-version = "py312"
+exclude = [".venv", ".integration", "data", "alembic/versions"]
 
-# 渐进式类型检查：现有代码注解覆盖不均，先守住「有注解的函数」与缺失导入，
-# 不强制 disallow_untyped_defs，避免一次性产生上千条历史告警而失去门禁意义。
-# 新增/重构模块要求完整注解，由 code review 与 CI 的 mypy 步骤共同约束。
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# FastAPI 的依赖注入与文件上传惯用 Annotated/默认值写法，B008 在此处是误报。
+"src/youju/api/routes.py" = ["B008"]
+"src/youju/api/deps.py" = ["B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-ra --strict-markers"
+markers = [
+    "unit: 纯函数单元测试（不需要外部依赖）",
+    "adapter: 真实 PG / Redis 适配器契约",
+    "api: FastAPI TestClient 契约测试",
+    "e2e: 端到端可溯源链路与 golden set 回归",
+    "live: 需要真实 Ollama 模型的慢速冒烟（默认不跑）",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning:starlette.testclient.*",
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated.*",
+]
+
 [tool.mypy]
-python_version = "3.11"
-check_untyped_defs = false
+python_version = "3.12"
 ignore_missing_imports = true
 follow_imports = "silent"
 warn_unused_configs = true
-warn_redundant_casts = true
-warn_unused_ignores = false
 show_error_codes = true
-exclude = ["(^|/)(tests|demo|evaluation|\\.venv|data|workspace)/"]
-
-[[tool.mypy.overrides]]
-module = ["text_react_agent.*", "evidence_reflective_rag.*"]
-warn_return_any = false
-
-# ---------------------------------------------------------------- 代码减负工具链
-# 设计原则（来自实践）：先 reporting、看误报、调阈值，再把稳定的提升为阻断。
-# 这四个工具各自回答一个不同的问题，不重复：
-#   vulture  → 有没有没人调用的代码    radon    → 有没有难维护的函数
-#   pylint   → 有没有复制粘贴的段落    deptry   → 依赖声明与使用是否一致
-
-[tool.vulture]
-min_confidence = 80
-paths = ["packages/rag/src", "packages/agent/src"]
-# thread_local 是对齐 redis-py `lock()` 签名的兼容参数（有测试断言它被传入），
-# 属故意的未使用参数，不是死代码。
-ignore_names = ["thread_local"]
-
-[tool.pylint.main]
-py-version = "3.11"
-jobs = 0
-# 只启用重复代码检查：其余规则由 ruff 覆盖，避免两套风格规则互相打架。
-disable = ["all"]
-enable = ["duplicate-code"]
-ignore-paths = ["^packages/.*/(tests|demo|evaluation)/"]
-
-[tool.pylint.similarities]
-# 8 行起报：低于 8 行的相似多为「同一数据结构的两次构造」，抽象收益为负。
-min-similarity-lines = 8
-
-[tool.deptry]
-# uv workspace 下 deptry 无法正确解析「成员包自己声明的依赖」，
-# 会把 numpy/pydantic/langgraph 等误报为 transitive（DEP003）；
-# 测试与脚本目录本就使用 dev 依赖（DEP004）。这两类在这里统一忽略。
-ignore = ["DEP003", "DEP004"]
-extend_exclude = ["packages/.*/(tests|demo|evaluation)"]
-known_first_party = ["evidence_reflective_rag", "text_react_agent"]
-
-[tool.importlinter]
-root_packages = ["evidence_reflective_rag", "text_react_agent"]
-
-# 架构契约：rag 是被 MCP 子进程托管的引擎，绝不能反向依赖问答服务。
-# 这条一旦被破坏，两个包就不再能独立部署（也就失去"进程边界"这个设计前提）。
-[[tool.importlinter.contracts]]
-name = "知识库引擎不得反向依赖问答服务"
-type = "forbidden"
-source_modules = ["evidence_reflective_rag"]
-forbidden_modules = ["text_react_agent"]
+exclude = ["alembic/versions"]

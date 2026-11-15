@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "case_count": 80,
+  "kb_count": 4,
+  "tolerance": 0.005,
+  "direction": {
+    "recall_at_5": "higher",
+    "ndcg_at_5": "higher",
+    "lexical_hit_rate": "higher",
+    "faithfulness": "higher",
+    "citation_support_rate": "higher",
+    "abstention_precision": "higher",
+    "hallucination_rate": "lower"
+  },
+  "metrics": {
+    "recall_at_5": 1.0,
+    "ndcg_at_5": 0.894745,
+    "lexical_hit_rate": 1.0,
+    "faithfulness": 0.9375,
+    "citation_support_rate": 0.9375,
+    "hallucination_rate": 0.0,
+    "abstention_precision": 1.0
+  }
+}

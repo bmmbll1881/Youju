@@ -1,77 +1,67 @@
-# 开发与交付入口：所有常用动作一条命令，避免"每人一套手敲命令"。
-# 依赖：uv（https://docs.astral.sh/uv/）。Windows 请在 Git Bash 下执行。
-
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-
 PY := uv run
-RAG_TESTS := packages/rag/tests
-AGENT_DIR := packages/agent
 
-.PHONY: help install lint format type test test-rag test-agent cov eval audit bench check-config preflight security up down logs ps seed clean
+.PHONY: help install lint format type check test eval eval-update eval-rewrite eval-ragas eval-report migrate final-verify up down logs ps shell
 
-help: ## 列出所有可用目标
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
+help: ## 列出可用目标
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
 
-install: ## 安装全部依赖（含 dev）
-	uv sync
+install: ## 安装依赖（含 dev 工具与 test extra；评测框架另见 eval-ragas）
+	uv sync --extra test
 
 lint: ## 静态检查
 	$(PY) ruff check .
-	$(PY) ruff format --check .
 
 format: ## 自动格式化
-	$(PY) ruff format .
-	$(PY) ruff check . --fix
+	$(PY) ruff format . && $(PY) ruff check --fix .
 
-type: ## 类型检查（两个包）
-	$(PY) mypy packages/rag/src/evidence_reflective_rag packages/agent/src/text_react_agent
+type: ## 类型检查
+	$(PY) mypy src/youju
 
-test: ## 跑全部测试（跨平台入口，等价 make test-rag + test-agent）
-	$(PY) python scripts/ops.py test
+check: ## 静态门禁：语法编译 + lint + 类型（测试请用 make test）
+	$(PY) python -m compileall -q src alembic
+	$(PY) ruff check .
+	$(PY) ruff format --check .
+	$(PY) mypy src/youju
 
-test-rag: ## 知识库引擎测试
-	$(PY) pytest $(RAG_TESTS) -q
+migrate: ## 执行数据库迁移
+	$(PY) alembic upgrade head
 
-test-agent: ## 问答服务测试
-	cd $(AGENT_DIR) && uv run pytest -q
+test: ## 全量测试 + 覆盖率门禁（85%，与 CI 一致）
+	$(PY) pytest tests -q --cov=youju --cov-report=term --cov-fail-under=85
 
-cov: ## 覆盖率（本地门槛与 CI 一致：RAG 82% / Agent 68%）
-	$(PY) python scripts/ops.py cov
+eval: ## 检索/答案质量回归门禁（80 题 / 4 库）
+	$(PY) python -m tests.eval.gate --enforce
 
-eval: ## 端到端评测（确定性嵌入，离线可跑）
-	$(PY) python scripts/ops.py eval
+eval-update: ## 重新生成评测基线（改动后必须人工 review 再入库）
+	$(PY) python -m tests.eval.gate --update-baseline
 
-audit: ## 代码减负体检：死代码 / 重复 / 复杂度 / 依赖 / 分层
-	$(PY) python scripts/ops.py audit
+eval-rewrite: ## 量化 query rewrite 的收益（与 make eval 的结果对比）
+	$(PY) python -m tests.eval.gate --rewrite --json-out /tmp/eval-rewrite.json
 
-bench: ## 向量存储形态基准（决定要不要上 ANN 的依据）
-	$(PY) python scripts/ops.py bench
+eval-ragas: ## [可选] Ragas 交叉验证忠诚度（需裁判模型；先 uv sync --extra eval）
+	$(PY) --extra eval python -m tests.eval.ragas_suite --limit 5
 
-check-config: ## 按生产标准校验当前配置（不启动服务）
-	$(PY) python scripts/ops.py check-config
+eval-report: ## [可选] 真实模型评测报告（需 PG/Redis/Ollama，20 题业务文档，产 reports/*.md）
+	$(PY) python -m tests.eval.report
 
-preflight: ## 提交前门禁：配置 + 静态 + 类型
-	$(PY) python scripts/ops.py preflight
+final-verify: check ## [最后一步] 容器化最终验证：拓扑校验 + 镜像构建（本机无 Docker 时留待远端 CI）
+	docker compose config -q
+	docker build -t youju:ci .
 
-security: ## 依赖漏洞扫描（需要网络）
-	$(PY) --with pip-audit pip-audit --skip-editable
-
-up: ## 构建并启动容器（生产拓扑）
+up: ## [阶段 6] 启动完整容器拓扑（前置：make check + 阶段 0-5 gate 全绿）
+	docker compose config -q
 	docker compose up -d --build
 
-down: ## 停止容器（保留数据卷）
+down: ## 停止（保留数据卷）
 	docker compose down
 
 logs: ## 跟踪应用日志
 	docker compose logs -f app
 
-ps: ## 查看容器状态与健康检查
+ps: ## 查看容器状态
 	docker compose ps
 
-seed: ## 初始化演示知识库（仅开发环境）
-	$(PY) python packages/rag/demo/seed_demo.py --data-dir data/rag
-
-clean: ## 清理本地缓存（不动 data/ 与 workspace/）
-	rm -rf .pytest_cache .ruff_cache .mypy_cache .coverage htmlcov
-	find . -name '__pycache__' -type d -prune -exec rm -rf {} +
+shell: ## 进入应用容器
+	docker compose exec app /bin/bash

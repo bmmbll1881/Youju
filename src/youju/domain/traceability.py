@@ -1,0 +1,955 @@
+"""可溯源核心域：本项目唯一保留下来的旧资产，按新架构重写。
+
+四件事，缺一不可：
+
+1. **证据门控**：分数/分差/时间/实体约束不满足就拒答，并给出**具体**失败原因；
+2. **受约束生成**：模型只输出「每行一个断言 + 引用编号」的结构化 JSON，不许自由发挥；
+3. **四阶段引用校验**：引用格式 → 引用支撑 → 事实级「属性↔数值」绑定 → 派生数值重算；
+4. **派生数值重算**：差值与百分比不在原文里，只能从引用片段重新取两个值算出来比对，
+   字面匹配必然判错。这是「算出来的数也能复现」的关键。
+
+不变量：非 success 状态不携带答案；结论行至少带一个 ``[Sx]``；校验与答案来自同一条链路。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from youju.domain.retrieval import tokenize
+from youju.ports import (
+    Claim,
+    Evidence,
+    GateDecision,
+    VerificationReport,
+)
+
+CITATION_RE = re.compile(r"\[S(\d+)\]")
+NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
+WORD_RE = re.compile(r"[a-zA-Z0-9]+|[\u4e00-\u9fff]")
+TIME_RE = re.compile(r"(?:19|20)\d{2}\s*年?|(?:第[一二三四]季度|Q[1-4])", re.IGNORECASE)
+ENTITY_RE = re.compile(r"\b[A-Z]{1,4}[-]?\d{2,5}\b")
+
+FAILURE_ATTRIBUTION: dict[str, tuple[str, str]] = {
+    "no_evidence": ("知识库中没有可召回的片段", "补充相关文档或检查索引版本"),
+    "low_score": ("最高语义分低于门控阈值", "换嵌入模型后重新标定阈值，或补充语料"),
+    "low_margin": ("候选之间分差不足，无法判定唯一证据", "提高 top_k 或引入精排"),
+    "missing_entity": ("问句里的实体/时间约束在证据中找不到", "确认型号与期次，或补录对应文档"),
+    "time_conflict": ("多条证据的时间约束互相冲突", "拆分成单期次问题"),
+    "no_value": ("问句要求取值，证据中没有对应数值", "补录含该指标的原文档"),
+    "verification_failed": ("生成内容未通过引用/数值校验", "检查生成提示词与证据质量"),
+    "incomplete_answer": (
+        "问题要求差值/增长率，但答案没有给出对应的派生结论",
+        "在提示词里强制 derived_spec；若模型做不到，改由工具计算后再渲染",
+    ),
+    "upstream_error": ("模型或存储暂时不可用", "查看 trace 与依赖健康状态后重试"),
+    "dimension_mismatch": (
+        "查询向量维度与激活索引的嵌入模型维度不一致",
+        "把服务切回该索引的嵌入模型，或用当前模型重建索引（会自动落到新分表）",
+    ),
+    "model_mismatch": (
+        "当前嵌入模型与激活索引的模型不同（维度相同也不行，向量空间不可比）",
+        "切回该索引的嵌入模型，或用当前模型重建索引；不要用维度相同当兼容依据",
+    ),
+}
+
+
+class GenerationError(RuntimeError):
+    """生成输出格式不合法；上层降级为抽取式。"""
+
+
+class ModelAbstained(GenerationError):
+    """模型按契约返回空 claims：明确表示证据不足，必须拒答，不能降级抄一句。"""
+
+
+@dataclass(frozen=True)
+class GateThresholds:
+    min_score: float
+    min_margin: float
+
+
+def attribution(failure_type: str | None, detail: str) -> dict[str, str]:
+    root_cause, strategy = FAILURE_ATTRIBUTION.get(
+        failure_type or "", ("未分类失败", "查看 trace 定位")
+    )
+    return {
+        "failure_type": failure_type or "unknown",
+        "detail": detail,
+        "root_cause": root_cause,
+        "suggested_strategy": strategy,
+    }
+
+
+def extract_constraints(question: str) -> tuple[str, ...]:
+    """抽出问句里必须被证据满足的时间与型号 token。"""
+    tokens = [item.strip() for item in TIME_RE.findall(question)]
+    tokens.extend(item.strip() for item in ENTITY_RE.findall(question))
+    return tuple(dict.fromkeys(token for token in tokens if token))
+
+
+def evaluate_gate(
+    evidence: Sequence[Evidence],
+    *,
+    question: str,
+    thresholds: GateThresholds,
+) -> GateDecision:
+    """按**检索给出的最终排序**判门控，不在这里重新排序。
+
+    旧实现按 ``dense_score`` 再排一次，等于把 RRF 与精排的结果丢掉：词法强命中的片段
+    ``dense_score`` 可能是 0，一重排就被判成低分拒答。现在排序权归检索，门控只做判定；
+    分数统一取 ``gate_score``（精排 sigmoid 优先，否则余弦），不跨量纲比较。
+    """
+    if not evidence:
+        return GateDecision("abstain", "知识库中没有召回任何片段", "no_evidence", ())
+    ranked = tuple(evidence)
+    top = ranked[0]
+    signal = "rerank" if top.rerank_score is not None else "dense"
+    if top.gate_score < thresholds.min_score:
+        return GateDecision(
+            "abstain",
+            f"最高相关度 {top.gate_score:.3f} 低于阈值 "
+            f"{thresholds.min_score:.3f}（信号：{signal}）",
+            "low_score",
+            ranked,
+        )
+    if len(ranked) > 1:
+        rest_mean = sum(item.gate_score for item in ranked[1:]) / (len(ranked) - 1)
+        if top.gate_score - rest_mean < thresholds.min_margin:
+            return GateDecision(
+                "clarify",
+                f"候选分差仅 {top.gate_score - rest_mean:.3f}，无法判定唯一证据（信号：{signal}）",
+                "low_margin",
+                ranked,
+            )
+    constraints = extract_constraints(question)
+    if constraints:
+        head = " ".join(item.text for item in ranked[:3])
+        missing = [token for token in constraints if token.lower() not in head.lower()]
+        if missing:
+            return GateDecision(
+                "abstain",
+                f"证据中缺少问句约束：{'、'.join(missing)}",
+                "missing_entity",
+                ranked,
+            )
+    return GateDecision("answer", "", None, ranked)
+
+
+# ---------------------------------------------------------------- 校验
+
+
+def _words(text: str) -> list[str]:
+    return [item.lower() for item in WORD_RE.findall(text)]
+
+
+def _bigrams(text: str) -> set[tuple[str, ...]]:
+    tokens = _words(text)
+    if len(tokens) > 1:
+        return set(zip(tokens, tokens[1:], strict=False))
+    return {(token,) for token in tokens}
+
+
+def _coverage(claim_text: str, cited_text: str) -> float:
+    claim_grams = _bigrams(claim_text)
+    if not claim_grams:
+        return 0.0
+    return len(claim_grams & _bigrams(cited_text)) / len(claim_grams)
+
+
+def _numbers(text: str) -> list[str]:
+    return [item.rstrip("%") for item in NUMBER_RE.findall(text)]
+
+
+_ATTRIBUTE_SUFFIXES = (
+    "为",
+    "是",
+    "达到",
+    "共计",
+    "合计",
+    "增长",
+    "下降",
+    "至",
+    "到",
+    "约",
+    "达",
+    "了",
+    "的",
+)
+
+
+def _binding_attributes(text: str, number: str) -> set[str]:
+    """抽取某个数字前面的属性词（连续中文/英文词，不再按单字切分）。
+
+    单字切分会放过「毛利率为 100 万元」这类张冠李戴：证据里 100 绑定的是营业收入。
+    """
+    attributes: set[str] = set()
+    start = 0
+    while True:
+        index = text.find(number, start)
+        if index < 0:
+            break
+        prefix = text[max(0, index - 16) : index]
+        tokens = re.findall(r"[\u4e00-\u9fff]{2,}|[A-Za-z]{3,}", prefix)
+        if tokens:
+            attribute = tokens[-1]
+            for suffix in _ATTRIBUTE_SUFFIXES:
+                if attribute.endswith(suffix):
+                    attribute = attribute[: -len(suffix)]
+                    break
+            # 关系词（最多/不超过/不低于…）由 _quantity_failure 单独判，
+            # 留在这里会把「最多 600 元」和「不超过 600 元」判成属性不符。
+            for words in _RELATION_GROUPS.values():
+                for word in words:
+                    attribute = attribute.replace(word, "")
+            attribute = attribute.strip()
+            if len(attribute) >= 2:
+                attributes.add(attribute)
+        start = index + len(number)
+    return attributes
+
+
+def _compatible(left: str, right: str) -> bool:
+    return left in right or right in left
+
+
+# ---------------------------------------------------------------- 数值与单位
+
+# 货币/百分比/计数单位显式列出：中文里「160 万元」和「160 元」是同一串数字，
+# 只做子串匹配必然放过。货币按「元」归一，允许 160 万元 ↔ 1600000 元 的显式换算；
+# ``%`` 与「个百分点」是两种量纲，不允许互相替代。
+MONEY_UNITS: dict[str, float] = {
+    "亿元": 1e8,
+    "亿": 1e8,
+    "百万元": 1e6,
+    "万元": 1e4,
+    "万": 1e4,
+    "千元": 1e3,
+    "元": 1.0,
+}
+PERCENT_UNITS = ("个百分点", "百分点", "%", "％")
+COUNT_UNITS = (
+    "工作日",
+    "小时",
+    "分钟",
+    "秒",
+    "天",
+    "个",
+    "次",
+    "人",
+    "件",
+    "台",
+    "套",
+    "笔",
+    "倍",
+    "分",
+)
+TIME_UNITS = ("季度", "年度", "年", "月", "日", "周")  # 时间单位不做量纲校验
+_ALL_UNITS = tuple(
+    sorted({*MONEY_UNITS, *PERCENT_UNITS, *COUNT_UNITS, *TIME_UNITS}, key=len, reverse=True)
+)
+_UNIT_PATTERN = "|".join(re.escape(unit) for unit in _ALL_UNITS)
+# 完整数字边界：160 不能命中 1160 / 1600 / 1.60
+QUANTITY_RE = re.compile(
+    rf"(?<![0-9.])(?P<value>-?[0-9]+(?:\.[0-9]+)?)\s*(?P<unit>{_UNIT_PATTERN})?"
+)
+
+
+@dataclass(frozen=True)
+class Quantity:
+    raw: str
+    value: float
+    unit: str
+    position: int
+
+    @property
+    def dimension(self) -> str:
+        if self.unit in MONEY_UNITS:
+            return "money"
+        if self.unit in PERCENT_UNITS:
+            return "percent"
+        if self.unit in COUNT_UNITS:
+            return "count"
+        if self.unit in TIME_UNITS:
+            return "time"
+        return "none"
+
+    @property
+    def base_amount(self) -> float:
+        return self.value * MONEY_UNITS[self.unit] if self.dimension == "money" else self.value
+
+
+def extract_quantities(text: str) -> list[Quantity]:
+    """抽出带单位的数量。只认阿拉伯数字；中文数字（「三十天」）不在覆盖范围内。"""
+    items: list[Quantity] = []
+    for match in QUANTITY_RE.finditer(text):
+        raw = match.group("value")
+        try:
+            value = float(raw)
+        except ValueError:  # pragma: no cover - 正则已保证可解析
+            continue
+        items.append(
+            Quantity(raw=raw, value=value, unit=match.group("unit") or "", position=match.start())
+        )
+    return items
+
+
+def _same_amount(left: Quantity, right: Quantity) -> bool:
+    if left.dimension == "money" and right.dimension == "money":
+        return abs(left.base_amount - right.base_amount) <= max(1e-6, abs(left.base_amount) * 1e-9)
+    return abs(left.value - right.value) <= 1e-9
+
+
+# ---------------------------------------------------------------- 关系词（限定范围）
+
+# 只覆盖明确的量化/许可关系，不做「语义级否定」：这些说法在制度类文本里句式稳定、
+# 误判成本低；「并非所有 / 除非 / 未必」这类复杂否定不在范围内，宁可承认没覆盖。
+_RELATION_GROUPS: dict[str, tuple[str, ...]] = {
+    "上限": ("不超过", "不得超过", "最多", "不高于", "上限为", "上限"),
+    "下限": ("不低于", "不得低于", "至少", "不少于", "下限为", "下限"),
+    "禁止": ("禁止", "严禁", "不允许", "不得"),
+    "允许": ("允许", "可以", "可"),
+    "超过": ("超过", "超出", "大于"),
+    "低于": ("低于", "少于", "小于"),
+}
+_RELATION_WINDOW = 12
+
+
+def _relation_before(text: str, position: int) -> str | None:
+    snippet = text[max(0, position - _RELATION_WINDOW) : position]
+    for group, words in _RELATION_GROUPS.items():
+        if any(word in snippet for word in words):
+            return group
+    return None
+
+
+def _quantity_failure(claim_quantity: Quantity, claim_text: str, cited_text: str) -> str | None:
+    """答案里的一个数值能否被引用片段支撑：数值 + 单位 + 关系词三件套。"""
+    cited_quantities = extract_quantities(cited_text)
+    matches = [item for item in cited_quantities if _same_amount(claim_quantity, item)]
+    if not matches:
+        return f"数值 {claim_quantity.raw} 不在引用片段中"
+
+    dimension = claim_quantity.dimension
+    if dimension == "time":
+        return None
+    if dimension == "none":
+        # 引用里同一个数带了单位、答案却没写 → 单位无法确认，不放行（宁可拒答）
+        if any(item.dimension not in {"time", "none"} for item in matches):
+            return f"数值 {claim_quantity.raw} 缺少单位"
+    elif dimension == "money":
+        if not any(item.dimension == "money" for item in matches):
+            return f"数值 {claim_quantity.raw} 的货币单位与引用不符"
+    elif not any(item.unit == claim_quantity.unit for item in matches):
+        return f"数值 {claim_quantity.raw} 的单位 {claim_quantity.unit} 与引用不符"
+
+    claim_relation = _relation_before(claim_text, claim_quantity.position)
+    if claim_relation:
+        cited_relations = {
+            relation
+            for item in matches
+            if (relation := _relation_before(cited_text, item.position)) is not None
+        }
+        if cited_relations and claim_relation not in cited_relations:
+            return (
+                f"数值 {claim_quantity.raw} 的关系词「{claim_relation}」"
+                f"与引用的「{'、'.join(sorted(cited_relations))}」不符"
+            )
+    return None
+
+
+# ---------------------------------------------------------------- 派生结论
+
+
+@dataclass(frozen=True)
+class RequestSpec:
+    """问题是否要求「算一个数」，以及算哪种、朝哪个方向。"""
+
+    kind: str  # delta | percentage
+    direction: str | None  # increase | decrease
+
+    @property
+    def label(self) -> str:
+        return "增长率" if self.kind == "percentage" else "差值"
+
+
+_DELTA_HINTS = (
+    "增长多少",
+    "增加了多少",
+    "增加多少",
+    "多多少",
+    "少多少",
+    "差多少",
+    "相差",
+    "差值",
+    "差额",
+    "净增",
+    "净减",
+    "减少多少",
+    "下降多少",
+    "提高多少",
+    "变化多少",
+)
+_PERCENT_HINTS = ("增长率", "增幅", "涨幅", "跌幅", "降幅", "百分点")
+_INCREASE_WORDS = ("增长", "增加", "上升", "上涨", "提高", "提升")
+_DECREASE_WORDS = ("下降", "减少", "降低", "下滑", "少多少", "低了")
+
+
+def extract_request(question: str) -> RequestSpec | None:
+    """识别「要求算差值/增长率」的问题。
+
+    这是启发式而非语义理解：只认明确的比较式问法（增长多少、相差、增长率…）。
+    认不出来就不加限制——宁可少拦，也不要凭空拒绝一个普通事实题。
+    """
+    if any(hint in question for hint in _PERCENT_HINTS):
+        # 问「增长率/增幅」时方向本身就是答案，不预设（否则「增长率为 -3%」会被误判）
+        return RequestSpec(kind="percentage", direction=None)
+    if not any(hint in question for hint in _DELTA_HINTS):
+        return None
+    direction: str | None = None
+    if any(word in question for word in _INCREASE_WORDS):
+        direction = "increase"
+    elif any(word in question for word in _DECREASE_WORDS):
+        direction = "decrease"
+    return RequestSpec(kind="delta", direction=direction)
+
+
+def _recompute(claim: Claim, evidence_map: dict[str, Evidence]) -> tuple[float | None, str]:
+    """从引用片段重新取左右两个值，算出差值/增长率；失败时返回原因。
+
+    注意方向：``left - right`` 天然带符号，增长率也保留符号，这样「问增长却算成下降」
+    可以被判为不成立，而不是只看绝对值对不对。
+    """
+    spec: dict[str, Any] = claim.derived_spec
+    kind = spec.get("kind")
+    if kind not in {"delta", "percentage"}:
+        return None, "派生结论缺少可识别的计算类型"
+    left_citation = str(spec.get("left_citation", ""))
+    right_citation = str(spec.get("right_citation", ""))
+    left_raw = str(spec.get("left_value", ""))
+    right_raw = str(spec.get("right_value", ""))
+    if left_citation not in evidence_map or right_citation not in evidence_map:
+        return None, "派生结论的引用不在证据集内"
+    left_text = evidence_map[left_citation].text
+    right_text = evidence_map[right_citation].text
+    if left_raw not in left_text or right_raw not in right_text:
+        return None, "派生结论的左右取值不存在于对应引用片段"
+    try:
+        left = float(left_raw)
+        right = float(right_raw)
+    except ValueError:
+        return None, "派生结论的取值不是数字"
+    if kind == "percentage" and right == 0:
+        return None, "百分比的基期为零，无法计算"
+    return (left - right if kind == "delta" else (left - right) / right * 100), ""
+
+
+def _normalize_amounts(text: str, cited_text: str) -> str:
+    """把答案里「等价但写法不同」的金额换成引用里的写法（1600000 元 → 160 万元）。
+
+    属性绑定是按「数字前面的词」定位的，写法不统一会导致找不到数字、绑定直接跳过，
+    于是「换算正确但属性张冠李戴」这类就被放过了。
+    """
+    cited_quantities = extract_quantities(cited_text)
+    normalized = text
+    for quantity in reversed(extract_quantities(text)):
+        match = next(
+            (
+                item
+                for item in cited_quantities
+                if _same_amount(quantity, item) and item.raw != quantity.raw
+            ),
+            None,
+        )
+        if match is None:
+            continue
+        start = quantity.position
+        normalized = normalized[:start] + match.raw + normalized[start + len(quantity.raw) :]
+    return normalized
+
+
+def _verify_derived(
+    claim: Claim,
+    evidence_map: dict[str, Evidence],
+    tolerance: float,
+) -> tuple[bool, str]:
+    """重算 + 比对答案里的数值，且单位要说得清（百分比必须带 %/百分点）。"""
+    actual, reason = _recompute(claim, evidence_map)
+    if actual is None:
+        return False, reason
+    answer_quantities = extract_quantities(claim.text)
+    tolerance = max(tolerance, 0.02)
+    matched = [
+        item
+        for item in answer_quantities
+        if abs(item.value - actual) <= tolerance or abs(item.value - abs(actual)) <= tolerance
+    ]
+    if not matched:
+        return False, f"重算结果 {actual:.4f} 与答案数值不符"
+    if claim.derived_spec.get("kind") == "percentage":
+        if not any(item.unit in PERCENT_UNITS for item in matched):
+            return False, "派生结论是百分比，但答案数值没有 %/百分点 单位"
+    elif not any(item.dimension not in {"none", "time"} for item in matched):
+        return False, "派生结论缺少单位"
+    return True, ""
+
+
+def verify_claims(
+    claims: Sequence[Claim],
+    evidence: Sequence[Evidence],
+    *,
+    coverage_threshold: float,
+    derived_tolerance: float,
+) -> VerificationReport:
+    evidence_map = {item.citation_id: item for item in evidence}
+    failures: list[str] = []
+    for line, claim in enumerate(claims, start=1):
+        if not claim.citations:
+            failures.append(f"第 {line} 行缺少 [Sx] 引用")
+            continue
+        unknown = [cid for cid in claim.citations if cid not in evidence_map]
+        if unknown:
+            failures.append(f"第 {line} 行引用越界：{'、'.join(unknown)}")
+            continue
+        cited_text = " ".join(evidence_map[cid].text for cid in claim.citations)
+
+        if (
+            not claim.derived
+            and not _declares_unspecified(claim.text)
+            and _coverage(claim.text, cited_text) < coverage_threshold
+            and not _numbers(claim.text)
+        ):
+            # 含数字/时间的断言允许低字面覆盖，但必须逐数字核对，避免「引用对但不支撑结论」
+            failures.append(f"第 {line} 行与引用片段的字符覆盖率不足")
+        if not claim.derived:
+            # 数值 + 单位 + 关系词：三者任一不成立都不放行
+            for quantity in extract_quantities(claim.text):
+                problem = _quantity_failure(quantity, claim.text, cited_text)
+                if problem:
+                    failures.append(f"第 {line} 行{problem}")
+            # 事实级「属性 ↔ 数值」绑定：答案里的 (属性, 数值) 对必须在引用里成立。
+            # 只查「数字在不在证据里」会放过「毛利率为 100 万元」这类张冠李戴。
+            normalized = _normalize_amounts(claim.text, cited_text)
+            for value in dict.fromkeys(_numbers(normalized)):
+                claim_attributes = _binding_attributes(normalized, value)
+                if not claim_attributes:
+                    continue
+                cited_attributes = _binding_attributes(cited_text, value)
+                if not any(_compatible(a, b) for a in claim_attributes for b in cited_attributes):
+                    failures.append(
+                        f"第 {line} 行数值 {value} 的属性 "
+                        f"{sorted(claim_attributes)} 与引用 {sorted(cited_attributes)} 不符"
+                    )
+        else:
+            ok, reason = _verify_derived(claim, evidence_map, derived_tolerance)
+            if not ok:
+                failures.append(f"第 {line} 行派生数值重算失败：{reason}")
+    return VerificationReport(ok=not failures, failures=tuple(failures))
+
+
+def check_request_coverage(
+    question: str,
+    claims: Sequence[Claim],
+    evidence: Sequence[Evidence],
+    *,
+    tolerance: float,
+) -> tuple[bool, str]:
+    """问题要求「算一个数」时，答案必须真的给出那个派生结论。
+
+    只交两句原文不算回答：校验器会放过它们（各自都被引用支撑），但用户没拿到答案。
+    这一步把「答非所问」挡在 success 之外，并给出可执行的失败原因。
+    """
+    spec = extract_request(question)
+    if spec is None:
+        return True, ""
+    evidence_map = {item.citation_id: item for item in evidence}
+    derived = [claim for claim in claims if claim.derived]
+    if not derived:
+        return False, (f"问题要求{spec.label}，但答案没有给出派生结论（只返回了原文片段）")
+    for claim in derived:
+        actual, reason = _recompute(claim, evidence_map)
+        if actual is None:
+            return False, f"派生结论无法重算：{reason}"
+        if claim.derived_spec.get("kind") != spec.kind:
+            return False, (
+                f"问题要求{spec.label}，但派生结论的计算类型是 {claim.derived_spec.get('kind')}"
+            )
+        if spec.direction == "increase" and actual <= 0:
+            return False, f"问题问的是增长，但重算结果是 {actual:.4f}（非正数）"
+        if spec.direction == "decrease" and actual >= 0:
+            return False, f"问题问的是下降，但重算结果是 {actual:.4f}（非负数）"
+        matched = [
+            item
+            for item in extract_quantities(claim.text)
+            if abs(item.value - actual) <= max(tolerance, 0.02)
+            or abs(item.value - abs(actual)) <= max(tolerance, 0.02)
+        ]
+        if not matched:
+            return False, "派生结论的数值与重算结果不一致"
+        return True, ""
+    return False, f"答案里的派生结论无法重算，不能算作回答了{spec.label}"
+
+
+# ---------------------------------------------------------------- 问题形态与断言形态
+
+# 这里刻意**不做** NLI/蕴含判断。理由不是「做不了」，而是三条硬约束：
+#   1. 加一次模型调用 = 每个请求多一次延迟与失败面，而这轮的目标是「收紧正确性」不是加组件；
+#   2. 蕴含判定不可复现（同一输入不同次可能翻转），而校验结论要进 runs 快照、要能回放；
+#   3. 裁判模型与被测模型同源时，NLI 会系统性地偏向自己那套说法。
+# 因此改成「问题问什么形态，断言就得是什么形态」的确定性判定：可单测、可解释、零额外调用。
+# 代价是只认句式稳定的问法，认不出来就不加限制（宁可少拦，不凭空拒答）。
+
+_YES_NO_HINTS = (
+    "是否",
+    "能否",
+    "可否",
+    "是不是",
+    "有没有",
+    "需不需要",
+    "要不要",
+    "可不可以",
+    "会不会",
+    "算不算",
+    "能不能",
+)
+_YES_NO_TAILS = ("吗", "么", "呢")
+_QUESTION_PUNCT = "？?。！!，,、；;：: \t\n"
+# 出现这些词就不是是非题：先排除，避免「什么」被当成「么」结尾、
+# 「是多少」被当成「是否」。
+_NON_YES_NO_HINTS = (
+    "多少",
+    "几",
+    "多久",
+    "多长",
+    "多大",
+    "多远",
+    "谁",
+    "哪里",
+    "哪个",
+    "哪些",
+    "什么",
+    "何时",
+    "什么时候",
+    "怎么",
+    "如何",
+)
+
+# 判定词：回答「能不能 / 可不可以」时，答案里必须出现其中一个。
+# 只收句式稳定的许可/禁止/有效性表达；不含裸「是 / 否」——它们太常见，会让判定形同虚设。
+_JUDGEMENT_WORDS = (
+    "不可以",
+    "可以",
+    "不可",
+    "不能",
+    "不得",
+    "必须",
+    "不需要",
+    "需要",
+    "无需",
+    "不需",
+    "不必",
+    "允许",
+    "不允许",
+    "禁止",
+    "严禁",
+    "有效",
+    "无效",
+    "适用",
+    "不适用",
+    "支持",
+    "不支持",
+    "应当",
+    "不予",
+    "只能",
+    "同意",
+    "拒绝",
+)
+
+
+def is_yes_no(question: str) -> bool:
+    """是否「能不能 / 可不可以 / ……吗」这类是非题。认不出来就返回 False。"""
+    text = question.strip().rstrip(_QUESTION_PUNCT)
+    if any(hint in text for hint in _YES_NO_HINTS):
+        return True
+    if not text.endswith(_YES_NO_TAILS):
+        return False
+    return not any(hint in text for hint in _NON_YES_NO_HINTS)
+
+
+# 「文档没规定」本身是一种合法答复，因为它是可核对的：要么证据里确实没有规定，
+# 要么有规定而模型没看见——后者必须拦住，否则「未明确」会变成万能挡箭牌。
+_UNSPECIFIED_WORDS = (
+    "未明确规定",
+    "未明确",
+    "未规定",
+    "未说明",
+    "未提及",
+    "未写明",
+    "没有明确",
+    "没有规定",
+)
+# 强判定词：只认真正在「给规则」的表达。``有效`` / ``适用`` 这类是对某条款性质的描述，
+# 不等于回答了「能不能」，所以不参与「文档有没有规定」的判定。
+# 「不 + 动词」在制度文本里几乎总是规定（不结转 / 不予受理 / 不得转租），
+# 因此否定式（不可 / 不能 / 不得 / 不予 / 无需 / 不需 / 不必）也在此列：
+# 宁可把「未明确规定」这条出口判死（退回拒答），也不让它变成万能挡箭牌。
+_EXPLICIT_MODALS = (
+    "可以",
+    "不可",
+    "不能",
+    "不得",
+    "必须",
+    "需要",
+    "无需",
+    "不需",
+    "不必",
+    "允许",
+    "禁止",
+    "严禁",
+    "应当",
+    "只能",
+    "不予",
+    # 制度文本里「上限 600 元」「不低于 99.9%」同样是规定；少了这几个词，
+    # 模型对「住宿上限是多少」也能回一句「未明确规定」。
+    "上限",
+    "下限",
+    "标准",
+)
+
+
+def _has_judgement(text: str) -> bool:
+    return any(word in text for word in _JUDGEMENT_WORDS)
+
+
+def _declares_unspecified(text: str) -> bool:
+    return any(word in text for word in _UNSPECIFIED_WORDS)
+
+
+# 少于这个汉字数的答案不做主题覆盖检查：「不可以」「需要」这类直接判定本来就不重复问题里的名词，
+# 要求它们包含关键名词只会制造误拒。
+_MIN_TOPIC_CHARS = 12
+_STOP_TERMS = frozenset(
+    {
+        "是否",
+        "能否",
+        "可否",
+        "多少",
+        "什么",
+        "怎么",
+        "为何",
+        "哪些",
+        "哪个",
+        "可以",
+        "需要",
+        "有没",
+        "没有",
+        "能不",
+        "是不",
+        "请问",
+        "一下",
+        "的话",
+        "以及",
+        "或者",
+        "还是",
+        "我们",
+        "你们",
+        "这个",
+        "那个",
+    }
+)
+
+
+def key_terms(question: str) -> tuple[str, ...]:
+    """问题里的内容词（CJK 二元组 + 拉丁词），去掉疑问/语气/功能词。
+
+    与检索共用 ``tokenize``：同一份切分口径，不必再造一套「关键词提取」。
+    """
+    seen: dict[str, None] = {}
+    for token in tokenize(question):
+        if len(token) < 2 or token in _STOP_TERMS:
+            continue
+        if token.isdigit():
+            continue
+        seen.setdefault(token, None)
+    return tuple(seen)
+
+
+def check_answer_shape(
+    question: str,
+    claims: Sequence[Claim],
+    evidence: Sequence[Evidence] = (),
+) -> tuple[bool, str]:
+    """问题形态与断言形态是否匹配。
+
+    是非题有三种合法答复，第四种才是「答非所问」：
+
+    1. **给出判定**：可以 / 不可以 / 需要 / 不需要 / 允许 / 禁止…；
+    2. **明说文档没规定**：「文档未明确规定能否结转」——这是可核对的答复，但只在
+       被引用的证据里确实找不到强判定词时才成立，否则就是拿「未明确」当挡箭牌；
+    3. 短答案豁免 / 普通事实题不受影响；
+    4. 只陈述同一条款的相关事实 → 拒。
+
+    另外还有一道**主题地板**：答案有实质长度却一个问题里的内容词都不出现，说明答的是另一件事。
+    少于 12 汉字不做这个检查——「不可以」这类直接判定本来就不重复问题里的名词。
+    """
+    answer = " ".join(claim.text for claim in claims)
+    if not answer.strip():
+        return True, ""
+    spec = extract_request(question)
+    if spec is not None and spec.kind in {"delta", "percentage"}:
+        # 计算题由 check_request_coverage 负责，这里不重复判
+        return True, ""
+
+    cjk_chars = sum(1 for char in answer if "\u4e00" <= char <= "\u9fff")
+    if cjk_chars >= _MIN_TOPIC_CHARS:
+        terms = key_terms(question)
+        if terms and not any(term in answer for term in terms):
+            return False, (
+                f"答案与问题主题不符：{cjk_chars} 个汉字里没有出现问题里的任何内容词"
+                f"（{'、'.join(terms[:4])}）"
+            )
+
+    if not is_yes_no(question) or _has_judgement(answer):
+        return True, ""
+
+    evidence_map = {item.citation_id: item for item in evidence}
+    cited_text = " ".join(
+        evidence_map[cid].text for claim in claims for cid in claim.citations if cid in evidence_map
+    )
+    if _declares_unspecified(answer) and not any(word in cited_text for word in _EXPLICIT_MODALS):
+        # 证据里真的没有规定，模型如实说「没写」——这比硬给一个「可以/不可以」更可信。
+        return True, ""
+
+    hint = ""
+    terms = key_terms(question)
+    hits = [
+        item.citation_id for item in evidence if terms and any(term in item.text for term in terms)
+    ]
+    if hits:
+        hint = (
+            f"（证据 {'、'.join(hits[:3])} 提到了相关关键词，但里面没有可直接引用的判定表述；"
+            "若文档确实没规定，应明确写「未明确规定」而不是陈述相邻条款）"
+        )
+    return False, (
+        "问题问的是「是否/能否」，但答案只陈述了相关事实、没有给出判定"
+        "（可以 / 不可以 / 需要 / 不需要 / 允许 / 禁止…）" + hint
+    )
+
+
+# ---------------------------------------------------------------- 生成
+
+SYSTEM_PROMPT = """你是「有据」的受约束作答器。只依据给定的证据片段回答问题。
+硬性规则：
+1. 输出必须是 JSON 对象，形如 {"claims": [{"text": "...", "citations": ["S1"], "derived": false}]}；
+2. 每一行 text 是一个事实断言，必须至少带一个 citations，编号只能来自给定证据；
+3. 不许使用证据之外的知识，不许推测、不许补全；证据不足时返回 {"claims": []}；
+4. 涉及差值/百分比时，必须设置 derived=true，并给出
+   derived_spec: {"kind": "delta"|"percentage", "left_citation": "S1", "right_citation": "S2",
+                 "left_value": "原文里的数", "right_value": "原文里的数"}；
+   校验器会从引用片段重新取这两个值重算，对不上就判失败；
+5. 数值必须带上证据里的单位（元/万元/%、个百分点/天/小时…），单位不得改写或省略；
+6. 问「是否/能否/可不可以」时，必须直接给出判定（可以 / 不可以 / 需要 / 不需要 / 允许 / 禁止），
+   只陈述相关事实不算回答；若证据确实没有规定，就写「文档未明确规定……」并照常带引用，
+   不要用相邻条款推断，也不要为了凑判定而改写原意；
+7. 同一证据片段里有多条都直接相关的条款时，可以并列成多行（每行独立带引用），
+   但只列与问题直接相关的，不要整段照抄；
+8. 不要输出解释、markdown 或代码块。"""
+
+
+def _render_evidence(evidence: Sequence[Evidence]) -> str:
+    lines = []
+    for item in evidence:
+        location = f"第 {item.source.page_no} 页" if item.source.page_no else item.source.filename
+        lines.append(f"[{item.citation_id}] {location} · {item.source.heading_path}\n{item.text}")
+    return "\n\n".join(lines)
+
+
+def parse_claims(payload: dict[str, Any], allowed: set[str]) -> list[Claim]:
+    raw = payload.get("claims")
+    if not isinstance(raw, list):
+        raise GenerationError("模型输出缺少 claims 数组")
+    claims: list[Claim] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text", "")).strip()
+        citations = tuple(
+            cid for cid in (str(value) for value in item.get("citations", [])) if cid in allowed
+        )
+        if not text or not citations:
+            continue
+        spec = item.get("derived_spec") or {}
+        claims.append(
+            Claim(
+                text=text,
+                citations=citations,
+                derived=bool(item.get("derived", False)),
+                derived_spec=spec if isinstance(spec, dict) else {},
+            )
+        )
+    return claims
+
+
+async def grounded_generate(
+    chat: Any,
+    *,
+    question: str,
+    evidence: Sequence[Evidence],
+) -> list[Claim]:
+    """结构化生成；不合法输出直接抛错，由上层降级。"""
+    payload = await chat.complete_json(
+        system=SYSTEM_PROMPT,
+        user=f"问题：{question}\n\n证据：\n{_render_evidence(evidence)}",
+    )
+    claims = parse_claims(payload, {item.citation_id for item in evidence})
+    if not claims:
+        raise ModelAbstained("模型判定证据不足（返回空 claims），按契约拒答")
+    return claims
+
+
+def extractive_fallback(
+    evidence: Sequence[Evidence], *, question: str, max_sentences: int = 2
+) -> list[Claim]:
+    """降级路径：从证据里挑覆盖问题词元最多的原文整句，天然可回查。"""
+    question_words = set(_words(question))
+    candidates: list[tuple[float, Evidence, str]] = []
+    for item in evidence:
+        for sentence in re.split(r"(?<=[。！？；.!?])\s*", item.text):
+            sentence = sentence.strip()
+            if len(sentence) < 8:
+                continue
+            overlap = len(question_words & set(_words(sentence)))
+            candidates.append((overlap, item, sentence))
+    candidates.sort(key=lambda entry: (-entry[0], entry[1].citation_id))
+    return [
+        Claim(text=sentence, citations=(item.citation_id,), derived=False)
+        for _, item, sentence in candidates[:max_sentences]
+    ]
+
+
+def render_answer(claims: Sequence[Claim]) -> str:
+    return "\n".join(
+        f"{claim.text} " + "".join(f"[{cid}]" for cid in claim.citations) for claim in claims
+    )
+
+
+CITED_LINE_RE = re.compile(r"^(?P<text>.+?)\s*(?P<cites>(?:\[S\d+\])+)$")
+
+
+def parse_answer_claims(answer: str) -> list[Claim]:
+    """从渲染后的答案反解断言，供评测侧**独立**复核。
+
+    评测如果直接读运行时的中间对象，等于让实现给自己打分。这里只认公开响应里的
+    「结论行 + [Sx]」，再用与运行时同一套校验器重算，才是外部审计口径。
+    """
+    claims: list[Claim] = []
+    for line in answer.splitlines():
+        match = CITED_LINE_RE.match(line.strip())
+        if match is None:
+            continue
+        citations = tuple(f"S{digit}" for digit in CITATION_RE.findall(match.group("cites")))
+        text = match.group("text").strip()
+        if text and citations:
+            claims.append(Claim(text=text, citations=citations))
+    return claims

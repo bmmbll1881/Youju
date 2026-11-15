@@ -1,69 +1,31 @@
-# 生产拓扑：一个应用容器 + 可选 Redis（多 worker 会话共享）。
-#
-# 为什么只有一个应用容器：
-#   本项目的部署约束是「同一份 SQLite 单写者」。问答服务通过 MCP 子进程托管知识库引擎，
-#   两者共享同一数据卷——这正是受支持的单进程形态。若再把 RAG 的 HTTP 服务挂到同一个卷上，
-#   会变成两个进程争抢写锁（部署约束见 docs/usage.md §9）。因此这里不做「两个服务共卷」。
-#
-# 用法：
-#   cp .env.example .env && 填好密钥
-#   docker compose up -d --build            # 单机
-#   docker compose --profile scale up -d    # 多 worker + Redis（会话共享）
+# 有据 2.0 · 生产拓扑
+# 应用无状态（可多副本）；状态全部外置到 PG（含原始文件）/ Redis。
+# 容器化是最终验证阶段：本机联调阶段 0-5 用原生服务，最后再跑本文件（见 README.md §5）。
+# Ollama 仅为本地调试后端，放在 debug profile 里；生产用 openai-compatible 指向推理网关。
 
 services:
-  app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: traceable-kb-qa:local
-    restart: unless-stopped
-    env_file:
-      - .env
+  postgres:
+    image: pgvector/pgvector:pg16
     environment:
-      # 容器内路径与并发度（覆盖 .env 里的本地开发值）
-      ENVIRONMENT: ${ENVIRONMENT:-production}
-      RAG_ENVIRONMENT: ${ENVIRONMENT:-production}
-      RAG_DATA_DIR: /data/rag
-      RAG_MCP_ENABLED: "true"
-      RAG_MCP_PROJECT: /app/packages/rag
-      RAG_MCP_DATA_DIR: /data/rag
-      RAG_MCP_PYTHON: /app/.venv/bin/python
-      RAG_MCP_AUTO_SEED: "false"
-      SESSION_BACKEND: ${SESSION_BACKEND:-sqlite}
-      SESSION_SQLITE_PATH: /data/agent_sessions.sqlite3
-      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-1}
-    ports:
-      - "${APP_PORT:-8000}:8000"
+      POSTGRES_DB: youju
+      POSTGRES_USER: youju
+      POSTGRES_PASSWORD: ${YOUJU_DB_PASSWORD:-youju}
+      # 受限角色的密码**同源**：app 的 DSN、migrate 的 DSN、initdb 脚本都用这一个变量，
+      # 改密码不会出现「库里还是旧密码、应用连不上」。
+      YOUJU_APP_PASSWORD: ${YOUJU_DB_PASSWORD:-youju}
     volumes:
-      - app-data:/data
+      - pg-data:/var/lib/postgresql/data
+      # 首次初始化建角色；已有数据卷需手动再跑一次（幂等，README §5.5）
+      - ./docker/postgres-init.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro
     healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - |
-          import sys, urllib.request
-          sys.exit(0 if urllib.request.urlopen("http://127.0.0.1:8000/health/ready", timeout=4).status == 200 else 1)
-      interval: 30s
+      test: ["CMD-SHELL", "pg_isready -U youju -d youju"]
+      interval: 10s
       timeout: 5s
-      retries: 3
-      start_period: 40s
-    deploy:
-      resources:
-        limits:
-          # 单机演示的上限；生产按语料规模调整（矩阵快照 5 万 chunk ≈ 77MB/版本）
-          memory: 2g
-    logging:
-      driver: json-file
-      options:
-        max-size: "20m"
-        max-file: "5"
+      retries: 5
 
   redis:
     image: redis:7-alpine
-    profiles: ["scale"]
-    restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
     volumes:
       - redis-data:/data
     healthcheck:
@@ -72,6 +34,68 @@ services:
       timeout: 3s
       retries: 5
 
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: youju:2.0
+    # 最终验证时 docker compose config -q 不要求本机已有 .env；部署时再提供。
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      YOUJU_ENVIRONMENT: ${YOUJU_ENVIRONMENT:-production}
+      # 应用只用受限角色：superuser 会绕过 RLS，FORCE 也拦不住。
+      # 迁移是另一件事，见下面的 migrate 服务（owner 角色 youju）。
+      DATABASE_URL: postgresql+asyncpg://youju_app:${YOUJU_DB_PASSWORD:-youju}@postgres:5432/youju
+      REDIS_URL: redis://redis:6379/0
+      YOUJU_OLLAMA_BASE_URL: http://ollama:11434
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${YOUJU_HTTP_PORT:-8000}:8000"
+    deploy:
+      replicas: ${YOUJU_REPLICAS:-1}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  migrate:
+    # 一次性迁移：用 owner 角色（DDL 权限），与应用运行角色分开。
+    # 用法：docker compose --profile tools run --rm migrate
+    profiles: ["tools"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: youju:2.0
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://youju:${YOUJU_DB_PASSWORD:-youju}@postgres:5432/youju
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # 仅本地调试：生产把 YOUJU_MODEL_BACKEND 改成 openai-compatible 即可完全不启这个容器
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["debug"]
+    volumes:
+      - ollama-models:/root/.ollama
+    ports:
+      - "11434:11434"
+
 volumes:
-  app-data:
+  pg-data:
   redis-data:
+  ollama-models:

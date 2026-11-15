@@ -1,0 +1,232 @@
+"""单元测试：模型端口适配器的 HTTP 契约、维度自适应与失败处理。"""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+
+import youju.adapters.models as models
+from tests.support import make_settings
+from youju.adapters.models import (
+    ModelError,
+    OllamaChatProvider,
+    OllamaEmbeddingProvider,
+    OpenAICompatibleChatProvider,
+    OpenAICompatibleEmbeddingProvider,
+    TEIRerankProvider,
+    _post_json,
+    _validate_vectors,
+    build_models,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def mock_client(handler) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+# ---------------------------------------------------------------- 维度自适应
+
+
+def test_validate_vectors_only_checks_count_and_batch_consistency():
+    vectors = _validate_vectors([[1, 2, 3], [4, 5, 6]], 2)
+    assert vectors == [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    # 维度由运行时返回值决定，不再与配置硬绑定：7 维同样合法
+    assert len(_validate_vectors([[1] * 7, [2] * 7], 2)[0]) == 7
+
+
+def test_validate_vectors_rejects_wrong_count_and_mixed_dimensions():
+    with pytest.raises(ModelError, match="嵌入条数不符"):
+        _validate_vectors([[1, 2]], 3)
+    with pytest.raises(ModelError, match="同一批嵌入维度不一致"):
+        _validate_vectors([[1, 2], [1, 2, 3]], 2)
+
+
+# ---------------------------------------------------------------- Ollama
+
+
+async def test_ollama_embedding_uses_native_api():
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["path"] = request.url.path
+        seen["payload"] = json.loads(request.content)
+        return httpx.Response(200, json={"embeddings": [[0.1, 0.2], [0.3, 0.4]]})
+
+    async with mock_client(handler) as client:
+        provider = OllamaEmbeddingProvider(client, "http://ollama:11434/", "bge-m3", 0)
+        vectors = await provider.embed(["甲", "乙"])
+    assert vectors == [[0.1, 0.2], [0.3, 0.4]]
+    assert seen["path"] == "/api/embed"
+    assert seen["payload"] == {"model": "bge-m3", "input": ["甲", "乙"], "truncate": True}
+
+
+@pytest.mark.parametrize("content", ["not-json", "[]"])
+async def test_ollama_chat_rejects_invalid_json(content: str):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"message": {"content": content}})
+
+    async with mock_client(handler) as client:
+        provider = OllamaChatProvider(client, "http://ollama:11434", "qwen3")
+        with pytest.raises(ModelError):
+            await provider.complete_json(system="s", user="u")
+
+
+async def test_ollama_chat_returns_parsed_object():
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        assert payload["format"] == "json"
+        assert payload["stream"] is False
+        return httpx.Response(200, json={"message": {"content": '{"claims": []}'}})
+
+    async with mock_client(handler) as client:
+        provider = OllamaChatProvider(client, "http://ollama:11434", "qwen3")
+        result = await provider.complete_json(system="s", user="u")
+    assert result == {"claims": []}
+
+
+# ---------------------------------------------------------------- OpenAI 兼容
+
+
+async def test_openai_embedding_sorts_by_index_and_sends_bearer():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/embeddings"
+        assert request.headers["authorization"] == "Bearer secret"
+        return httpx.Response(
+            200,
+            json={"data": [{"index": 1, "embedding": [3, 4]}, {"index": 0, "embedding": [1, 2]}]},
+        )
+
+    async with mock_client(handler) as client:
+        provider = OpenAICompatibleEmbeddingProvider(
+            client, "https://gateway.internal/v1", "secret", "bge-m3", 0
+        )
+        vectors = await provider.embed(["a", "b"])
+    assert vectors == [[1.0, 2.0], [3.0, 4.0]]
+
+
+async def test_openai_chat_requests_json_object():
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        assert payload["response_format"] == {"type": "json_object"}
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"claims": []}'}}]})
+
+    async with mock_client(handler) as client:
+        provider = OpenAICompatibleChatProvider(
+            client, "https://gateway.internal/v1", "secret", "qwen3"
+        )
+        assert await provider.complete_json(system="s", user="u") == {"claims": []}
+
+
+def test_build_models_requires_api_key_for_openai_backend():
+    with pytest.raises(ModelError, match="YOUJU_OPENAI_API_KEY"):
+        build_models(make_settings(model_backend="openai-compatible"))
+
+
+def test_build_models_selects_backend_and_optional_rerank():
+    ollama = build_models(make_settings())
+    assert isinstance(ollama.embedding, OllamaEmbeddingProvider)
+    assert isinstance(ollama.chat, OllamaChatProvider)
+    assert ollama.rerank is None
+
+    gateway = build_models(
+        make_settings(
+            model_backend="openai-compatible",
+            openai_base_url="https://gateway.internal/v1",
+            openai_api_key="secret",
+            rerank_url="http://tei/rerank",
+        )
+    )
+    assert isinstance(gateway.embedding, OpenAICompatibleEmbeddingProvider)
+    assert isinstance(gateway.rerank, TEIRerankProvider)
+
+
+# ---------------------------------------------------------------- 精排与重试
+
+
+async def test_tei_rerank_normalizes_dict_payload():
+    """TEI 回的是 logits，必须 sigmoid 归一到 (0,1)，否则与余弦阈值不可比。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[{"index": 1, "score": 2.0}, {"index": 0, "score": -2.0}])
+
+    async with mock_client(handler) as client:
+        provider = TEIRerankProvider(client, "http://tei/rerank")
+        scores = await provider.rerank("q", ["a", "b"])
+    assert scores[0] == pytest.approx(models._sigmoid(-2.0))
+    assert scores[1] == pytest.approx(models._sigmoid(2.0))
+    assert all(0.0 < score < 1.0 for score in scores)
+    assert scores[1] > scores[0]
+
+
+async def test_tei_rerank_accepts_float_payload():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[0.0, 2.0])
+
+    async with mock_client(handler) as client:
+        provider = TEIRerankProvider(client, "http://tei/rerank")
+        scores = await provider.rerank("q", ["a", "b"])
+    assert scores[0] == pytest.approx(0.5)
+    assert scores[1] == pytest.approx(models._sigmoid(2.0))
+
+
+async def test_tei_rerank_handles_missing_scores_and_empty_input():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[{"index": 0, "score": 1.0}])
+
+    async with mock_client(handler) as client:
+        provider = TEIRerankProvider(client, "http://tei/rerank")
+        assert await provider.rerank("q", []) == []
+        scores = await provider.rerank("q", ["a", "b"])
+    assert scores[0] == pytest.approx(models._sigmoid(1.0))
+    assert scores[1] == 0.0  # 缺失条目按 0 兜底，不抛错
+
+
+async def test_post_json_4xx_fails_fast_without_retry():
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(400, text="bad request")
+
+    async with mock_client(handler) as client:
+        with pytest.raises(ModelError, match="拒绝请求 400"):
+            await _post_json(client, "http://svc/x", {}, attempts=3)
+    assert calls["n"] == 1
+
+
+async def test_post_json_retries_5xx_then_succeeds(monkeypatch):
+    calls = {"n": 0}
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(models.asyncio, "sleep", no_sleep)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] < 3:
+            return httpx.Response(503, text="busy")
+        return httpx.Response(200, json={"ok": True})
+
+    async with mock_client(handler) as client:
+        result = await _post_json(client, "http://svc/x", {}, attempts=3)
+    assert result == {"ok": True}
+    assert calls["n"] == 3
+
+
+async def test_post_json_network_failure_becomes_model_error(monkeypatch):
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(models.asyncio, "sleep", no_sleep)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down", request=request)
+
+    async with mock_client(handler) as client:
+        with pytest.raises(ModelError, match="模型服务调用失败"):
+            await _post_json(client, "http://svc/x", {}, attempts=2)

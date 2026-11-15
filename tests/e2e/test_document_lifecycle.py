@@ -1,0 +1,111 @@
+"""E2E：文档更新的原子性——失败不留空窗，旧版本服务到切换完成。
+
+旧实现把「删旧文档/旧块/旧倒排」放在解析与嵌入**之前**，一旦新文件解析失败或模型超时：
+旧索引没了、新内容没就绪、内容代数没动（缓存继续命中旧答案）、历史证据里的
+document_id 也回取不到原件。四条问题会同时发生，而这四件事本该互斥。
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from tests.support import FakeEmbedding, ScriptedChat, make_dependencies, make_settings
+from youju.adapters.models import ModelError
+from youju.domain.pipeline import IngestionPipeline, QAPipeline
+from youju.ports import UpstreamError
+
+pytestmark = pytest.mark.e2e
+
+QUESTION = "2025 年第三季度营业收入是多少？"
+V1 = "# 经营数据\n\n2025 年第三季度营业收入为 100 万元。\n"
+V2 = "# 经营数据\n\n2025 年第三季度营业收入为 777 万元。\n"
+
+
+def _deps(store, cache, *, embedding=None, **overrides):
+    settings = make_settings(child_target_chars=64, parent_target_chars=192, **overrides)
+    return settings, make_dependencies(
+        settings, store=store, cache=cache, embedding=embedding, chat=ScriptedChat()
+    )
+
+
+async def test_failed_update_leaves_old_version_serving(store, cache, tenant, kb_id):
+    """嵌入失败：旧文档仍 ready、旧答案仍可答、内容代数不动。"""
+    settings, deps = _deps(store, cache)
+    try:
+        await IngestionPipeline(deps).ingest(tenant.context, kb_id, "a.md", V1.encode())
+        token_before = await store.cache_token(tenant.context, kb_id)
+        old_docs = await store.list_documents(tenant.context, kb_id)
+        assert len(old_docs) == 1
+        old_id = str(old_docs[0]["id"])
+
+        broken = make_dependencies(
+            settings, store=store, cache=cache, embedding=FakeEmbedding(16, fail=True)
+        )
+        try:
+            with pytest.raises(UpstreamError, match="旧版本仍在服务"):
+                await IngestionPipeline(broken).ingest(tenant.context, kb_id, "a.md", V2.encode())
+        finally:
+            await broken.models.aclose()
+
+        # 旧版本原样可用：文档还在 ready、内容代数没变、问答照常
+        ready = await store.list_documents(tenant.context, kb_id)
+        assert [str(item["id"]) for item in ready] == [old_id]
+        assert await store.cache_token(tenant.context, kb_id) == token_before
+        answer = await QAPipeline(deps).answer(tenant.context, QUESTION, kb_id)
+        assert answer.status == "success" and "100" in (answer.answer or "")
+    finally:
+        await deps.models.aclose()
+
+    # 失败的那次留在 failed，不会混进 ready / pending
+    documents = await store.list_documents(tenant.context, kb_id)
+    assert len(documents) == 1
+
+
+async def test_update_keeps_old_document_row_for_historical_evidence(store, cache, tenant, kb_id):
+    """旧版本只降级不删行：历史 run 里的 document_id 仍能回取原件。"""
+    settings, deps = _deps(store, cache)
+    try:
+        first = await IngestionPipeline(deps).ingest(tenant.context, kb_id, "a.md", V1.encode())
+        old_sha = str(first["content_sha256"])
+        await IngestionPipeline(deps).ingest(tenant.context, kb_id, "a.md", V2.encode())
+    finally:
+        await deps.models.aclose()
+
+    old = await store.get_document(tenant.context, str(first["document_id"]))
+    assert old is not None, "旧文档行被删了，历史证据就无法回取"
+    assert str(old["content_sha256"]) == old_sha
+    assert await store.get_document_bytes(tenant.context, old_sha) == V1.encode()
+    assert await store.get_document_bytes(tenant.context, str(first["content_sha256"])) == (
+        V1.encode()
+    )
+
+    ready = await store.list_documents(tenant.context, kb_id)
+    assert len(ready) == 1, "同一文件名只能有一份 ready"
+    assert str(ready[0]["id"]) != str(first["document_id"])
+
+
+async def test_concurrent_same_name_updates_leave_exactly_one_ready_document(
+    store, cache, tenant, kb_id
+):
+    """同名并发更新：advisory lock 串行化，最终只有一份 ready、没有重复块。"""
+    settings, deps = _deps(store, cache)
+    try:
+        await IngestionPipeline(deps).ingest(tenant.context, kb_id, "a.md", V1.encode())
+        a = IngestionPipeline(deps).ingest(tenant.context, kb_id, "a.md", V1.encode())
+        b = IngestionPipeline(deps).ingest(tenant.context, kb_id, "a.md", V2.encode())
+        results = await asyncio.gather(a, b, return_exceptions=True)
+    finally:
+        await deps.models.aclose()
+
+    assert all(not isinstance(item, Exception) for item in results), results
+    ready = await store.list_documents(tenant.context, kb_id)
+    assert len(ready) == 1
+    assert await store.cache_token(tenant.context, kb_id)
+
+
+async def test_model_failure_surfaces_as_upstream_error_not_bad_request():
+    """UpstreamError 与 ValueError 是两种语义：前者 503，后者 400。"""
+    assert not issubclass(UpstreamError, ValueError)
+    assert issubclass(ModelError, RuntimeError)

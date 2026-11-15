@@ -1,0 +1,74 @@
+"""单元测试：类型化配置与生产 fail-fast 校验。"""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.support import make_settings
+from youju.config import production_problems
+
+pytestmark = pytest.mark.unit
+
+
+def test_defaults_are_development_and_dimension_auto_detect():
+    settings = make_settings()
+    assert settings.environment == "dev"
+    assert settings.is_production is False
+    assert settings.embedding_dimensions == 0
+    assert settings.model_backend == "ollama"
+
+
+def test_cors_origins_are_trimmed_and_deduplicated_by_input():
+    settings = make_settings(cors_allow_origins="https://a.example, https://b.example ,")
+    assert settings.cors_origins == ("https://a.example", "https://b.example")
+
+
+def test_production_problems_lists_all_known_risks():
+    settings = make_settings(
+        environment="production",
+        cors_allow_origins="*",
+        bootstrap_api_key=None,
+        model_backend="ollama",
+    )
+    problems = production_problems(settings)
+    joined = "\n".join(problems)
+    assert "YOUJU_BOOTSTRAP_API_KEY" in joined
+    assert "通配" in joined
+    assert "ollama" in joined
+    assert "本机" in joined
+
+
+def test_production_config_passes_when_fully_configured():
+    settings = make_settings(
+        environment="production",
+        cors_allow_origins="https://kb.example",
+        bootstrap_api_key="real-secret",
+        model_backend="openai-compatible",
+        openai_base_url="https://gateway.internal/v1",
+        openai_api_key="real-key",
+        database_url="postgresql+asyncpg://youju@db.internal:5432/youju",
+    )
+    # database_url 有 validation_alias，make_settings 会注入本机地址；这里直接替换字段值
+    settings.database_url = "postgresql+asyncpg://youju@db.internal:5432/youju"
+    assert production_problems(settings) == []
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("bootstrap_api_key", None),
+        ("cors_allow_origins", "*"),
+        ("model_backend", "ollama"),
+    ],
+)
+def test_each_production_guard_independently_blocks(field: str, value):
+    settings = make_settings(
+        environment="production",
+        cors_allow_origins="https://kb.example",
+        bootstrap_api_key="real-secret",
+        model_backend="openai-compatible",
+        openai_api_key="real-key",
+    )
+    settings.database_url = "postgresql+asyncpg://youju@db.internal:5432/youju"
+    setattr(settings, field, value)
+    assert production_problems(settings), f"{field} 应当被生产校验拦下"

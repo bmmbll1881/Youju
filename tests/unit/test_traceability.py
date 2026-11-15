@@ -1,0 +1,346 @@
+"""单元测试：门控、四阶段校验、派生重算、失败归因、受约束生成与降级。"""
+
+from __future__ import annotations
+
+import pytest
+
+from youju.domain.traceability import (
+    SYSTEM_PROMPT,
+    GateThresholds,
+    GenerationError,
+    ModelAbstained,
+    attribution,
+    evaluate_gate,
+    extract_constraints,
+    extractive_fallback,
+    grounded_generate,
+    parse_claims,
+    render_answer,
+    verify_claims,
+)
+from youju.ports import Claim, Evidence, SourceRef
+
+pytestmark = pytest.mark.unit
+
+REPORT_TEXT = (
+    "2025年第三季度营业收入为100万元。2025年第二季度营业收入为90万元。2025年第三季度毛利率为35%。"
+)
+
+
+def evidence(citation_id: str = "S1", text: str = REPORT_TEXT, score: float = 0.90) -> Evidence:
+    return Evidence(
+        citation_id=citation_id,
+        chunk_id=f"chunk-{citation_id}",
+        text=text,
+        source=SourceRef(document_id="doc-1", filename="report.md", page_no=3),
+        dense_score=score,
+    )
+
+
+def thresholds(min_score: float = 0.10, min_margin: float = 0.05) -> GateThresholds:
+    return GateThresholds(min_score=min_score, min_margin=min_margin)
+
+
+class StubChat:
+    def __init__(self, payload: dict) -> None:
+        self.payload = payload
+        self.kwargs: dict[str, str] = {}
+
+    async def complete_json(self, *, system: str, user: str) -> dict:
+        self.kwargs = {"system": system, "user": user}
+        return self.payload
+
+
+# ---------------------------------------------------------------- 归因与约束
+
+
+def test_attribution_known_and_unknown():
+    known = attribution("low_score", "0.123 < 0.200")
+    assert known["failure_type"] == "low_score"
+    assert known["detail"] == "0.123 < 0.200"
+    assert known["root_cause"] and known["suggested_strategy"]
+    unknown = attribution(None, "")
+    assert unknown["failure_type"] == "unknown"
+    assert unknown["root_cause"] == "未分类失败"
+
+
+def test_attribution_covers_every_failure_type():
+    from typing import get_args
+
+    from youju.ports import FailureType
+
+    for failure_type in get_args(FailureType):
+        info = attribution(failure_type, "x")
+        assert info["failure_type"] == failure_type
+        assert info["root_cause"] != "未分类失败"
+
+
+def test_extract_constraints_deduplicates_time_and_model():
+    tokens = extract_constraints("AB-12 在 2025 年第三季度的营业收入是多少？AB-12")
+    assert "AB-12" in tokens
+    assert len(tokens) == len(set(tokens))
+    assert any("2025" in token for token in tokens)
+
+
+# ---------------------------------------------------------------- 门控
+
+
+def test_gate_no_evidence():
+    decision = evaluate_gate([], question="营业收入", thresholds=thresholds())
+    assert decision.route == "abstain"
+    assert decision.failure_type == "no_evidence"
+    assert decision.evidence == ()
+
+
+def test_gate_low_score():
+    decision = evaluate_gate([evidence(score=0.05)], question="营业收入", thresholds=thresholds())
+    assert decision.route == "abstain"
+    assert decision.failure_type == "low_score"
+    assert "0.050" in decision.reason
+
+
+def test_gate_low_margin_becomes_clarify():
+    decision = evaluate_gate(
+        [evidence("S1", score=0.90), evidence("S2", score=0.88)],
+        question="营业收入",
+        thresholds=thresholds(),
+    )
+    assert decision.route == "clarify"
+    assert decision.failure_type == "low_margin"
+
+
+def test_gate_missing_entity_constraint():
+    decision = evaluate_gate(
+        [evidence()], question="2024 年营业收入是多少？", thresholds=thresholds()
+    )
+    assert decision.route == "abstain"
+    assert decision.failure_type == "missing_entity"
+    assert "2024" in decision.reason
+
+
+def test_gate_keeps_retrieval_order_instead_of_resorting():
+    """排序权归检索（RRF + 精排），门控不得按 dense 再排一次。
+
+    词法强命中的片段 dense 可能是 0，一旦按 dense 重排就会被判成低分拒答。
+    """
+    best = evidence("S1", score=0.40)  # 检索排第一（例如词法强命中），语义分并不最高
+    worse = evidence("S2", score=0.95)
+    decision = evaluate_gate([best, worse], question="营业收入", thresholds=thresholds())
+    assert [item.citation_id for item in decision.evidence] == ["S1", "S2"]
+    # 分差为负恰恰证明用的是检索顺序；旧实现会按 dense 重排后直接 answer
+    assert decision.failure_type == "low_margin"
+
+
+def test_gate_uses_rerank_score_when_present():
+    """有精排分时按精排分判门控：0.9 的余弦在精排判为不相关时也必须拒答。"""
+    item = evidence("S1", score=0.90).with_rerank(0.05)
+    decision = evaluate_gate([item], question="营业收入", thresholds=thresholds())
+    assert decision.route == "abstain"
+    assert decision.failure_type == "low_score"
+    assert "rerank" in decision.reason
+
+
+# ---------------------------------------------------------------- 四阶段校验
+
+
+def test_verify_claims_accepts_grounded_claim():
+    claim = Claim("2025年第三季度营业收入为100万元。", ("S1",))
+    report = verify_claims([claim], [evidence()], coverage_threshold=0.50, derived_tolerance=0.02)
+    assert report.ok, report.failures
+
+
+def test_verify_claims_rejects_missing_and_out_of_range_citation():
+    missing = verify_claims(
+        [Claim("营业收入为100万元。", ())],
+        [evidence()],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert not missing.ok
+    assert "缺少 [Sx] 引用" in missing.failures[0]
+
+    out_of_range = verify_claims(
+        [Claim("营业收入为100万元。", ("S9",))],
+        [evidence()],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert not out_of_range.ok
+    assert "引用越界" in out_of_range.failures[0]
+
+
+def test_verify_claims_rejects_unsupported_text():
+    claim = Claim("公司在海外设立了三家全资子公司并开展并购。", ("S1",))
+    report = verify_claims([claim], [evidence()], coverage_threshold=0.50, derived_tolerance=0.02)
+    assert not report.ok
+    assert "覆盖率不足" in report.failures[0]
+
+
+def test_verify_claims_rejects_number_not_in_evidence():
+    claim = Claim("2025年第三季度营业收入为999万元。", ("S1",))
+    report = verify_claims([claim], [evidence()], coverage_threshold=0.50, derived_tolerance=0.02)
+    assert not report.ok
+    assert any("999" in failure for failure in report.failures)
+
+
+def test_verify_claims_rejects_wrong_attribute_binding():
+    """数字都在证据里但配错属性，也必须拦截（联调实测修复过的缺陷）。"""
+    claim = Claim("2025年第三季度毛利率为100万元。", ("S1",))
+    report = verify_claims([claim], [evidence()], coverage_threshold=0.50, derived_tolerance=0.02)
+    assert not report.ok
+    assert any("属性" in failure for failure in report.failures)
+
+
+def test_verify_claims_allows_multiple_citations():
+    first = evidence("S1", "2025年第三季度营业收入为100万元。", 0.9)
+    second = evidence("S2", "2025年第二季度营业收入为90万元。", 0.8)
+    claim = Claim("第三季度营业收入为100万元，第二季度营业收入为90万元。", ("S1", "S2"))
+    report = verify_claims(
+        [claim], [first, second], coverage_threshold=0.40, derived_tolerance=0.02
+    )
+    assert report.ok, report.failures
+
+
+# ---------------------------------------------------------------- 派生重算
+
+
+def derived_claim(text: str, spec: dict) -> Claim:
+    return Claim(text, ("S1",), derived=True, derived_spec=spec)
+
+
+def delta_spec(left: str = "100", right: str = "90") -> dict:
+    return {
+        "kind": "delta",
+        "left_citation": "S1",
+        "right_citation": "S1",
+        "left_value": left,
+        "right_value": right,
+    }
+
+
+def test_derived_delta_recomputed_from_citation_values():
+    report = verify_claims(
+        [derived_claim("第三季度营业收入较第二季度增长 10 万元。", delta_spec())],
+        [evidence()],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert report.ok, report.failures
+
+
+def test_derived_delta_rejects_fake_number():
+    report = verify_claims(
+        [derived_claim("第三季度营业收入较第二季度增长 999 万元。", delta_spec())],
+        [evidence()],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert not report.ok
+    assert "重算结果" in report.failures[0]
+
+
+def test_derived_percentage_and_zero_base():
+    spec = {**delta_spec(), "kind": "percentage"}
+    ok = verify_claims(
+        [derived_claim("营业收入环比增长约 11.11%。", spec)],
+        [evidence()],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert ok.ok, ok.failures
+
+    zero = verify_claims(
+        [derived_claim("增长 10%。", {**spec, "right_value": "0"})],
+        [evidence()],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert not zero.ok
+    assert "基期为零" in zero.failures[0]
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {},
+        {**delta_spec(), "kind": "unknown"},
+        {**delta_spec(), "left_citation": "S9"},
+        {**delta_spec(), "left_value": "777"},
+        {**delta_spec(), "left_value": "abc"},
+    ],
+)
+def test_derived_rejects_invalid_specs(spec: dict):
+    report = verify_claims(
+        [derived_claim("增长 10 万元。", spec)],
+        [evidence()],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert not report.ok
+
+
+# ---------------------------------------------------------------- 生成与降级
+
+
+def test_parse_claims_filters_invalid_rows_and_citations():
+    payload = {
+        "claims": [
+            {"text": "营业收入为100万元。", "citations": ["S1", "S9"]},
+            {"text": "", "citations": ["S1"]},
+            {"text": "无引用", "citations": []},
+            "not-a-dict",
+            {
+                "text": "增长 10 万元。",
+                "citations": ["S1"],
+                "derived": True,
+                "derived_spec": delta_spec(),
+            },
+        ]
+    }
+    claims = parse_claims(payload, {"S1"})
+    assert len(claims) == 2
+    assert claims[0].citations == ("S1",)
+    assert claims[1].derived is True
+    assert claims[1].derived_spec["kind"] == "delta"
+
+
+def test_parse_claims_rejects_non_array():
+    with pytest.raises(GenerationError):
+        parse_claims({"claims": "oops"}, {"S1"})
+
+
+async def test_grounded_generate_returns_claims_and_uses_system_prompt():
+    chat = StubChat({"claims": [{"text": "营业收入为100万元。", "citations": ["S1"]}]})
+    claims = await grounded_generate(chat, question="营业收入？", evidence=[evidence()])
+    assert len(claims) == 1
+    assert claims[0].citations == ("S1",)
+    assert "JSON" in chat.kwargs["system"]
+    assert "[S1]" in chat.kwargs["user"]
+    assert chat.kwargs["system"] == SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{"claims": []}, {"claims": [{"text": "x", "citations": ["S9"]}]}],
+)
+async def test_grounded_generate_empty_claims_is_model_abstained(payload: dict):
+    with pytest.raises(ModelAbstained):
+        await grounded_generate(StubChat(payload), question="库外问题", evidence=[evidence()])
+
+
+def test_extractive_fallback_picks_question_relevant_sentence():
+    claims = extractive_fallback([evidence()], question="毛利率是多少？", max_sentences=1)
+    assert len(claims) == 1
+    assert claims[0].citations == ("S1",)
+    assert "毛利率" in claims[0].text
+    report = verify_claims(claims, [evidence()], coverage_threshold=0.40, derived_tolerance=0.02)
+    assert report.ok, report.failures
+
+
+def test_render_answer_always_attaches_citations():
+    rendered = render_answer(
+        [Claim("营业收入为100万元。", ("S1",)), Claim("毛利率为35%。", ("S1", "S2"))]
+    )
+    assert rendered.count("[S1]") == 2
+    assert "[S1][S2]" in rendered
+    assert all(line.strip().endswith("]") for line in rendered.splitlines())

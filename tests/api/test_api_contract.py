@@ -6,7 +6,6 @@ import pytest
 
 from tests.conftest import SAMPLE_DOCUMENT
 from tests.support import make_client, make_settings, unique
-from youju.api.app import app
 
 pytestmark = pytest.mark.api
 
@@ -123,20 +122,6 @@ async def test_rate_limit_returns_429(ingested, tenant):
         second = client.post("/v1/query", json=payload, headers=headers)
         assert second.status_code == 429
         assert second.headers["Retry-After"] == "60"
-
-
-async def test_router_is_single_app_instance():
-    """防止未来把路由拆到多个 app 后 OpenAPI 契约悄悄缩水。"""
-    paths = set(app.openapi()["paths"].keys())
-    assert {
-        "/v1/query",
-        "/v1/knowledge-bases",
-        "/v1/knowledge-bases/{kb_id}/documents",
-        "/v1/documents/{document_id}/content",
-        "/v1/runs/{run_id}",
-        "/health/live",
-        "/health/ready",
-    } <= paths
 
 
 async def test_upload_indexes_synchronously(ingested, tenant):

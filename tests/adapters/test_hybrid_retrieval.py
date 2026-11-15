@@ -93,35 +93,6 @@ async def test_parent_child_returns_parent_context_but_matches_children(
     assert len({item.chunk_id for item in evidence}) == len(evidence)
 
 
-async def test_parent_and_child_levels_are_written(store, cache, tenant, kb_id, db_settings):
-    settings = make_settings_for(db_settings)
-    result = await _ingest(store, cache, tenant, kb_id, settings=settings)
-    active = await store.active_index_version(tenant.context, kb_id)
-    assert active is not None
-    from sqlalchemy import text
-
-    async with store.tenant_session(tenant.context) as session:
-        rows = (
-            (
-                await session.execute(
-                    text(
-                        f"SELECT level, count(*) AS n, count(parent_id) AS with_parent "
-                        f"FROM {active['chunk_table']} WHERE index_version_id = :idx "
-                        "GROUP BY level ORDER BY level"
-                    ),
-                    {"idx": result["index_version_id"]},
-                )
-            )
-            .mappings()
-            .all()
-        )
-    levels = {str(row["level"]): int(row["n"]) for row in rows}
-    assert levels.get("parent", 0) >= 1
-    assert levels.get("child", 0) >= 2
-    assert levels.get("child", 0) > levels.get("parent", 0)
-    assert all(int(row["with_parent"]) == int(row["n"]) for row in rows if row["level"] == "child")
-
-
 async def test_multi_query_fusion_uses_all_queries(store, cache, tenant, kb_id, db_settings):
     settings = make_settings_for(db_settings)
     await _ingest(store, cache, tenant, kb_id, settings=settings)

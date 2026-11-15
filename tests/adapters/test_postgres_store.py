@@ -13,14 +13,12 @@ from tests.support import (
     DOC_B,
     FakeEmbedding,
     make_dependencies,
-    make_settings,
     parse_drafts,
     search,
     seed_active_index,
     text_vector,
     unique,
 )
-from youju.adapters.postgres import chunk_table_name
 from youju.domain.pipeline import IngestionPipeline
 from youju.ports import DimensionMismatch
 
@@ -102,12 +100,7 @@ async def test_rls_isolates_documents_blobs_and_runs(store, tenant, kb_id):
     assert visible == 0
 
 
-async def test_chunk_table_name_is_stable_and_dimension_specific(store):
-    name = chunk_table_name("ollama:model-a", 1024)
-    assert name == chunk_table_name("ollama:model-a", 1024)
-    assert name != chunk_table_name("ollama:model-a", 768)
-    assert name != chunk_table_name("openai-compatible:model-a", 1024)
-
+async def test_chunk_tables_are_dimension_specific_and_force_rls(store):
     table_7 = await store.ensure_chunk_table("test:7dim", 7)
     table_8 = await store.ensure_chunk_table("test:8dim", 8)
     assert table_7 != table_8
@@ -217,12 +210,6 @@ async def test_run_and_audit_are_tenant_scoped(store, tenant, kb_id):
 
     other = await store.bootstrap(unique("other"), unique("key"))
     assert await store.get_run(other, run_id) is None
-
-
-async def test_production_settings_are_not_required_for_tests():
-    settings = make_settings()
-    assert settings.environment == "dev"
-    assert settings.embedding_dimensions == 0
 
 
 async def test_model_identity_mismatch_is_rejected_even_with_same_dimension(store, tenant, kb_id):

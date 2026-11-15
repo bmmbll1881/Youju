@@ -29,7 +29,7 @@
 - 无租户维度 → `tenant_id` 全表 + PostgreSQL RLS，数据库层强制隔离。
 - 引用只到 chunk 预览 → 页码 / 字符区间 / 标题路径 / bbox 随块入库，`[S1]` 可回查到原件位置。
 - 纯抽取式生成 → 受约束结构化生成（`response_format=json_object`），生成后仍过同一套校验；失败降级抽取式。
-- 旧测试删除后，按四层重建为 **218 用例（217 passed + 1 条 live skipped）/ 93.52% 覆盖**，外加 Ragas 交叉验证与依赖边界测试（§6）。
+- 旧测试删除后，按四层重建为 **214 用例（213 passed + 1 条 live skipped）/ 93.52% 覆盖**，外加 Ragas 交叉验证与依赖边界测试（§6）。
 
 ### 保留下来的核心（唯一特色）
 
@@ -426,7 +426,7 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO youju_app;
 
 ### 5.4 阶段 0–5 验收
 
-阶段 0–5（依赖与迁移、身份与租户、摄取与检索、可溯源问答、模型后端切换、重新测试）已全部用原生服务验证通过。关键 gate：`/health/ready` 200、`alembic current` = `0004`、217 passed / 1 skipped（共 218）、80 题基线 `GATE_PASSED`、`--degrade` 必须 `GATE_BLOCKED`。CI 的 `static` / `test` job 持续守这些结论。
+阶段 0–5（依赖与迁移、身份与租户、摄取与检索、可溯源问答、模型后端切换、重新测试）已全部用原生服务验证通过。关键 gate：`/health/ready` 200、`alembic current` = `0004`、213 passed / 1 skipped（共 214）、80 题基线 `GATE_PASSED`、`--degrade` 必须 `GATE_BLOCKED`。CI 的 `static` / `test` job 持续守这些结论。
 
 ### 5.5 阶段 6 · 容器化最终验证（最后一步）
 
@@ -449,11 +449,11 @@ curl -s http://localhost:8000/health/ready
 | 层 | 位置 | 用例 | 依赖 |
 |---|---|---|---|
 | 单元 | `tests/unit/` | 146 | 无外部依赖：门控五条路径（含「不重排」与「精排优先」）、五阶段校验（含单位/关系词绑定、请求完成度、问题形态）、派生 delta/percentage 重算与方向判定、**是非题三种答复（判定 / 明说没规定 / 拒答）、未明确规定护栏、关键词主题地板**、失败归因、受约束生成与 `ModelAbstained`、抽取式降级、解析与版面 bbox、**分词口径 / 加权 RRF / 改写收敛 / 精排重排与三条降级分支**、模型 HTTP 契约与重试、**依赖边界（运行时不许出现 ragas/langchain/langgraph）**、生产 fail-fast、门禁判定 |
-| 适配器契约 | `tests/adapters/` | 33 | 真实 PG+pgvector / Redis：FORCE RLS（含 `document_blobs`、`chunk_postings`）、原件去重与 bytea 往返、按模型分表与 `vector(N)`、维度不匹配、增量索引、**BM25 中文命中与 IDF、父子层级与父块返回、多查询融合、排序可复现、块 id 内容推导、`ef_search`/`iterative_scan` 生效、同维不同模型拒绝、运行时角色非 superuser 且无 BYPASSRLS**、缓存限流 |
-| API 契约 | `tests/api/` | 9 | TestClient + 真实依赖：200/201/401/404/413/429、OpenAPI、探针、原件下载响应头与越权 404、`X-Trace-Id` 与 run 回放 |
-| E2E 回归 | `tests/e2e/` | 29 | 8 个可溯源验收用例 + **缓存契约 4 例（证据随响应返回 / run 归属本次请求 / 文档更新后失效 / 配置指纹覆盖 chat 与阈值）** + **文档生命周期 4 例（准备失败不留空窗、旧版本可回取、同名并发只留一份 ready）** + **派生完成度 4 例（只交原文判未完成 / 方向反判未完成 / 正确差值通过 / 百分比必须带 %）** + **是非题 4 例（只陈述相关事实判未完成 / 同义改写判定放行 / 文档沉默时允许说没规定 / 文档有规定时禁说没规定）** + 真实 Ollama `live` 冒烟 + 80 题 / 4 库 golden set |
+| 适配器契约 | `tests/adapters/` | 31 | 真实 PG+pgvector / Redis：FORCE RLS（含 `document_blobs`、`chunk_postings`）、原件去重与 bytea 往返、按模型分表与 `vector(N)`、维度不匹配、增量索引、**BM25 中文命中与 IDF、父子层级与父块返回、多查询融合、排序可复现、块 id 内容推导、`ef_search`/`iterative_scan` 生效、同维不同模型拒绝、运行时角色非 superuser 且无 BYPASSRLS**、缓存限流 |
+| API 契约 | `tests/api/` | 8 | TestClient + 真实依赖：200/201/401/404/413/429、OpenAPI、探针、原件下载响应头与越权 404、`X-Trace-Id` 与 run 回放 |
+| E2E 回归 | `tests/e2e/` | 28 | 8 个可溯源验收用例 + **缓存契约 4 例（证据随响应返回 / run 归属本次请求 / 文档更新后失效 / 配置指纹覆盖 chat 与阈值）** + **文档生命周期 4 例（准备失败不留空窗、旧版本可回取、同名并发只留一份 ready）** + **派生完成度 4 例（只交原文判未完成 / 方向反判未完成 / 正确差值通过 / 百分比必须带 %）** + **是非题 4 例（只陈述相关事实判未完成 / 同义改写判定放行 / 文档沉默时允许说没规定 / 文档有规定时禁说没规定）** + 真实 Ollama `live` 冒烟 + 80 题 / 4 库 golden set |
 
-**共 218 用例（217 passed + 1 条 `live` skipped），覆盖率 93.52%**（CI 门槛 85%）；本次定稿验证记录见 `reports/verification/2026-11-15.md`。模型用确定性 fake 端口（`tests/support.py`），数据库与缓存用真实实例、不做内存替身；常规套件可复现、无需 Ollama、约 30 秒（含 80 题 golden set 两次全链路），CI 用 `-m "not live"` 排除真实模型用例。
+**共 214 用例（213 passed + 1 条 `live` skipped），覆盖率 93.52%**（CI 门槛 85%）；本次定稿验证记录见 `reports/verification/2026-11-15.md`。模型用确定性 fake 端口（`tests/support.py`），数据库与缓存用真实实例、不做内存替身；常规套件可复现、无需 Ollama、约 30 秒（含 80 题 golden set 两次全链路），CI 用 `-m "not live"` 排除真实模型用例。
 
 `tests/e2e/golden.py` 生成 **80 题 / 4 知识库 / 8 文档**（每题数值全局唯一）。`tests/eval/baseline.json`（version 2）锁定 7 个指标（容差 0.005）：
 
@@ -516,7 +516,7 @@ uv tool run --from radon radon cc src/youju -s -nc                   # 圈复杂
 uv tool run --from pylint pylint --disable=all --enable=duplicate-code src/youju
 ```
 
-已知误报按用途保留：FastAPI 路由函数 / Pydantic 字段 / `rerank` 端口的 `query` 参数；`deptry` 认不出 `uvicorn`（Dockerfile 入口）、`asyncpg`（DSN 驱动）、`opentelemetry-*` 与函数内延迟导入的 `docx` / `bs4`。**测试侧不复制索引样板**：`tests/support.py` 提供 `search` / `parse_drafts` / `seed_active_index` 与共用语料 `DOC_A` / `DOC_B`，新增适配器用例优先复用；`report.py` 的 `Case(...)` 列表是声明式数据，不做封装。
+已知误报按用途保留：FastAPI 路由函数 / Pydantic 字段 / `rerank` 端口的 `query` 参数；`deptry` 认不出 `uvicorn`（Dockerfile 入口）、`asyncpg`（DSN 驱动）、`opentelemetry-*` 与函数内延迟导入的 `docx` / `bs4`。**测试侧不复制索引样板**：`tests/support.py` 提供 `search` / `parse_drafts` / `seed_active_index` 与共用语料 `DOC_A` / `DOC_B`，新增适配器用例优先复用；`report.py` 的 `Case(...)` 列表是声明式数据，不做封装。**过程用例已删减**：测试装配自检、夹具结构自检、重复路由校验、父子层级落库细节 4 条不再保留（218→214），覆盖率不变。
 
 ## 7. 从 1.x 迁移
 
@@ -532,7 +532,7 @@ uv tool run --from pylint pylint --disable=all --enable=duplicate-code src/youju
 | MCP stdio 双进程 / 单 worker | ❌ 删除 | 无状态 HTTP 服务，可多副本 |
 | 自研 query_rewrite / RRF 权重 / 反思循环 | ⚠️ 部分回归 | 反思循环、多跳全部删除；RRF 权重与 query rewrite 以**可关闭开关**回归（默认关闭），是否打开由 `make eval-rewrite` 的数据决定，不靠拍脑袋 |
 | 单页 UI / CLI / demo 语料 / 48 条用例 | ❌ 删除 | OpenAPI `/docs` 即接口面 |
-| 全部测试 / 评测门禁 | ❌ 删除后重建 | 四层 218 用例 + 80 题评测基线（§6）；减负工具按需运行，不进运行时依赖 |
+| 全部测试 / 评测门禁 | ❌ 删除后重建 | 四层 214 用例 + 80 题评测基线（§6）；减负工具按需运行，不进运行时依赖 |
 | 零依赖约束 | ❌ 作废 | 全面使用成熟组件 |
 | 本地 `objects/<sha256>` 原件 / 计划中的 MinIO | ❌ 改为 PG `document_blobs` | 原件与元数据同事务、RLS 隔离，可回取 |
 

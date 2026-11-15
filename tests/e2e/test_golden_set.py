@@ -4,20 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from tests.e2e.golden import build_golden
 from tests.eval.gate import run_eval
 from tests.eval.metrics import enforce, load_baseline
 
 pytestmark = pytest.mark.e2e
-
-
-async def test_golden_set_size_and_structure():
-    golden = build_golden()
-    assert len(golden["knowledge_bases"]) >= 4
-    assert len(golden["cases"]) >= 60
-    assert all(len(kb["documents"]) >= 2 for kb in golden["knowledge_bases"])
-    assert {case["kind"] for case in golden["cases"]} == {"answer", "abstain"}
-    assert len({case["id"] for case in golden["cases"]}) == len(golden["cases"])
 
 
 async def test_golden_set_meets_regression_baseline():

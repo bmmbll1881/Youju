@@ -430,7 +430,9 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO youju_app;
 
 ### 5.5 阶段 6 · 容器化最终验证（最后一步）
 
-**只有 §5.4 全部通过且 `make check` 全绿之后才做这一步。** 本机已安装 Docker Desktop（CLI 29.9.3），`docker compose config -q` 已通过；本轮未启动 daemon，`docker build` / `up` 由 CI 的 `container-final` job（`needs: [static, test]`）在远端执行。
+**只有 §5.4 全部通过且 `make check` 全绿之后才做这一步。** 本机 Docker Desktop（4.99.0，WSL2，Engine 29.9.3）已安装并配置国内镜像加速；容器化链路已于 2026-11-15 在本机完整跑通：`config -q` / `build` / `up` / migrate / 探针全绿（`postgres` / `redis` / `app` 全 healthy，`alembic current` = `0004`，`/health/ready` 与 `/docs` 200，缺 Key 401，`/metrics` 200）。CI 的 `container-final` job（`needs: [static, test]`）持续回归同一链路。
+
+> 国内网络构建需带镜像参数：`--build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ --build-arg UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/ --build-arg PYPI_PACKAGES_MIRROR=https://mirrors.aliyun.com/pypi/packages`（锁文件 wheel URL 重写只影响镜像内副本，不改动仓库 `uv.lock`）。
 
 ```bash
 docker compose config -q                     # 拓扑校验：不要求本机已有 .env（需 Compose >= 2.24）

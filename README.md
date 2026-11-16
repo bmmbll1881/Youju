@@ -2,9 +2,9 @@
 
 > 只做一件事：**每条结论都能翻回原文，算出来的数字能重算复现，答不出时说清缺什么。**
 >
-> 边界：本项目只做「知识库问答的可证明性」。本地生活业务、多 Agent 编排、会话状态与交易闭环属于另一个项目 LocalLife，分工见 §8。
+> 边界：本项目只做「知识库问答的可证明性」。项目范围与扩展边界见 §8。
 
-**本文件是主说明文档**：产品、架构、部署与边界以这里为准；`reports/` 保存带日期的验证证据与评测样例。固定演示版本、复现步骤与面试叙事见 [演示收尾手册](reports/verification/demo-release-guide.md)，历史报告不代表每次提交都重新完成全部实测。
+**本文件是主说明文档**：产品、架构、部署与边界以这里为准；`reports/` 保存带日期的验证证据与评测样例。固定演示版本、复现步骤与面试叙事见 [演示与面试手册](docs/demo.md)，历史报告不代表每次提交都重新完成全部实测。
 
 | § | 内容 |
 |---|---|
@@ -12,10 +12,10 @@
 | 2 | 架构、存储、多租户、模型后端 |
 | 3 | 问答链路、检索实现、摄取与可观测 |
 | 4 | 接口、调用示例、目录 |
-| 5 | 部署、本机联调、容器化最终验证 |
+| 5 | 部署与验证 |
 | 6 | 测试与质量门禁 |
-| 7 | 从 1.x 迁移 |
-| 8 | 与 LocalLife 的项目边界 |
+| 7 | 兼容与迁移 |
+| 8 | 项目边界与扩展方案 |
 
 ## 1. 定位与保留的核心
 
@@ -42,7 +42,7 @@
 
 ### 明确不做
 
-自研向量库、自研分布式检索引擎（倒排只是 PG 里的一张表，不自己做引擎）、后台任务队列（当前规模）、独立对象存储组件、K8s Operator、多页前端 SPA、模型微调、把生成答案交给模型自由发挥后再「事后补引用」；以及 §8 列出的 LocalLife 业务方向。这些都不增加可溯源价值（对象存储的回引条件见 §2.4）。
+自研向量库、自研分布式检索引擎（倒排只是 PG 里的一张表，不自己做引擎）、后台任务队列（当前规模）、独立对象存储组件、K8s Operator、多页前端 SPA、模型微调、把生成答案交给模型自由发挥后再「事后补引用」；以及 §8 列出的业务扩展方向。这些都不增加可溯源价值（对象存储的回引条件见 §2.4）。
 
 ## 2. 架构与存储
 
@@ -58,7 +58,7 @@ ports.py      领域 DTO 与端口定义：唯一「契约层」
 adapters/     PostgreSQL / Redis / Ollama / OpenAI-compatible / Docling
 ```
 
-依赖倒置是设计方向，当前不是完全纯净的领域层：`pipeline.py` 仍导入 `adapters.models` 与 `adapters.parsers`，`retrieval.py` 使用可观测组件。`traceability.py` 的校验规则与数据库、模型厂商解耦；不要把运行时依赖边界测试描述为已强制禁止所有领域层适配器导入。本轮不为分层外观搬迁模块。
+依赖倒置是设计方向，当前不是完全纯净的领域层：`pipeline.py` 仍导入 `adapters.models` 与 `adapters.parsers`，`retrieval.py` 使用可观测组件。`traceability.py` 的校验规则与数据库、模型厂商解耦；不要把运行时依赖边界测试描述为已强制禁止所有领域层适配器导入。
 
 一句话架构：
 
@@ -352,112 +352,73 @@ src/youju/
 └── api/                  # app / routes / deps / schemas
 alembic/versions/         # 唯一 schema 源（含 RLS 与 HNSW 索引）
 tests/                    # 四层测试 + 评测基线（§6）
-README.md                 # 主说明；reports/ 保存历史证据与演示手册
+README.md                 # 产品、架构、部署与测试说明
+docs/demo.md              # 固定版本、三幕演示、面试叙事
+reports/                  # 必要的评测样例与最终验证证据
 ```
 
-## 5. 部署与联调
+## 5. 部署与验证
 
-### 5.1 快速开始（当前推荐：本机原生服务）
+### 5.1 环境与配置
+
+需要 Python 3.12+、PostgreSQL 16 + pgvector、Redis，以及可用的嵌入和聊天模型端点。
 
 ```bash
 cp .env.example .env
-# 编辑 .env：生产填 YOUJU_BOOTSTRAP_API_KEY 与模型网关；本地调试保持 ollama
-uv sync --extra test   # 评测框架另装：uv sync --extra eval
-# 启动 PostgreSQL(含 pgvector) / Redis / Ollama；本机安装方式见 §5.2
-alembic upgrade head
-uvicorn youju.api.app:app --reload
-make check          # 编译 + ruff + mypy
-make test           # 四层测试 + 覆盖率门禁
-make eval           # 80 题检索/答案质量回归门禁
+uv sync --frozen --extra test
+```
+
+编辑 `.env`：配置应用数据库角色 `youju_app`、Redis、模型端点和初始 API Key。生产使用 `YOUJU_MODEL_BACKEND=openai-compatible`；本机调试可用 Ollama。`.env` 不入库。评测裁判栈按需安装 `uv sync --extra eval`，不属于运行时依赖。
+
+### 5.2 原生服务与数据库初始化
+
+本地测试默认连接 `127.0.0.1:55432/youju` 和 `127.0.0.1:56379/0`。可通过 `YOUJU_TEST_DATABASE_URL`、`YOUJU_TEST_REDIS_URL` 指向独立测试服务。本机便携服务和数据可放在已忽略的 `.integration/`，不作为仓库分发内容。
+
+迁移由 owner `youju` 执行，应用和测试由非 superuser、NOBYPASSRLS 的 `youju_app` 执行。原生实例先创建数据库和扩展，再按 `.github/workflows/ci.yml` 的 `Prepare database` 步骤创建受限角色、设置默认权限、执行迁移并授予现有表权限。`REFERENCES` 不可省略：运行时分表的外键需要它。密码使用本地配置，不复制 CI 的示例密码到生产。
+
+```bash
+# 以下 DATABASE_URL 仅对迁移命令生效；替换成 owner 的实际连接地址。
+DATABASE_URL='<owner-dsn>' uv run alembic upgrade head
+# 应用随后从 .env 读取 youju_app 的连接地址。
+uv run uvicorn youju.api.app:app --reload
 curl http://localhost:8000/health/ready
 ```
 
-> **容器化作为最后验证**：`container-final` 现在使用独立 Compose 项目，以 production 配置执行构建、依赖健康等待、迁移、应用启动、HTTP 摄取/问答/缓存/回查及应用重启验证，并上传诊断日志。CI 模型是明确标识的协议替身，真实模型负载单独执行；本机复现与最新结果见 §5.5 和 `reports/verification/2026-11-16.md`。
+PowerShell 中可临时设置 `$env:DATABASE_URL` 执行迁移，完成后恢复原值；不要让应用继续使用 owner 连接。生产实例不得开启 trust 认证。
 
-### 5.2 本机联调前置（已实际安装并跑通）
-
-阶段 0–5 期间本机没有 Docker、WSL 被安全策略拦截（不绕过），因此直接下载 Windows 原生便携二进制，全部放在 `.integration/`（已加入 `.gitignore` / `.dockerignore` / ruff exclude）。
-
-| 组件 | 版本 | 来源 | 启动方式 |
-|---|---|---|---|
-| PostgreSQL | 16.4 EDB Windows binaries | `get.enterprisedb.com/postgresql/postgresql-16.4-1-windows-x64-binaries.zip` | `.integration/pg/pgsql/bin/postgres.exe -D .integration/pgdata -p 55432 -h 127.0.0.1` |
-| pgvector | 0.8.7 (pg16 Windows DLL) | `andreiramani/pgvector_pgsql_windows` release（GitHub 直连 502，走 `gh-proxy.com` 镜像） | `lib/vector.dll` → `pgsql/lib`；`share/extension/vector*` → `pgsql/share/extension` |
-| Redis | 5.0.14.1 Windows | `tporadowski/redis` release（同样走镜像） | `.integration/redis/redis-server.exe --port 56379 --save "" --appendonly no` |
-| Ollama | 本机 0.32.5 | 已有 `/e/ollama/ollama.exe`，模型目录 `/e/Models` | `OLLAMA_MODELS=E:/Models OLLAMA_HOST=127.0.0.1:11434 ollama.exe serve`（已验证 `/api/tags`、1024 维 embed、JSON chat） |
-| 应用角色 | `youju_app`（非 superuser） | 本机创建 | 迁移用 `youju`，应用查询用 `youju_app`；superuser 会绕过 RLS |
-| ~~MinIO~~ | **已移除** | 原件改存 PostgreSQL `document_blobs` | 不再需要对象存储服务、S3 凭据或替身 |
+### 5.3 功能与质量验证
 
 ```bash
-.integration/pg/pgsql/bin/initdb.exe -D <abs>/.integration/pgdata -U youju --auth=trust -E UTF8
-.integration/pg/pgsql/bin/createdb.exe -h 127.0.0.1 -p 55432 -U youju youju
-CREATE ROLE youju_app LOGIN PASSWORD 'youju';
-GRANT USAGE, CREATE ON SCHEMA public TO youju_app;
-ALTER DEFAULT PRIVILEGES FOR ROLE youju IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE, REFERENCES ON TABLES TO youju_app;
-# .env 里配的是应用角色 youju_app（RLS 才生效）；迁移必须用 owner 角色 youju 显式覆盖，
-# 否则 ALTER TABLE 会报「必须是表的属主」——这个坑本次踩过。
-DATABASE_URL=postgresql+asyncpg://youju:youju@127.0.0.1:55432/youju .venv/Scripts/alembic.exe upgrade head
-GRANT SELECT, INSERT, UPDATE, DELETE, REFERENCES ON ALL TABLES IN SCHEMA public TO youju_app;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO youju_app;
+make check          # 编译、Ruff、格式、mypy
+make test           # 真实 PG/Redis 回归与 85% 覆盖率门禁
+make eval           # 80 题 / 4 库质量门禁
+uv run python -m tests.eval.gate --degrade --enforce  # 必须 GATE_BLOCKED 并退出 1
+uv run python -m scripts.demo_release --out reports/local-demo.json
 ```
 
-`REFERENCES` 不能省：运行时创建的 `chunks_<hash>` 分表带外键，引用了迁移建的表。`.integration/` 只放本机原生服务与数据，已整体 gitignore；联调结论以 `make check` / `make test` 为准。
+无 Make/Bash 的环境使用 [PowerShell 演示步骤](docs/demo.md#在-powershell-复现)。演示必须分别展示正常回答、未完成回答拦截和更新失败后旧索引继续服务；替身协议验证与真实模型效果分开报告。最终验证输出见 [回归记录](reports/verification/closeout-checks-2026-11-16.md)，固定实现与证据标签见演示手册。
 
-### 5.3 联调结论（历史记录）
+### 5.4 生产验收边界
 
-真实链路（PostgreSQL 16.4 + pgvector 0.8.7 + Redis 5.0.14.1 + Ollama）已验证以下能力；一次性探针脚本属联调产物，不入库。
+已有证据覆盖受限角色/RLS、原件回查、更新失败保留旧版、缓存与独立 run、容器 HTTP 及重启持久化。上线前仍需在目标环境验证实际 OTLP 导出、监控采集、备份恢复及 RTO/RPO、资源配额、真实模型容量与业务验收。这些是待执行的生产验收项，不能从本机协议测试推导为已完成。
 
-| 验证项 | 结果 |
-|---|---|
-| 运行时维度自适应 | 真实模型返回 1024 维，自动建 `chunks_bb9aae62754a411f` |
-| 按模型分表 | 7 维假模型自动建 `chunks_4ee2bc02c8b2d69f`，列确认为 `vector(7)`，无需迁移 |
-| 维度不匹配 | 用 7 维向量查询 1024 维激活索引 → `DimensionMismatch` 明确拒答，非 500 |
-| 原件入 PG / 回取端点 | `stored_bytes=326` 与 sha256；bytea 往返逐字节一致；端点 200 + `X-Content-Sha256`，无 Key 401 |
-| 就绪探针 | `/health/ready` 200，依赖只有 `postgres` / `redis` |
-| 可溯源问答 | `2025 年第三季度营业收入为 100 万元。 [S1]`，evidence 带标题路径与字符区间 |
-| 库外问题 | `status=abstain`，reason「模型判定证据不足（返回空 claims），按契约拒答」 |
-| 属性↔数值绑定 / 派生重算 | 「毛利率为 100 万元」与造假差值均被拦截 |
-| 租户隔离 | 非超管 `youju_app` + FORCE RLS：跨租户读 run / document / blob 全部为空 |
-| HTTP 契约 | `/v1/query` 200、缺 Key 401、OpenAPI 7 条路径可用 |
-
-联调中发现并已修复：模型返回空 claims 时错误降级成抽取式（库外误答）、属性绑定按单字切分（放过张冠李戴）、superuser 绕过 RLS（拆分迁移/应用角色）；探针侧的 `:t::regclass` 写法与 TestClient 跨事件循环连接池。
-
-检索升级那一轮又抓到两个只在真实数据上才会暴露的问题：**BM25 的 `df` 按子块计数而 `N` 按父块计数**，导致 `df > N`、idf 变负、排序整体翻转（被适配器用例当场钉住）；**同一查询两次运行名次不同**，根因是 `RANDOM uuid` 与浮点累加顺序，外加跨租户共享 HNSW 图的后过滤（已在 §3.2 逐条加固）。
-
-### 5.4 阶段 0–5 验收
-
-阶段 0–5（依赖与迁移、身份与租户、摄取与检索、可溯源问答、模型后端切换、重新测试）已全部用原生服务验证通过。关键 gate：`/health/ready` 200、`alembic current` = `0004`、210 passed / 1 skipped / 1 deselected（共 212）、80 题基线 `GATE_PASSED`、`--degrade` 必须 `GATE_BLOCKED`。CI 的 `static` / `test` job 持续守这些结论。
-
-### 5.5 阶段 6 · 容器化最终验证（已完成）
-
-**容器化部署 CI 自动化验证已完善。** CI 的 `container-final` job（`needs: [static, test]`）现已包含完整验证流程：
-
-1. ✅ 配置隔离和拓扑验证（`docker compose config -q`）
-2. ✅ 构建运行时镜像（`docker build`）
-3. ✅ 启动依赖服务并等待健康（postgres/redis/contract-model）
-4. ✅ 执行数据库迁移（`alembic upgrade head`）
-5. ✅ 验证迁移版本（0004）和 RLS 角色约束
-6. ✅ 测试健康探针（`/health/ready` 返回 200）
-7. ✅ 验证 API 认证契约（无 Key 401，有 Key 创建知识库 201）
-8. ✅ HTTP 摄取、查询、缓存回放和原件下载完整链路
-9. ✅ 应用重启后持久化状态验证
-10. ✅ 捕获诊断日志并上传 artifacts
-
-2026-11-16 已在全新独立数据卷中本机复现上述链路，见 `reports/verification/2026-11-16.md`。CI 使用 `docker-compose.ci.yml` 中的确定性 HTTP 模型替身，仅验证镜像与应用协议，不评价模型质量或推理性能；远端 Actions 状态以该次提交的运行结果为准。失败诊断上传后，`always()` 清理本次独立项目及其数据卷。
-
-> 国内网络构建需带镜像参数：`--build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ --build-arg UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/ --build-arg PYPI_PACKAGES_MIRROR=https://mirrors.aliyun.com/pypi/packages`（锁文件 wheel URL 重写只影响镜像内副本，不改动仓库 `uv.lock`）。
+### 5.5 容器部署与 CI
 
 ```bash
-docker compose config -q                     # 拓扑校验：不要求本机已有 .env（需 Compose >= 2.24）
+docker compose config -q                       # Compose >= 2.24
 docker build -t youju:2.0 .
 docker compose up -d --wait postgres redis
-docker compose --profile tools run --rm migrate # owner 迁移，必须早于 app
-docker compose up -d --no-build --wait app      # production 需预先配置模型与凭据
-docker compose ps                             # 期望 postgres/redis/app 全 healthy
-curl -s http://localhost:8000/health/ready
+docker compose --profile tools run --rm migrate # owner 迁移，早于 app
+docker compose up -d --no-build --wait app       # 预先配置生产模型、凭据与 CORS
+docker compose ps
+curl http://localhost:8000/health/ready
 ```
 
-**Gate 6（最终）**：compose 常驻服务只有 `postgres` / `redis` / `app`（迁移是 `tools` profile 下的一次性 `migrate`，Ollama 在 `debug` profile），volume 只有 `pg-data` / `redis-data` / `ollama-models`；容器内 `/health/ready` 200、`/docs` 可打开，阶段 3 的 8 个可溯源用例重跑全过；`make check`、`uv lock --check`、`alembic current` 全绿；生产配置校验逐项通过（初始凭据、非本机数据库、非 Ollama 后端、CORS 白名单）；OTLP 能看到跨服务 trace、Prometheus 能抓到 `/metrics`；备份恢复演练 `pg_dump`（含 `document_blobs`）→ 新环境迁移 → 导入 → 记录 RTO/RPO。容器化通过后才进入上线流程。
+CI 的 `container-final` 依赖 `static`、`test` 通过，使用独立 Compose 项目和 `docker-compose.ci.yml`：构建镜像 → 依赖健康等待 → 迁移 → production app → 受限角色检查 → HTTP 摄取/问答/缓存/原件/run 回查 → 重启持久化 → 上传诊断 → 清理独立卷。`contract-model` 是确定性 HTTP 替身，只验证部署协议，不代表真实推理效果。远端 Actions 的结果须以对应提交运行记录为准。
+
+本地完整执行证据见 [容器记录](reports/verification/closeout-container-2026-11-16.md)。已有镜像时可用 `make container-verify` 复现基础链路；完整流程以工作流为准。
+
+网络受限时可向构建命令添加镜像参数：`--build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ --build-arg UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/ --build-arg PYPI_PACKAGES_MIRROR=https://mirrors.aliyun.com/pypi/packages`。wheel URL 重写只影响镜像内副本，不修改 `uv.lock`。
 
 ## 6. 测试与质量门禁
 
@@ -466,11 +427,11 @@ curl -s http://localhost:8000/health/ready
 | 单元 | `tests/unit/` | 143 | 无外部依赖：门控五条路径（含「不重排」与「精排优先」）、五阶段校验（含单位/关系词绑定、请求完成度、问题形态）、派生 delta/percentage 重算与方向判定、**是非题三种答复（判定 / 明说没规定 / 拒答）、未明确规定护栏、关键词主题地板**、失败归因、受约束生成与 `ModelAbstained`、抽取式降级、解析与版面 bbox、**分词口径 / 加权 RRF / 改写收敛 / 精排重排与三条降级分支**、模型 HTTP 契约与重试、**依赖边界（运行时不许出现 ragas/langchain/langgraph）**、生产 fail-fast、门禁判定 |
 | 适配器契约 | `tests/adapters/` | 31 | 真实 PG+pgvector / Redis：FORCE RLS（含 `document_blobs`、`chunk_postings`）、原件去重与 bytea 往返、按模型分表与 `vector(N)`、维度不匹配、增量索引、**BM25 中文命中与 IDF、父子层级与父块返回、多查询融合、排序可复现、块 id 内容推导、`ef_search`/`iterative_scan` 生效、同维不同模型拒绝、运行时角色非 superuser 且无 BYPASSRLS**、缓存限流 |
 | API 契约 | `tests/api/` | 8 | TestClient + 真实依赖：200/201/401/404/413/429、OpenAPI、探针、原件下载响应头与越权 404、`X-Trace-Id` 与 run 回放 |
-| E2E 回归 | `tests/e2e/` | 29 | 8 个可溯源验收用例 + **缓存契约 4 例（证据随响应返回 / run 归属本次请求 / 文档更新后失效 / 配置指纹覆盖 chat 与阈值）** + **文档生命周期 4 例（准备失败不留空窗、旧版本可回取、同名并发只留一份 ready）** + **派生完成度 4 例（只交原文判未完成 / 方向反判未完成 / 正确差值通过 / 百分比必须带 %）** + **是非题 4 例（只陈述相关事实判未完成 / 同义改写判定放行 / 文档沉默时允许说没规定 / 文档有规定时禁说没规定）** + 真实 Ollama `live` 冒烟 + 80 题 / 4 库 golden set |
+| E2E 回归 | `tests/e2e/` | 31 | 8 个可溯源验收用例 + **缓存契约 4 例（证据随响应返回 / run 归属本次请求 / 文档更新后失效 / 配置指纹覆盖 chat 与阈值）** + **文档生命周期 6 例（准备失败不留空窗、相同原件重传失败保留 ready、重建旧文档失败正确归因、历史原件可回取、同名并发发布）** + **派生完成度 4 例（只交原文判未完成 / 方向反判未完成 / 正确差值通过 / 百分比必须带 %）** + **是非题 4 例（只陈述相关事实判未完成 / 同义改写判定放行 / 文档沉默时允许说没规定 / 文档有规定时禁说没规定）** + 真实 Ollama `live` 冒烟 + 80 题 / 4 库 golden set |
 
 | 可选负载 | `tests/performance/` | 1 | 外部真实 HTTP 部署；未指定地址时跳过，复用 `tests/eval/load.py` |
 
-**2026-11-16 收尾前基线共 212 用例：常规 210 条、可选 performance 1 条、live 1 条**。该次 `-m "not live"` 得到 **210 passed / 1 skipped / 1 deselected，覆盖率 93.47%**（CI 门槛 85%）；最新验证记录见 `reports/verification/2026-11-16.md`，11 月 15 日记录保留为历史基线。模型用确定性 fake 端口（`tests/support.py`），数据库与缓存用真实实例、不做内存替身；常规套件可复现、无需 Ollama、约 30 秒（含 80 题 golden set 两次全链路），CI 用 `-m "not live"` 排除真实模型用例。
+**共 214 用例：常规 212 条、可选 performance 1 条、live 1 条**。固定实现 `fb94e12` 的回归结果为 **212 passed / 1 skipped / 1 deselected，覆盖率 93.53%**（门槛 85%），输出见 `reports/verification/closeout-checks-2026-11-16.md`。模型使用确定性端口（`tests/support.py`），PG/Redis 使用真实实例；CI 用 `-m "not live"` 排除真实模型用例。可选负载未指定地址时跳过，不计为通过的性能验收。
 
 `tests/e2e/golden.py` 生成 **80 题 / 4 知识库 / 8 文档**（每题数值全局唯一）。`tests/eval/baseline.json`（version 2）锁定 7 个指标（容差 0.005）：
 
@@ -498,7 +459,7 @@ curl -s http://localhost:8000/health/ready
 
 报告现在逐题记录**生成方式**（`grounded` / `extractive` / `abstained`）与降级原因，并分组统计——`extractive` 是「模型调用失败后抄原文」，把它算进模型成绩是自欺欺人。判定也加严了：派生题要求**方向 + 数值 + 单位**同时成立（只查 `160` 会让 `-160` 过关）。
 
-最近一次真实模型抽检（20 题，`qwen3:4b` + `qwen3-embedding:0.6b`，本机 CPU）：15 道可答题正确完成 13 道，另外 2 道因未完成被系统拒答（问「增长多少」算出负数；问「能否结转」只答「有几天」），返回的答案中误答 0；5 道不可答题均拒答，p50/p95 29.8 s / 56.8 s。13 条成功回答均为 `grounded`，本次规则判定 13/13 正确；这是经过检索、门控及运行时校验筛选后的子集，不能代表生成模型整体能力。报告中的「误拒 0」仅指未归入「未完成」的其他拒答，不表示可答题没有被拒答。**这是 4B 模型 CPU 推理的抽检，不能当在线低延迟服务宣传。** 固定版本的逐题样例见 `reports/samples/eval-2026-11-15-qwen3-4b.md`，本次测试与门禁输出见 `reports/verification/2026-11-15.md`。
+最近一次真实模型抽检（20 题，`qwen3:4b` + `qwen3-embedding:0.6b`，本机运行）：15 道可答题正确完成 13 道，另外 2 道因未完成被系统拒答（问「增长多少」算出负数；问「能否结转」只答「有几天」），返回的答案中误答 0；5 道不可答题均拒答，p50/p95 29.8 s / 56.8 s。13 条成功回答均为 `grounded`，本次规则判定 13/13 正确；这是经过检索、门控及运行时校验筛选后的子集，不能代表生成模型整体能力。报告中的「误拒 0」仅指未归入「未完成」的其他拒答，不表示可答题没有被拒答。**该次未保留同期硬件卸载观测，不能据此断言 CPU/GPU 方式，也不能当在线低延迟服务宣传。** 固定版本的逐题样例见 `reports/samples/eval-2026-11-15-qwen3-4b.md`，固定实现的回归与门禁输出见 `reports/verification/closeout-checks-2026-11-16.md`。
 
 **正确率 ≠ 成功作答率。** 15 道可答题里 13 道完成、2 道未完成，正确数是 13；被拦住的这两例原本是误答，所以这是**可靠性提升，不是准确率提升**，不能写成「准确率 100%」。准确表述是：**将两类已知错误输出（属性错配、派生方向错误）转为明确拒答，并保留证据与失败归因。**
 
@@ -555,98 +516,19 @@ uv tool run --from radon radon cc src/youju -s -nc                   # 圈复杂
 uv tool run --from pylint pylint --disable=all --enable=duplicate-code src/youju
 ```
 
-已知误报按用途保留：FastAPI 路由函数 / Pydantic 字段 / `rerank` 端口的 `query` 参数；`deptry` 认不出 `uvicorn`（Dockerfile 入口）、`asyncpg`（DSN 驱动）、`opentelemetry-*` 与函数内延迟导入的 `docx` / `bs4`。**测试侧不复制索引样板**：`tests/support.py` 提供 `search` / `parse_drafts` / `seed_active_index` 与共用语料 `DOC_A` / `DOC_B`，新增适配器用例优先复用；`report.py` 的 `Case(...)` 列表是声明式数据，不做封装。**本轮单测审查**：删除测试辅助配置的默认值断言、支持格式常量清单、百分比单位常量清单 3 条；保留真实解析、单位换算、单位冲突、关系词与整条管线行为测试。运行时覆盖率由 93.52% 变为 93.47%，仍高于门禁，不为维持数字保留弱断言。替换工作区中的性能草稿：移除不存在的 fixture、伪 PDF、只看 HTTP 200 的成功判定和无实际实现的场景，统一复用真实 HTTP 工具。
+这些工具可能误报 FastAPI 端点、Pydantic 字段、协议参数和延迟导入。删除前核对真实调用路径；不能仅凭静态工具结果删除运行时入口。测试侧复用 `tests/support.py` 的检索、索引与依赖装配函数，避免重复基础设施样板。
 
-**历史过程用例删减**：测试装配自检、夹具结构自检、重复路由校验、父子层级落库细节 4 条不再保留（218→214），覆盖率不变。
+## 7. 兼容与迁移
 
-## 7. 从 1.x 迁移
+当前 2.0 使用 PostgreSQL、Redis 和 `/v1/*` HTTP 契约，不提供旧 SQLite/MCP 数据库兼容、`/invoke`、`/stream` 或旧 `RAG_*` 配置。旧库不能直接作为当前存储使用，应从备份取出原始文件并重新导入；配置以 `.env.example` 为准。
 
-### 能力对照
+升级当前 2.0 部署时先备份 PostgreSQL（含 `document_blobs`），使用 owner 执行 `uv run alembic upgrade head`，再启动受限角色应用。换嵌入模型无需为向量维度写 Alembic 迁移：运行时按模型/实际维度建新分表，准备完成后激活；不同向量空间不混用。API 为同步摄取，成功发布后新内容才可查询。
 
-| 1.x | 2.0 | 说明 |
-|---|---|---|
-| 引用格式 / 支撑 / 数值绑定 / 派生重算 | ✅ 保留并重写 | `domain/traceability.py` |
-| 证据门控 + 具体拒答原因 + 失败归因 | ✅ 保留并重写 | 同上 |
-| 抽取式生成 | ✅ 降级路径保留 | 新增受约束结构化生成为主路径 |
-| 确定性比较 / 两跳 / 区间执行器 | ❌ 删除 | 交给受约束生成 + `derived_spec` 重算统一表达 |
-| SQLite 9 表 / JSON 向量 / 内存 BM25 / `.npz` IVF | ❌ 删除 | PG + pgvector HNSW + 落库的 BM25 倒排（写读同源分词） |
-| MCP stdio 双进程 / 单 worker | ❌ 删除 | 无状态 HTTP 服务，可多副本 |
-| 自研 query_rewrite / RRF 权重 / 反思循环 | ⚠️ 部分回归 | 反思循环、多跳全部删除；RRF 加权融合默认启用；query rewrite 以**可关闭开关**回归（默认关闭），是否打开由 `make eval-rewrite` 的数据决定，不靠拍脑袋 |
-| 单页 UI / CLI / demo 语料 / 48 条用例 | ❌ 删除 | OpenAPI `/docs` 即接口面 |
-| 全部测试 / 评测门禁 | ❌ 删除后重建 | 历史基线为四层常规 210 用例 + performance/live 各 1 条（本轮新增回归见演示收尾手册） + 80 题评测基线（§6）；减负工具按需运行，不进运行时依赖 |
-| 零依赖约束 | ❌ 作废 | 全面使用成熟组件 |
-| 本地 `objects/<sha256>` 原件 / 计划中的 MinIO | ❌ 改为 PG `document_blobs` | 原件与元数据同事务、RLS 隔离，可回取 |
+## 8. 项目边界与扩展方案
 
-### 配置变量映射
+本项目提供单次知识库问答、强制引用/数值/完成度校验及 run 回查，不扩展用户业务、交易支付、社交、地理检索、多 Agent 编排或多轮会话。`clarify` 表示当前请求需要澄清，不是持久化会话。Redis 的结果缓存与限流属于基础能力，不扩展成独立缓存平台。
 
-旧 `RAG_*` / `SESSION_*` / `AGENT_MODE` / `ENVIRONMENT` 全部废弃，留着也不会被读取。
+- **精排**：保留可选 HTTP 适配器及失败降级。尚无真实服务消融结果，不作为效果亮点；存储先按 top_k 截断，配置 `rerank_candidates=30` 不意味着会拿到 30 个父块。需要先修正候选池契约，再比较 nDCG、可答率、误答率和新增 p95。
+- **HNSW 图隔离**：当前按模型/维度分表，同模型租户与索引版本共享图。RLS 保证行可见性，不保证物理图隔离；已有 ef_search/iterative_scan 补偿后过滤。只有高过滤选择性、租户倾斜与规模基准证明必要时，再比较租户分区或独立图，并报告索引体积、建索引时间与运维成本。
 
-| 旧 | 新 |
-|---|---|
-| `RAG_EMBEDDING_PROVIDER` / `RAG_EMBEDDING_MODEL` | `YOUJU_MODEL_BACKEND` / `YOUJU_EMBEDDING_MODEL` |
-| `RAG_EMBEDDING_BASE_URL` | `YOUJU_OLLAMA_BASE_URL`（调试）或 `YOUJU_OPENAI_BASE_URL`（生产） |
-| `RAG_EMBEDDING_DIMENSIONS` | `YOUJU_EMBEDDING_DIMENSIONS=0`（运行时自动探测，按模型分表，无需迁移） |
-| `RAG_DATA_DIR` | `DATABASE_URL`（元数据、向量、原始文件全部同库） |
-| `RAG_RETRIEVE_TOP_K` / `RAG_RRF_K` | `YOUJU_RETRIEVE_TOP_K` / `YOUJU_RETRIEVE_CANDIDATES` / `YOUJU_RRF_K` |
-| （无，1.x 硬编码） | `YOUJU_RRF_WEIGHT_DENSE` / `YOUJU_RRF_WEIGHT_LEXICAL` / `YOUJU_BM25_K1` / `YOUJU_BM25_B` |
-| （无） | `YOUJU_QUERY_REWRITE` / `YOUJU_QUERY_REWRITE_MAX_QUERIES` / `YOUJU_RERANK_CANDIDATES` / `YOUJU_HNSW_EF_SEARCH` |
-| `RAG_EVIDENCE_MIN_SCORE` / `MIN_MARGIN` | `YOUJU_EVIDENCE_MIN_SCORE` / `YOUJU_EVIDENCE_MIN_MARGIN` |
-| `AUTH_API_KEY` | `YOUJU_BOOTSTRAP_API_KEY`（启动时建初始租户与 Key） |
-| `RAG_CHUNK_*` | `YOUJU_PARENT_TARGET_CHARS` / `YOUJU_CHILD_TARGET_CHARS` / `YOUJU_CHUNK_OVERLAP_CHARS` |
-
-### 数据迁移
-
-旧 SQLite 库（原 `data/rag/evidence_reflective_rag.sqlite3`）**不能直接迁移**：schema、向量维度、租户维度、索引模型都不同，且旧库向量是 JSON 文本 / float32 BLOB。正确做法是把**原始文档**重新导入：
-
-```bash
-# 阶段 0-5 用本机原生服务起 PG/Redis 并迁移（容器化是阶段 6 的最终验证）
-alembic upgrade head
-uvicorn youju.api.app:app --reload
-curl -X POST .../v1/knowledge-bases/<kb_id>/documents -F 'file=@report.pdf'
-```
-
-若旧文档只剩 `objects/<sha256>` 内容寻址文件，按扩展名重命名后导入即可；文件名会写进 `documents.filename`，引用回查不受影响。旧 `data/` 目录已在本轮清理，需要原始语料请从备份取。
-
-### 不兼容清单（联调时最容易踩）
-
-1. 没有 MCP 子进程，也没有 `react-agent` CLI；只有 `uvicorn youju.api.app:app`。
-2. 没有 `/invoke` / `/stream` / `/ui`；统一 `/v1/*`，文档在 `/docs`。
-3. 所有请求必须带 `X-API-Key`（或 `Authorization: Bearer`）。
-4. 答案不再保证是「原文整句」：主路径是受约束生成，但每行仍必须带引用且过五阶段校验（含「问计算必须给计算」「问是否必须给判定」）。
-5. 生产模式启动会拒绝 `YOUJU_MODEL_BACKEND=ollama`、空的初始凭据、本机数据库地址与通配 CORS；不再有 S3 密钥需要配置。
-6. 旧版 `chunks` 是固定 `vector(1024)`；2.0 按模型 + 实际维度运行时分表，`YOUJU_EMBEDDING_DIMENSIONS=0` 表示自动探测。
-7. 没有 MinIO / S3：`YOUJU_S3_*` 全部废弃，原件存 PG，单文件上限即 `YOUJU_MAX_UPLOAD_BYTES`；`docker compose` 只在最终验证阶段使用。
-8. 导入是**同步增量**（无后台队列 / 任务状态端点），响应含 `mode`；同模型只更新该文档，换模型才全量重建。
-
-## 8. 与 LocalLife 的项目边界
-
-另一个项目 **LocalLife**（FastAPI + LangGraph 本地生活平台）覆盖用户与签到、商铺与 LBS、探店笔记与社交、优惠券秒杀与异步订单，后续接三 Agent 协作、来源引用、多轮会话与状态恢复。两个项目共用 FastAPI / Pydantic / SQLAlchemy / Alembic / Redis 这类通用工程件，但**业务域与智能层定位必须分离**。以下为硬性分工，扩展前先查此表。
-
-| 维度 | 有据（本项目） | LocalLife |
-|---|---|---|
-| 业务域 | 知识库文档、租户、问答运行记录 | 用户/签到、商铺/LBS、笔记/社交、优惠券/秒杀/订单 |
-| 智能层 | 单跳 RAG：dense+BM25 两路召回 + 父子块 + 加权 RRF + 可选精排 + 证据门控 + 引用校验 | LangGraph 三 Agent：商铺发现 / 口碑证据 / 优惠决策 |
-| 「可追溯」含义 | **校验级**：引用是否支撑结论、属性↔数值绑定（含单位）、派生数值重算（含方向）、请求完成度；不合格即拒答 | **展示级**：推荐理由与来源链接，区分资料/评价/推断，缺失与冲突提示 |
-| 会话 | 无状态接入层，一次问答一个 run；`clarify` 是拒答原因，不是多轮对话 | 会话条件、执行进度、中断恢复、多轮「更便宜一点」调整 |
-| 数据底座 | PostgreSQL + pgvector + 动态分表 + FORCE RLS | MySQL 业务库 + Redis GEO/Bitmap/ZSet/Stream |
-| 异步 | 同步增量摄取，无后台 Worker | 独立订单 Worker、消息重试与失败补偿 |
-| 评测 | Recall@K / nDCG / citation-support / 幻觉率 / 拒答精确率门禁 | 推荐效果、响应耗时、调用成本 |
-
-### 本项目不扩展（避免重复）
-
-用户体系与登录/个人中心/签到、社交关系与动态流、图片媒体服务、地理位置检索、商铺与优惠券/秒杀/订单/支付、LangGraph 或多 Agent 编排、工具调用循环、多轮会话与状态机、中断恢复、热点缓存/空值缓存/缓存重建工程、消息重试与失败补偿、推荐效果与调用成本评估。
-
-### 通用件不算重复，但不得升格为业务能力
-
-FastAPI / Pydantic / SQLAlchemy / Alembic、Redis 的简单结果缓存与限流、OTel / Prometheus、pytest 分层与评测门禁属于工程底座，可继续维护；但不要把它们扩展成「会话中心 / 缓存可靠性平台 / 异步任务平台」——那是 LocalLife 明确列出的工程设计目标。
-
-### 唯一真正重叠处及处理
-
-两边都提「证据引用」。本项目坚持**答案生成后强制校验并拦截**（`verify_claims`），LocalLife 的重点是**来源展示与多轮澄清**。因此本项目不引入 LangGraph、不保存会话状态、不把引用降级为「附一个链接」；若将来需要多轮编排，应作为 LocalLife 的能力，本项目最多对外提供可被编排调用的「单次问答 + 校验」契约。
-
-
-### 简历项目取舍：精排与 HNSW 图隔离
-
-- **精排：可作为可选适配能力，暂不作为效果亮点。** 已有 HTTP 端口、失败降级和排序单测，但没有真实精排服务的消融结果。当前存储返回阶段先按 top_k 截断，默认最多 8 个父块进入精排，即使 rerank_candidates=30 也不能扩大到 30；后续若做，应先修正候选池契约、核对 TEI score 是否已归一，再用固定业务题集比较 nDCG、可答率、误答率和新增 p95。收益不足则保持关闭，不为简历额外部署模型。
-- **HNSW 图隔离：作为规模设计与取舍说明，暂不写成已实现能力。** 当前仅按模型/维度分表，同模型不同租户和索引版本共享图；RLS 保证行可见性，不等于 ANN 图物理隔离。已有 ef_search 与 iterative_scan 后过滤补偿。只有大租户倾斜/高过滤选择性基准证实 Recall@K 或 p95 不达标时，再比较租户分区、大租户独立表/图与共享图；要同时报告索引体积、建索引时间和运维成本。不能将“有 RLS”表述为“租户独立 HNSW 图”。
-- 本轮简历优先强调：事务发布与历史回查、缓存失效及独立 run、容器 CI 闭环、真实模型冷/热负载测量。未新增精排服务或图分区。
+面试叙事与可采用的简历表述集中在 [演示与面试手册](docs/demo.md)，不将上述扩展方案写成已落地成果。

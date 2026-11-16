@@ -26,14 +26,22 @@ dist/
 data/
 .integration/
 dump.rdb
-# 评测产物默认不入库；固定版本、已脱敏的样例与验证记录除外。
+# 临时报告默认忽略；仅允许固定演示、评测及最终验证证据。
 reports/*
 !reports/samples/
-!reports/samples/*.md
-!reports/samples/*.json
+reports/samples/*
+!reports/samples/demo-2026-11-16.json
+!reports/samples/eval-2026-11-15-qwen3-4b.md
+!reports/samples/eval-2026-11-15-qwen3-4b.json
 !reports/verification/
-!reports/verification/*.md
-!reports/verification/*.json
+reports/verification/*
+!reports/verification/closeout-checks-2026-11-16.md
+!reports/verification/closeout-container-2026-11-16.md
+!reports/verification/closeout-eval-2026-11-16.json
+!reports/verification/closeout-degraded-2026-11-16.json
+!reports/verification/closeout-manifest-2026-11-16.json
+!reports/verification/load-2026-11-16.md
+!reports/verification/load-2026-11-16.json
 
 # ---- IDE 与系统文件 ----
 .idea/

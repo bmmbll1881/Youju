@@ -2,13 +2,23 @@
 
 ## 版本与证据约定
 
-固定标签：`demo-2026-11-16`。标签指向包含最终证据的提交；`demo-2026-11-16.json` 的 `source_commit` 指向已提交的实现版本。后续证据提交只加入报告，不改变运行时代码。不依赖 `main` 的后续变化复现。
+固定标签：`demo-2026-11-16`。标签指向包含最终证据的提交；`demo-2026-11-16.json` 的 `source_commit` 指向已提交的实现版本。后续证据提交只加入报告，不改变运行时代码。不依赖默认分支后续变化复现。当前默认分支已归整文档与证据目录；旧标签保留原始目录快照。
 
-收尾前基线：`98d678a`。原有真实模型效果样例为 `reports/samples/eval-2026-11-15-qwen3-4b.{json,md}`；原有真实负载逐请求数据为 `reports/verification/load-2026-11-16.json`，部署和硬件条件见同目录 `2026-11-16.md`。它们是历史实测，本次不冒充重新测量。
+收尾前基线：`98d678a`。原有真实模型效果样例为 `reports/samples/eval-2026-11-15-qwen3-4b.{json,md}`；原有真实负载逐请求数据为 `reports/verification/load-2026-11-16.json`，部署和硬件条件见 `reports/verification/load-2026-11-16.md`。它们是历史实测，本次不冒充重新测量。
 
-本轮最终实测：实现提交 `fb94e124603524db18327b1b6f43b5ec1e557412`；本机 Python 3.13.14，212 passed / 1 skipped / 1 deselected，覆盖率 93.53%；Ruff、格式、mypy、锁文件通过；正门禁通过、劣化门禁按预期退出 1。独立新卷容器项目完成新镜像构建、0004 迁移、production HTTP 验收与重启持久化回查，完整命令及输出见 `closeout-container-2026-11-16.md`。镜像 `youju:demo-2026-11-16` 的 ID 为 `sha256:697e66ac13b2bc79a38eb6b76d8b445ea68fe54239a633052692223e3f84a968`，构建标签记录实现提交。
+本轮最终实测：实现提交 `fb94e124603524db18327b1b6f43b5ec1e557412`；本机 Python 3.13.14，212 passed / 1 skipped / 1 deselected，覆盖率 93.53%；Ruff、格式、mypy、锁文件通过；正门禁通过、劣化门禁按预期退出 1。独立新卷容器项目完成新镜像构建、0004 迁移、production HTTP 验收与重启持久化回查，完整命令及输出见 `reports/verification/closeout-container-2026-11-16.md`。镜像 `youju:demo-2026-11-16` 的 ID 为 `sha256:697e66ac13b2bc79a38eb6b76d8b445ea68fe54239a633052692223e3f84a968`，构建标签记录实现提交。
 
-本轮证据：`closeout-red-2026-11-16.md` 保存修复前两条回归失败；`closeout-checks-2026-11-16.md` 保存最终检查命令、输出和退出码；`closeout-eval-2026-11-16.json` 与 `closeout-degraded-2026-11-16.json` 保存正反门禁；三幕演示完整响应保存在 `reports/samples/demo-2026-11-16.json`。
+本轮证据：`reports/verification/closeout-checks-2026-11-16.md` 保存最终检查命令、输出和退出码；`reports/verification/closeout-eval-2026-11-16.json` 与 `reports/verification/closeout-degraded-2026-11-16.json` 保存正反门禁；三幕演示完整响应保存在 `reports/samples/demo-2026-11-16.json`。
+
+## 文档与证据导航
+
+- `README.md`：产品、架构、部署、接口、测试与边界。
+- `docs/demo.md`：演示步骤、面试叙事与简历表述。
+- `reports/samples/`：一次固定演示及真实模型逐题评测样例。
+- `reports/verification/`：最终回归/容器输出、正反门禁及真实负载条件和逐请求数据。
+- `reports/verification/closeout-manifest-2026-11-16.json`：必要证据的可移植内容哈希；移除文件不会继续列在清单中。
+
+旧测试汇总及修复前失败堆栈不保留在当前目录；需要审计时可从 `demo-2026-11-16` 标签取回。后续临时评测输出默认忽略，只有明确列入 `.gitignore` 白名单的固定证据可提交。
 
 ## 在 PowerShell 复现
 
@@ -35,12 +45,11 @@ uv run python -m scripts.demo_release --out reports/local-demo.json
 2. **错误拦截**：另一库含 100/90 两期收入，要求增长多少，故意让模型只交两条原文事实。展示 `intercepted.failure_type=incomplete_answer`、`answer=null`，证据仍保留。解释“每句有出处”还不足以证明“回答了问题”。派生正确差值/百分比的放行由 `test_incomplete_answer.py` 验证。
 3. **更新失败旧版继续服务**：同名更新 777 万元，在嵌入阶段注入错误。展示 UpstreamError、内容指纹未变、旧 ready 文档仍在，再用未预热的新问句查得 100 万元，且 `usage.cache` 不是 hit，证明不是缓存掩盖了索引损坏。
 
-## 有边界的收尾
+## 实现中的关键处理
 
 - 修复相同原件重传时，保存阶段把 ready 提前改成 pending、失败后又转为 failed 的缺陷。新原件仍先 pending，原件内容寻址去重不变。
 - 修复换模型全量重建在处理已有文档时，失败未标记本次上传、ModelError 未转换为 UpstreamError 的路径；复用 `_prepare` 删除重复解析/切块/嵌入逻辑。空文档不再在重建时静默忽略，准备失败就中止发布。
-- 删除历史原件测试的一条重复断言，修正 pending/failed、worker、四阶段、初始化脚本名、CI 安装命令、RRF 默认状态与“唯一文档”等过期描述。
-- Ruff 检查未发现未使用导入/未定义变量；未借收尾全局重排模块。README 明确承认 pipeline 尚复用适配器类型及切块函数，避免把设计方向说成已强制实现。
+- pipeline 仍复用适配器模型容器、异常与切块函数；不要宣称领域层已完全实现依赖反转。
 
 ## 四条面试主线
 

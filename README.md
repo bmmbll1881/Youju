@@ -466,7 +466,9 @@ curl -s http://localhost:8000/health/ready
 | 单元 | `tests/unit/` | 143 | 无外部依赖：门控五条路径（含「不重排」与「精排优先」）、五阶段校验（含单位/关系词绑定、请求完成度、问题形态）、派生 delta/percentage 重算与方向判定、**是非题三种答复（判定 / 明说没规定 / 拒答）、未明确规定护栏、关键词主题地板**、失败归因、受约束生成与 `ModelAbstained`、抽取式降级、解析与版面 bbox、**分词口径 / 加权 RRF / 改写收敛 / 精排重排与三条降级分支**、模型 HTTP 契约与重试、**依赖边界（运行时不许出现 ragas/langchain/langgraph）**、生产 fail-fast、门禁判定 |
 | 适配器契约 | `tests/adapters/` | 31 | 真实 PG+pgvector / Redis：FORCE RLS（含 `document_blobs`、`chunk_postings`）、原件去重与 bytea 往返、按模型分表与 `vector(N)`、维度不匹配、增量索引、**BM25 中文命中与 IDF、父子层级与父块返回、多查询融合、排序可复现、块 id 内容推导、`ef_search`/`iterative_scan` 生效、同维不同模型拒绝、运行时角色非 superuser 且无 BYPASSRLS**、缓存限流 |
 | API 契约 | `tests/api/` | 8 | TestClient + 真实依赖：200/201/401/404/413/429、OpenAPI、探针、原件下载响应头与越权 404、`X-Trace-Id` 与 run 回放 |
-| E2E 回归 | `tests/e2e/` | 28 | 8 个可溯源验收用例 + **缓存契约 4 例（证据随响应返回 / run 归属本次请求 / 文档更新后失效 / 配置指纹覆盖 chat 与阈值）** + **文档生命周期 4 例（准备失败不留空窗、旧版本可回取、同名并发只留一份 ready）** + **派生完成度 4 例（只交原文判未完成 / 方向反判未完成 / 正确差值通过 / 百分比必须带 %）** + **是非题 4 例（只陈述相关事实判未完成 / 同义改写判定放行 / 文档沉默时允许说没规定 / 文档有规定时禁说没规定）** + 真实 Ollama `live` 冒烟 + 80 题 / 4 库 golden set |
+| E2E 回归 | `tests/e2e/` | 29 | 8 个可溯源验收用例 + **缓存契约 4 例（证据随响应返回 / run 归属本次请求 / 文档更新后失效 / 配置指纹覆盖 chat 与阈值）** + **文档生命周期 4 例（准备失败不留空窗、旧版本可回取、同名并发只留一份 ready）** + **派生完成度 4 例（只交原文判未完成 / 方向反判未完成 / 正确差值通过 / 百分比必须带 %）** + **是非题 4 例（只陈述相关事实判未完成 / 同义改写判定放行 / 文档沉默时允许说没规定 / 文档有规定时禁说没规定）** + 真实 Ollama `live` 冒烟 + 80 题 / 4 库 golden set |
+
+| 可选负载 | `tests/performance/` | 1 | 外部真实 HTTP 部署；未指定地址时跳过，复用 `tests/eval/load.py` |
 
 **共 212 用例：常规 210 条、可选 performance 1 条、live 1 条**。本次 `-m "not live"` 得到 **210 passed / 1 skipped / 1 deselected，覆盖率 93.47%**（CI 门槛 85%）；最新验证记录见 `reports/verification/2026-11-16.md`，11 月 15 日记录保留为历史基线。模型用确定性 fake 端口（`tests/support.py`），数据库与缓存用真实实例、不做内存替身；常规套件可复现、无需 Ollama、约 30 秒（含 80 题 golden set 两次全链路），CI 用 `-m "not live"` 排除真实模型用例。
 

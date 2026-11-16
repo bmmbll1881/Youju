@@ -470,7 +470,8 @@ class PostgresStore:
     ) -> dict[str, Any]:
         """只落原件与**待发布**的文档行，不删任何旧数据。
 
-        更新流程刻意拆成两步：``save_document``（写 pending）→ 解析/嵌入 → ``publish``
+        已 ready 的相同原件重传保留 ready，准备失败也不能使旧文档退出服务。
+        更新流程刻意拆成两步：``save_document``（新原件写 pending）→ 解析/嵌入 → ``publish``
         （一个事务里让旧版本让位、写新块、推进内容代数）。旧实现把「删旧」放在这里，
         结果是：新文件解析失败或模型超时，旧索引已经没了、新内容没就绪、内容代数还没动
         （缓存继续命中旧答案），历史证据里的 document_id 也回取不到原件。四件事一起发生。
@@ -504,7 +505,8 @@ class PostgresStore:
                         "VALUES (:tid, :kb, :name, :sha, :pages, 'pending') "
                         "ON CONFLICT (tenant_id, kb_id, content_sha256) DO UPDATE "
                         "SET filename = EXCLUDED.filename, page_count = EXCLUDED.page_count, "
-                        "    status = 'pending' "
+                        "    status = CASE WHEN documents.status = 'ready' THEN 'ready' "
+                        "                  ELSE 'pending' END "
                         "RETURNING id"
                     ),
                     params,

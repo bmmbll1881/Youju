@@ -4,7 +4,7 @@
 >
 > 边界：本项目只做「知识库问答的可证明性」。本地生活业务、多 Agent 编排、会话状态与交易闭环属于另一个项目 LocalLife，分工见 §8。
 
-**本文件是仓库唯一文档**：产品说明、架构设计、部署联调、测试门禁、迁移说明与项目边界全部收在这里，没有 `docs/` 目录，也没有第二份需要同步的文档。
+**本文件是主说明文档**：产品、架构、部署与边界以这里为准；`reports/` 保存带日期的验证证据与评测样例。固定演示版本、复现步骤与面试叙事见 [演示收尾手册](reports/verification/demo-release-guide.md)，历史报告不代表每次提交都重新完成全部实测。
 
 | § | 内容 |
 |---|---|
@@ -29,7 +29,7 @@
 - 无租户维度 → `tenant_id` 全表 + PostgreSQL RLS，数据库层强制隔离。
 - 引用只到 chunk 预览 → 页码 / 字符区间 / 标题路径 / bbox 随块入库，`[S1]` 可回查到原件位置。
 - 纯抽取式生成 → 受约束结构化生成（`response_format=json_object`），生成后仍过同一套校验；失败降级抽取式。
-- 旧测试删除后，按四层重建为 **212 用例（210 passed、1 条 performance skipped、1 条 live deselected）/ 93.47% 覆盖**，外加 Ragas 交叉验证与依赖边界测试（§6）。
+- 旧测试删除后按四层重建；本轮收尾为 **214 用例（212 passed、1 条 performance skipped、1 条 live deselected）/ 93.53% 覆盖**，外加 Ragas 交叉验证与依赖边界测试（§6）。
 
 ### 保留下来的核心（唯一特色）
 
@@ -50,15 +50,15 @@
 
 ```text
 api/          FastAPI：OpenAPI 契约、鉴权、trace 中间件、探针
-   ↓ 只依赖 domain + ports
-domain/       可溯源核心 + 两条管线；不 import 任何适配器
-   ↓ 只依赖 ports（Protocol）
+   ↓ domain + ports；应用装配使用 adapters
+domain/       可溯源核心 + 两条管线
+   ↓ 核心校验依赖 ports；pipeline 尚复用 adapters 的模型容器、异常与切块函数
 ports.py      领域 DTO 与端口定义：唯一「契约层」
    ↑ 实现
 adapters/     PostgreSQL / Redis / Ollama / OpenAI-compatible / Docling
 ```
 
-规则由代码评审守住：`domain` 出现 `from youju.adapters...` 即为架构违规。换数据库、换模型厂商、换原件存储实现、换解析器，只改 `adapters/`。
+依赖倒置是设计方向，当前不是完全纯净的领域层：`pipeline.py` 仍导入 `adapters.models` 与 `adapters.parsers`，`retrieval.py` 使用可观测组件。`traceability.py` 的校验规则与数据库、模型厂商解耦；不要把运行时依赖边界测试描述为已强制禁止所有领域层适配器导入。本轮不为分层外观搬迁模块。
 
 一句话架构：
 
@@ -118,7 +118,7 @@ FastAPI(OpenAPI) → 领域管线 → 端口(Protocol) → 适配器
 - 所有业务表带 `tenant_id`；`knowledge_bases / documents / document_blobs / index_versions / chunks / runs / audit_log` 启用 **RLS**，策略为 `tenant_id = current_setting('app.tenant_id', true)::uuid`。
 - 每个事务通过 `SELECT set_config('app.tenant_id', :tid, true)` 注入租户上下文（`PostgresStore.tenant_session`）。忘了加 WHERE 也读不到别人的数据。
 - **应用角色不能是 superuser**：superuser 会绕过 RLS（即使 `FORCE`），`FORCE` 只约束 owner。所以角色拆成两个：`youju`（owner，只跑迁移）与 `youju_app`（非 superuser、`NOBYPASSRLS`，应用读写）。`youju_app` 需要 `CREATE ON SCHEMA public` 是因为运行时要建 `chunks_<hash>` 动态分表，另外需要 `REFERENCES` 让分表外键能引用迁移建的表。
-- **部署姿势是配置的一部分，不只是文档**：`docker-compose.yml` 的 `app` 用 `youju_app`，迁移单独一个 `migrate` 服务（`profiles: ["tools"]`，用 owner），`docker/postgres-init.sql` 首次初始化时创建受限角色与默认授权。`tests/adapters/test_postgres_store.py` 有断言守住这条：当前角色必须是 `youju_app`、`rolsuper=false`、`rolbypassrls=false`、未设租户上下文时 `COUNT(*) = 0`。
+- **部署姿势是配置的一部分，不只是文档**：`docker-compose.yml` 的 `app` 用 `youju_app`，迁移单独一个 `migrate` 服务（`profiles: ["tools"]`，用 owner），`docker/postgres-init.sh` 首次初始化时创建受限角色与默认授权。`tests/adapters/test_postgres_store.py` 有断言守住这条：当前角色必须是 `youju_app`、`rolsuper=false`、`rolbypassrls=false`、未设租户上下文时 `COUNT(*) = 0`。
 - **密码只有一个来源**：`docker-compose.yml` 里 `postgres` 的 `POSTGRES_PASSWORD`、受限角色的 `YOUJU_APP_PASSWORD`、`app` 与 `migrate` 的 DSN 全部取 `${YOUJU_DB_PASSWORD}`。初始化脚本 `docker/postgres-init.sh` 用环境变量建角色（幂等），不再硬编码密码——否则改了环境变量，全新部署会认证失败。
 - **已有数据卷要手动跑一次角色升级**（`docker-entrypoint-initdb.d` 只在数据目录为空时执行）：
 
@@ -295,7 +295,7 @@ FastAPI(OpenAPI) → 领域管线 → 端口(Protocol) → 适配器
 - **更新是「先准备、后发布」**：解析与嵌入都在数据库写之前完成，失败就回滚到「旧版本继续服务」。旧实现把「删旧文档/旧块/旧倒排」放在解析之前——一旦新文件解析失败或模型超时，会同时出现四个问题：旧索引已删、新内容未就绪、内容代数没动（缓存继续命中旧答案）、历史证据里的 `document_id` 回取不到原件。现在失败只会把这次上传标成 `failed`，HTTP 返回 **503**（不是 400，也不是静默成功），响应里明确写「旧版本仍在服务」。
 - **文档状态机**：`pending`（准备中）→ `ready`（参与检索与重建）→ `superseded`（被同名新版本替换）/ `failed`（准备失败）。`superseded` **只降级不删行**，原件 blob 也保留——已经出过的答案必须还能按 `document_id` 翻回原文，否则「可溯源」会随时间失效。
 - **同名并发更新**用事务级 advisory lock（租户 + 知识库 + 文件名）串行化：第二个请求等第一个提交后再让位，最终只有一份 `ready`、没有重复块。`list_documents` 只取 `ready`，`pending` / `superseded` 不会被重建带进新索引。
-- **没有后台任务队列**：单文档嵌入约 1–3 秒，同步返回即可保证「上传完就能查」；没有批量导入 / 削峰 / 重试需求时不引入 arq / worker / 任务状态端点。批量场景再评估。
+- **没有后台任务队列**：摄取耗时随文档与模型变化，当前采用同步返回；成功发布后才承诺新版本可查；没有批量导入 / 削峰 / 重试需求时不引入 arq / worker / 任务状态端点。批量场景再评估。
 
 ### 3.4 可观测
 
@@ -352,7 +352,7 @@ src/youju/
 └── api/                  # app / routes / deps / schemas
 alembic/versions/         # 唯一 schema 源（含 RLS 与 HNSW 索引）
 tests/                    # 四层测试 + 评测基线（§6）
-README.md                 # 本文件：唯一文档
+README.md                 # 主说明；reports/ 保存历史证据与演示手册
 ```
 
 ## 5. 部署与联调
@@ -470,7 +470,7 @@ curl -s http://localhost:8000/health/ready
 
 | 可选负载 | `tests/performance/` | 1 | 外部真实 HTTP 部署；未指定地址时跳过，复用 `tests/eval/load.py` |
 
-**共 212 用例：常规 210 条、可选 performance 1 条、live 1 条**。本次 `-m "not live"` 得到 **210 passed / 1 skipped / 1 deselected，覆盖率 93.47%**（CI 门槛 85%）；最新验证记录见 `reports/verification/2026-11-16.md`，11 月 15 日记录保留为历史基线。模型用确定性 fake 端口（`tests/support.py`），数据库与缓存用真实实例、不做内存替身；常规套件可复现、无需 Ollama、约 30 秒（含 80 题 golden set 两次全链路），CI 用 `-m "not live"` 排除真实模型用例。
+**2026-11-16 收尾前基线共 212 用例：常规 210 条、可选 performance 1 条、live 1 条**。该次 `-m "not live"` 得到 **210 passed / 1 skipped / 1 deselected，覆盖率 93.47%**（CI 门槛 85%）；最新验证记录见 `reports/verification/2026-11-16.md`，11 月 15 日记录保留为历史基线。模型用确定性 fake 端口（`tests/support.py`），数据库与缓存用真实实例、不做内存替身；常规套件可复现、无需 Ollama、约 30 秒（含 80 题 golden set 两次全链路），CI 用 `-m "not live"` 排除真实模型用例。
 
 `tests/e2e/golden.py` 生成 **80 题 / 4 知识库 / 8 文档**（每题数值全局唯一）。`tests/eval/baseline.json`（version 2）锁定 7 个指标（容差 0.005）：
 
@@ -571,9 +571,9 @@ uv tool run --from pylint pylint --disable=all --enable=duplicate-code src/youju
 | 确定性比较 / 两跳 / 区间执行器 | ❌ 删除 | 交给受约束生成 + `derived_spec` 重算统一表达 |
 | SQLite 9 表 / JSON 向量 / 内存 BM25 / `.npz` IVF | ❌ 删除 | PG + pgvector HNSW + 落库的 BM25 倒排（写读同源分词） |
 | MCP stdio 双进程 / 单 worker | ❌ 删除 | 无状态 HTTP 服务，可多副本 |
-| 自研 query_rewrite / RRF 权重 / 反思循环 | ⚠️ 部分回归 | 反思循环、多跳全部删除；RRF 权重与 query rewrite 以**可关闭开关**回归（默认关闭），是否打开由 `make eval-rewrite` 的数据决定，不靠拍脑袋 |
+| 自研 query_rewrite / RRF 权重 / 反思循环 | ⚠️ 部分回归 | 反思循环、多跳全部删除；RRF 加权融合默认启用；query rewrite 以**可关闭开关**回归（默认关闭），是否打开由 `make eval-rewrite` 的数据决定，不靠拍脑袋 |
 | 单页 UI / CLI / demo 语料 / 48 条用例 | ❌ 删除 | OpenAPI `/docs` 即接口面 |
-| 全部测试 / 评测门禁 | ❌ 删除后重建 | 四层常规 210 用例 + 2 条可选服务测试 + 80 题评测基线（§6）；减负工具按需运行，不进运行时依赖 |
+| 全部测试 / 评测门禁 | ❌ 删除后重建 | 历史基线为四层常规 210 用例 + performance/live 各 1 条（本轮新增回归见演示收尾手册） + 80 题评测基线（§6）；减负工具按需运行，不进运行时依赖 |
 | 零依赖约束 | ❌ 作废 | 全面使用成熟组件 |
 | 本地 `objects/<sha256>` 原件 / 计划中的 MinIO | ❌ 改为 PG `document_blobs` | 原件与元数据同事务、RLS 隔离，可回取 |
 

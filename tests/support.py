@@ -4,7 +4,7 @@
 --------
 * **不依赖真实模型服务**：fake 端口只实现 ``EmbeddingProvider`` / ``ChatProvider``
   Protocol，向量由文本 bigram 哈希生成，问题与证据共享词元时相似度高，链路上仍是
-  真实的 PG+pgvector 混合检索、RLS、门控与四阶段校验。
+  真实的 PG+pgvector 混合检索、RLS、门控与五阶段校验。
 * **真实外部依赖**：PG / Redis 用本机或 CI services 的实例，适配器契约不做内存替身。
 * **跨事件循环隔离**：``TestClient`` 在独立 loop 里运行，lifespan 内重新装配依赖，
   避免 asyncpg 连接池跨 loop 复用（联调探针验证过的坑）。

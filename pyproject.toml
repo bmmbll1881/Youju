@@ -32,7 +32,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# 测试栈作为可选依赖：正式测试已重建，CI 用 uv sync --frozen --all-extras 安装。
+# 测试栈作为可选依赖：正式测试已重建，CI 用 uv sync --frozen --extra test 安装。
 test = [
     "pytest>=8,<9",
     "pytest-asyncio>=0.24,<1",

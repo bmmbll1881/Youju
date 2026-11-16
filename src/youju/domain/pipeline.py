@@ -106,11 +106,11 @@ class Dependencies:
 
 
 class IngestionPipeline:
-    """摄取拆成两段：``save_document``（快速落原件）与 ``index_document``（可后台执行）。
+    """摄取拆成两段：``save_document``（快速落原件）与 ``index_document``（同步准备并发布）。
 
     索引策略是**增量优先**：激活索引的嵌入模型与实际维度都一致时，只 upsert 这一份文档的块，
     其他文档原样保留；首次导入、换模型或维度变化时才做版本化全量重建（自动落到新分表）。
-    ``ingest`` 是两者串联的同步入口，供 worker、批处理与测试使用。
+    ``ingest`` 是两者串联的同步入口，供 API、批处理与测试使用。
     """
 
     def __init__(self, deps: Dependencies) -> None:
@@ -162,7 +162,7 @@ class IngestionPipeline:
 
         顺序是刻意的：**先解析、先嵌入，全部成功后才在数据库里让旧版本让位**。
         解析失败 / 模型超时 → 旧索引原样服务、内容代数不动（缓存也继续有效），
-        本次文档留在 ``pending``，不会出现「旧的删了、新的没进来、历史证据回取不到原件」。
+        本次待发布文档标为 ``failed``，不会出现「旧的删了、新的没进来、历史证据回取不到原件」。
         """
         tracer = get_tracer()
         with tracer.start_as_current_span("index_document") as span:
@@ -206,25 +206,22 @@ class IngestionPipeline:
                     if str(document["filename"]) != filename
                 ]
                 pairs: list[tuple[ChunkDraft, list[float]]] = []
-                for document in reusable:
-                    raw = await self.deps.store.get_document_bytes(
-                        tenant, str(document["content_sha256"])
-                    )
-                    parsed = await self.deps.parser.parse(raw, str(document["filename"]))
-                    drafts = chunk_blocks(
-                        parsed,
-                        document_id=str(document["id"]),
-                        filename=str(document["filename"]),
-                        target_chars=self.deps.settings.child_target_chars,
-                        overlap_chars=self.deps.settings.chunk_overlap_chars,
-                        parent_chars=self.deps.settings.parent_target_chars,
-                    )
-                    if not drafts:
-                        continue
-                    vectors, other_dim = await self._embed_drafts(drafts)
-                    if other_dim != actual_dim:
-                        raise ValueError("全量重建时嵌入维度不一致")
-                    pairs.extend(zip(drafts, vectors, strict=True))
+                try:
+                    for document in reusable:
+                        raw = await self.deps.store.get_document_bytes(
+                            tenant, str(document["content_sha256"])
+                        )
+                        drafts, vectors, other_dim = await self._prepare(
+                            str(document["id"]), str(document["filename"]), raw
+                        )
+                        if other_dim != actual_dim:
+                            raise ValueError("全量重建时嵌入维度不一致")
+                        pairs.extend(zip(drafts, vectors, strict=True))
+                except Exception as error:
+                    await self.deps.store.fail_document(tenant, document_id)
+                    if isinstance(error, (ModelError, OSError)):
+                        raise UpstreamError(f"解析或嵌入失败，旧版本仍在服务：{error}") from error
+                    raise
                 pairs.extend(zip(current_drafts, current_vectors, strict=True))
                 index_id = await self.deps.store.create_index_version(
                     tenant, kb_id, model_tag, actual_dim
@@ -266,7 +263,7 @@ class IngestionPipeline:
     async def ingest(
         self, tenant: TenantContext, kb_id: str, filename: str, content: bytes
     ) -> dict[str, Any]:
-        """同步便捷入口：保存原件 + 立即索引（worker / 批处理 / 测试使用）。"""
+        """同步便捷入口：保存原件 + 立即索引（API / 批处理 / 测试使用）。"""
         saved = await self.save_document(tenant, kb_id, filename, content)
         result = await self.index_document(
             tenant,

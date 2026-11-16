@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from sqlalchemy import text
 
 from tests.support import FakeEmbedding, ScriptedChat, make_dependencies, make_settings
 from youju.adapters.models import ModelError
@@ -77,9 +78,6 @@ async def test_update_keeps_old_document_row_for_historical_evidence(store, cach
     assert old is not None, "旧文档行被删了，历史证据就无法回取"
     assert str(old["content_sha256"]) == old_sha
     assert await store.get_document_bytes(tenant.context, old_sha) == V1.encode()
-    assert await store.get_document_bytes(tenant.context, str(first["content_sha256"])) == (
-        V1.encode()
-    )
 
     ready = await store.list_documents(tenant.context, kb_id)
     assert len(ready) == 1, "同一文件名只能有一份 ready"
@@ -109,3 +107,62 @@ async def test_model_failure_surfaces_as_upstream_error_not_bad_request():
     """UpstreamError 与 ValueError 是两种语义：前者 503，后者 400。"""
     assert not issubclass(UpstreamError, ValueError)
     assert issubclass(ModelError, RuntimeError)
+
+
+async def test_identical_reupload_failure_preserves_ready_document(store, cache, tenant, kb_id):
+    settings, deps = _deps(store, cache)
+    try:
+        first = await IngestionPipeline(deps).ingest(tenant.context, kb_id, "a.md", V1.encode())
+        token = await store.cache_token(tenant.context, kb_id)
+        broken = make_dependencies(
+            settings, store=store, cache=cache, embedding=FakeEmbedding(16, fail=True)
+        )
+        try:
+            with pytest.raises(UpstreamError):
+                await IngestionPipeline(broken).ingest(tenant.context, kb_id, "a.md", V1.encode())
+        finally:
+            await broken.models.aclose()
+        ready = await store.list_documents(tenant.context, kb_id)
+        assert [str(row["id"]) for row in ready] == [first["document_id"]]
+        assert await store.cache_token(tenant.context, kb_id) == token
+        answer = await QAPipeline(deps).answer(tenant.context, QUESTION, kb_id)
+        assert answer.status == "success" and "100" in (answer.answer or "")
+    finally:
+        await deps.models.aclose()
+
+
+async def test_rebuild_failure_on_existing_document_marks_upload_failed(
+    store, cache, tenant, kb_id
+):
+    class FailExistingEmbedding(FakeEmbedding):
+        async def embed(self, texts):
+            if any("100 万元" in value for value in texts):
+                raise ModelError("existing document embedding failed")
+            return await super().embed(texts)
+
+    _, deps = _deps(store, cache)
+    try:
+        await IngestionPipeline(deps).ingest(tenant.context, kb_id, "a.md", V1.encode())
+        token = await store.cache_token(tenant.context, kb_id)
+        settings = make_settings(embedding_model="rebuild-test")
+        broken = make_dependencies(
+            settings, store=store, cache=cache, embedding=FailExistingEmbedding(16)
+        )
+        try:
+            with pytest.raises(UpstreamError, match="旧版本仍在服务"):
+                await IngestionPipeline(broken).ingest(tenant.context, kb_id, "b.md", V2.encode())
+        finally:
+            await broken.models.aclose()
+        async with store.tenant_session(tenant.context) as session:
+            status = (
+                await session.execute(
+                    text("SELECT status FROM documents WHERE kb_id = :kb AND filename = 'b.md'"),
+                    {"kb": kb_id},
+                )
+            ).scalar_one()
+        assert status == "failed"
+        assert await store.cache_token(tenant.context, kb_id) == token
+        answer = await QAPipeline(deps).answer(tenant.context, QUESTION, kb_id)
+        assert answer.status == "success" and "100" in (answer.answer or "")
+    finally:
+        await deps.models.aclose()

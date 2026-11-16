@@ -29,7 +29,7 @@
 - 无租户维度 → `tenant_id` 全表 + PostgreSQL RLS，数据库层强制隔离。
 - 引用只到 chunk 预览 → 页码 / 字符区间 / 标题路径 / bbox 随块入库，`[S1]` 可回查到原件位置。
 - 纯抽取式生成 → 受约束结构化生成（`response_format=json_object`），生成后仍过同一套校验；失败降级抽取式。
-- 旧测试删除后，按四层重建为 **214 用例（213 passed + 1 条 live skipped）/ 93.52% 覆盖**，外加 Ragas 交叉验证与依赖边界测试（§6）。
+- 旧测试删除后，按四层重建为 **212 用例（210 passed、1 条 performance skipped、1 条 live deselected）/ 93.47% 覆盖**，外加 Ragas 交叉验证与依赖边界测试（§6）。
 
 ### 保留下来的核心（唯一特色）
 
@@ -372,7 +372,7 @@ make eval           # 80 题检索/答案质量回归门禁
 curl http://localhost:8000/health/ready
 ```
 
-> **容器化作为最后验证**：阶段 0–5 使用原生服务联调；本机容器化链路已于 2026-11-15 完成配置检查、镜像构建、服务启动、迁移与探针验证，见 §5.5。CI 的 `container-final` job（`needs: [static, test]`）仅回归 Compose 配置检查与镜像构建，不包含服务启动、迁移或探针验收。
+> **容器化作为最后验证**：`container-final` 现在使用独立 Compose 项目，以 production 配置执行构建、依赖健康等待、迁移、应用启动、HTTP 摄取/问答/缓存/回查及应用重启验证，并上传诊断日志。CI 模型是明确标识的协议替身，真实模型负载单独执行；本机复现与最新结果见 §5.5 和 `reports/verification/2026-11-16.md`。
 
 ### 5.2 本机联调前置（已实际安装并跑通）
 
@@ -426,7 +426,7 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO youju_app;
 
 ### 5.4 阶段 0–5 验收
 
-阶段 0–5（依赖与迁移、身份与租户、摄取与检索、可溯源问答、模型后端切换、重新测试）已全部用原生服务验证通过。关键 gate：`/health/ready` 200、`alembic current` = `0004`、213 passed / 1 skipped（共 214）、80 题基线 `GATE_PASSED`、`--degrade` 必须 `GATE_BLOCKED`。CI 的 `static` / `test` job 持续守这些结论。
+阶段 0–5（依赖与迁移、身份与租户、摄取与检索、可溯源问答、模型后端切换、重新测试）已全部用原生服务验证通过。关键 gate：`/health/ready` 200、`alembic current` = `0004`、210 passed / 1 skipped / 1 deselected（共 212）、80 题基线 `GATE_PASSED`、`--degrade` 必须 `GATE_BLOCKED`。CI 的 `static` / `test` job 持续守这些结论。
 
 ### 5.5 阶段 6 · 容器化最终验证（已完成）
 
@@ -443,17 +443,17 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO youju_app;
 9. ✅ 应用重启后持久化状态验证
 10. ✅ 捕获诊断日志并上传 artifacts
 
-本机验收记录见 `reports/verification/2026-11-15.md` §5。容器化验证已从"最终手动检查"升级为 **CI 自动化门禁**。
+2026-11-16 已在全新独立数据卷中本机复现上述链路，见 `reports/verification/2026-11-16.md`。CI 使用 `docker-compose.ci.yml` 中的确定性 HTTP 模型替身，仅验证镜像与应用协议，不评价模型质量或推理性能；远端 Actions 状态以该次提交的运行结果为准。失败诊断上传后，`always()` 清理本次独立项目及其数据卷。
 
 > 国内网络构建需带镜像参数：`--build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ --build-arg UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/ --build-arg PYPI_PACKAGES_MIRROR=https://mirrors.aliyun.com/pypi/packages`（锁文件 wheel URL 重写只影响镜像内副本，不改动仓库 `uv.lock`）。
 
 ```bash
 docker compose config -q                     # 拓扑校验：不要求本机已有 .env（需 Compose >= 2.24）
-docker build -t youju:ci .
-docker compose up -d --build                 # postgres / redis / app（无 MinIO）
-docker compose --profile debug up -d --build # 附加 ollama（本地调试后端）
-docker compose ps                            # 期望 postgres/redis/app 全 healthy
-docker compose exec app alembic upgrade head
+docker build -t youju:2.0 .
+docker compose up -d --wait postgres redis
+docker compose --profile tools run --rm migrate # owner 迁移，必须早于 app
+docker compose up -d --no-build --wait app      # production 需预先配置模型与凭据
+docker compose ps                             # 期望 postgres/redis/app 全 healthy
 curl -s http://localhost:8000/health/ready
 ```
 
@@ -463,12 +463,12 @@ curl -s http://localhost:8000/health/ready
 
 | 层 | 位置 | 用例 | 依赖 |
 |---|---|---|---|
-| 单元 | `tests/unit/` | 146 | 无外部依赖：门控五条路径（含「不重排」与「精排优先」）、五阶段校验（含单位/关系词绑定、请求完成度、问题形态）、派生 delta/percentage 重算与方向判定、**是非题三种答复（判定 / 明说没规定 / 拒答）、未明确规定护栏、关键词主题地板**、失败归因、受约束生成与 `ModelAbstained`、抽取式降级、解析与版面 bbox、**分词口径 / 加权 RRF / 改写收敛 / 精排重排与三条降级分支**、模型 HTTP 契约与重试、**依赖边界（运行时不许出现 ragas/langchain/langgraph）**、生产 fail-fast、门禁判定 |
+| 单元 | `tests/unit/` | 143 | 无外部依赖：门控五条路径（含「不重排」与「精排优先」）、五阶段校验（含单位/关系词绑定、请求完成度、问题形态）、派生 delta/percentage 重算与方向判定、**是非题三种答复（判定 / 明说没规定 / 拒答）、未明确规定护栏、关键词主题地板**、失败归因、受约束生成与 `ModelAbstained`、抽取式降级、解析与版面 bbox、**分词口径 / 加权 RRF / 改写收敛 / 精排重排与三条降级分支**、模型 HTTP 契约与重试、**依赖边界（运行时不许出现 ragas/langchain/langgraph）**、生产 fail-fast、门禁判定 |
 | 适配器契约 | `tests/adapters/` | 31 | 真实 PG+pgvector / Redis：FORCE RLS（含 `document_blobs`、`chunk_postings`）、原件去重与 bytea 往返、按模型分表与 `vector(N)`、维度不匹配、增量索引、**BM25 中文命中与 IDF、父子层级与父块返回、多查询融合、排序可复现、块 id 内容推导、`ef_search`/`iterative_scan` 生效、同维不同模型拒绝、运行时角色非 superuser 且无 BYPASSRLS**、缓存限流 |
 | API 契约 | `tests/api/` | 8 | TestClient + 真实依赖：200/201/401/404/413/429、OpenAPI、探针、原件下载响应头与越权 404、`X-Trace-Id` 与 run 回放 |
 | E2E 回归 | `tests/e2e/` | 28 | 8 个可溯源验收用例 + **缓存契约 4 例（证据随响应返回 / run 归属本次请求 / 文档更新后失效 / 配置指纹覆盖 chat 与阈值）** + **文档生命周期 4 例（准备失败不留空窗、旧版本可回取、同名并发只留一份 ready）** + **派生完成度 4 例（只交原文判未完成 / 方向反判未完成 / 正确差值通过 / 百分比必须带 %）** + **是非题 4 例（只陈述相关事实判未完成 / 同义改写判定放行 / 文档沉默时允许说没规定 / 文档有规定时禁说没规定）** + 真实 Ollama `live` 冒烟 + 80 题 / 4 库 golden set |
 
-**共 214 用例（213 passed + 1 条 `live` skipped），覆盖率 93.52%**（CI 门槛 85%）；本次定稿验证记录见 `reports/verification/2026-11-15.md`。模型用确定性 fake 端口（`tests/support.py`），数据库与缓存用真实实例、不做内存替身；常规套件可复现、无需 Ollama、约 30 秒（含 80 题 golden set 两次全链路），CI 用 `-m "not live"` 排除真实模型用例。
+**共 212 用例：常规 210 条、可选 performance 1 条、live 1 条**。本次 `-m "not live"` 得到 **210 passed / 1 skipped / 1 deselected，覆盖率 93.47%**（CI 门槛 85%）；最新验证记录见 `reports/verification/2026-11-16.md`，11 月 15 日记录保留为历史基线。模型用确定性 fake 端口（`tests/support.py`），数据库与缓存用真实实例、不做内存替身；常规套件可复现、无需 Ollama、约 30 秒（含 80 题 golden set 两次全链路），CI 用 `-m "not live"` 排除真实模型用例。
 
 `tests/e2e/golden.py` 生成 **80 题 / 4 知识库 / 8 文档**（每题数值全局唯一）。`tests/eval/baseline.json`（version 2）锁定 7 个指标（容差 0.005）：
 
@@ -520,14 +520,27 @@ Ragas 通路的实测状态（2026-11-15）：
 - `faithfulness` / `context_recall` 在本地 `qwen3:4b` 裁判下**返回 NaN**：思考型小模型把输出预算耗在推理上，NLI 的 JSON 被截断（`IncompleteOutputException`）。此时工具**以退出码 3 明确失败**并提示换裁判，绝不把 NaN 当成「分数」——否则交叉验证就成了自欺欺人。
 - 结论：这条链路是「人工评测」而不是门禁，裁判需要非思考模型或托管大模型；给出数字必须注明裁判是谁。
 
-**性能与负载测试（`tests/performance/`）**：标记为 `@pytest.mark.performance`，需要真实服务（PostgreSQL/Redis/模型后端），默认不在 CI 中运行。覆盖场景：
-- 并发查询压力测试（50 QPS × 30s，验证 p50 < 1s、p95 < 3s、成功率 > 95%）
-- 长文档摄取性能（2MB PDF，验证摄取时间 < 30s）
-- 缓存命中率统计（验证缓存加速比 > 5x）
-- 多租户隔离性能（验证租户间互不干扰）
-- 资源使用监控（内存/CPU/连接数）
+**真实模型 HTTP 负载抽检**：`tests/eval/load.py` 是唯一实现，`tests/performance/test_load.py` 只是可选 pytest 入口。先创建真实知识库并上传文档，再分别测唯一问句（未命中回答缓存）和已预热的重复问句。每阶段记录样本数、实际吞吐、nearest-rank p50/p95/max、HTTP 错误、业务状态、缓存命中、grounded 数量和简单取值正确数；超出预算、冷查询误命中缓存或热请求未命中时以非 0 退出。预热失败直接失败，拒答不算业务成功。
 
-运行方式：`make perf` 或 `pytest -m performance`。用于生产环境容量规划和性能基线验证。
+本机 2026-11-16：Docker production 模式 / 两个 uvicorn worker / 真实 OpenAI-compatible 端点 / qwen3:4b + qwen3-embedding:0.6b。实测两模型均为 **100% GPU offload（RTX 3060 Laptop 6 GiB）**，不可沿用旧报告的 CPU 假设。并发 1 / 2，各 4 次冷查询和 4 次热查询，共 16 次计时请求；冷 p95 为 31.295 / 78.398 秒，热 p95 为 0.0757 / 0.0399 秒，HTTP 错误 0、简单取值正确 16/16。原始结果见 `reports/verification/load-2026-11-16.json`。样本很小、单文档两问题、闭环发压，上传/预热不计时；这是**本机生产配置抽检，不是客户生产流量、长稳或容量认证**，不能宣传 50 QPS 或稳定 p99。宿主机同时有测试服务，结果也不用于跨机器性能比较。
+
+独立部署（先将 API Key 放入环境变量，不写入命令历史或报告）：
+
+```bash
+export YOUJU_ENV_FILE=.env.example COMPOSE_PROJECT_NAME=youju-load
+export YOUJU_HTTP_PORT=18001
+# YOUJU_LOAD_API_KEY 必填；默认模型端点为宿主机 Ollama /v1，可用 YOUJU_LOAD_MODEL_URL/KEY 替换
+# 已构建 youju:2.0 镜像；先迁移再启动 production app
+docker compose -f docker-compose.yml -f docker-compose.load.yml up -d --wait postgres redis
+docker compose -f docker-compose.yml -f docker-compose.load.yml --profile tools run --rm --no-deps migrate
+docker compose -f docker-compose.yml -f docker-compose.load.yml up -d --wait app
+uv run python -m tests.eval.load --base-url http://localhost:18001 \
+  --deployment 'local Docker production; 2 workers' --model 'qwen3:4b + qwen3-embedding:0.6b' \
+  --hardware '填写实际 CPU/GPU/RAM' --concurrency 1,2 --requests 4 \
+  --max-p95 120 --output reports/verification/load-local.json
+```
+
+pytest 入口使用同一工具，须显式设置 `YOUJU_LOAD_BASE_URL`、`YOUJU_LOAD_API_KEY`、`YOUJU_LOAD_DEPLOYMENT`、`YOUJU_LOAD_MODEL`、`YOUJU_LOAD_HARDWARE`，然后 `make perf`。未设置地址时只跳过，不生成性能成绩。报告含数据与配置说明，不保存 API Key 或模型服务凭据。
 
 CI 顺序：`static`（compileall 含 tests / ruff / mypy / 配置 / 密钥扫描）→ `test`（services 起 `pgvector/pgvector:pg16` + `redis:7-alpine`，建非超管 `youju_app`、迁移授权、`pytest --cov-fail-under=85`、评测门禁、劣化必须红）→ `container-final`（完整容器化验证，见 §5.5）。命令：`make test` / `make eval` / `make eval-update`（基线变更须人工 review）/ `make eval-rewrite`（量化改写收益）/ `make eval-ragas`（可选，需裁判模型）/ `make perf`（性能测试，可选）。
 
@@ -540,7 +553,9 @@ uv tool run --from radon radon cc src/youju -s -nc                   # 圈复杂
 uv tool run --from pylint pylint --disable=all --enable=duplicate-code src/youju
 ```
 
-已知误报按用途保留：FastAPI 路由函数 / Pydantic 字段 / `rerank` 端口的 `query` 参数；`deptry` 认不出 `uvicorn`（Dockerfile 入口）、`asyncpg`（DSN 驱动）、`opentelemetry-*` 与函数内延迟导入的 `docx` / `bs4`。**测试侧不复制索引样板**：`tests/support.py` 提供 `search` / `parse_drafts` / `seed_active_index` 与共用语料 `DOC_A` / `DOC_B`，新增适配器用例优先复用；`report.py` 的 `Case(...)` 列表是声明式数据，不做封装。**过程用例已删减**：测试装配自检、夹具结构自检、重复路由校验、父子层级落库细节 4 条不再保留（218→214），覆盖率不变。
+已知误报按用途保留：FastAPI 路由函数 / Pydantic 字段 / `rerank` 端口的 `query` 参数；`deptry` 认不出 `uvicorn`（Dockerfile 入口）、`asyncpg`（DSN 驱动）、`opentelemetry-*` 与函数内延迟导入的 `docx` / `bs4`。**测试侧不复制索引样板**：`tests/support.py` 提供 `search` / `parse_drafts` / `seed_active_index` 与共用语料 `DOC_A` / `DOC_B`，新增适配器用例优先复用；`report.py` 的 `Case(...)` 列表是声明式数据，不做封装。**本轮单测审查**：删除测试辅助配置的默认值断言、支持格式常量清单、百分比单位常量清单 3 条；保留真实解析、单位换算、单位冲突、关系词与整条管线行为测试。运行时覆盖率由 93.52% 变为 93.47%，仍高于门禁，不为维持数字保留弱断言。替换工作区中的性能草稿：移除不存在的 fixture、伪 PDF、只看 HTTP 200 的成功判定和无实际实现的场景，统一复用真实 HTTP 工具。
+
+**历史过程用例删减**：测试装配自检、夹具结构自检、重复路由校验、父子层级落库细节 4 条不再保留（218→214），覆盖率不变。
 
 ## 7. 从 1.x 迁移
 
@@ -556,7 +571,7 @@ uv tool run --from pylint pylint --disable=all --enable=duplicate-code src/youju
 | MCP stdio 双进程 / 单 worker | ❌ 删除 | 无状态 HTTP 服务，可多副本 |
 | 自研 query_rewrite / RRF 权重 / 反思循环 | ⚠️ 部分回归 | 反思循环、多跳全部删除；RRF 权重与 query rewrite 以**可关闭开关**回归（默认关闭），是否打开由 `make eval-rewrite` 的数据决定，不靠拍脑袋 |
 | 单页 UI / CLI / demo 语料 / 48 条用例 | ❌ 删除 | OpenAPI `/docs` 即接口面 |
-| 全部测试 / 评测门禁 | ❌ 删除后重建 | 四层 214 用例 + 80 题评测基线（§6）；减负工具按需运行，不进运行时依赖 |
+| 全部测试 / 评测门禁 | ❌ 删除后重建 | 四层常规 210 用例 + 2 条可选服务测试 + 80 题评测基线（§6）；减负工具按需运行，不进运行时依赖 |
 | 零依赖约束 | ❌ 作废 | 全面使用成熟组件 |
 | 本地 `objects/<sha256>` 原件 / 计划中的 MinIO | ❌ 改为 PG `document_blobs` | 原件与元数据同事务、RLS 隔离，可回取 |
 
@@ -626,3 +641,10 @@ FastAPI / Pydantic / SQLAlchemy / Alembic、Redis 的简单结果缓存与限流
 ### 唯一真正重叠处及处理
 
 两边都提「证据引用」。本项目坚持**答案生成后强制校验并拦截**（`verify_claims`），LocalLife 的重点是**来源展示与多轮澄清**。因此本项目不引入 LangGraph、不保存会话状态、不把引用降级为「附一个链接」；若将来需要多轮编排，应作为 LocalLife 的能力，本项目最多对外提供可被编排调用的「单次问答 + 校验」契约。
+
+
+### 简历项目取舍：精排与 HNSW 图隔离
+
+- **精排：可作为可选适配能力，暂不作为效果亮点。** 已有 HTTP 端口、失败降级和排序单测，但没有真实精排服务的消融结果。当前存储返回阶段先按 top_k 截断，默认最多 8 个父块进入精排，即使 rerank_candidates=30 也不能扩大到 30；后续若做，应先修正候选池契约、核对 TEI score 是否已归一，再用固定业务题集比较 nDCG、可答率、误答率和新增 p95。收益不足则保持关闭，不为简历额外部署模型。
+- **HNSW 图隔离：作为规模设计与取舍说明，暂不写成已实现能力。** 当前仅按模型/维度分表，同模型不同租户和索引版本共享图；RLS 保证行可见性，不等于 ANN 图物理隔离。已有 ef_search 与 iterative_scan 后过滤补偿。只有大租户倾斜/高过滤选择性基准证实 Recall@K 或 p95 不达标时，再比较租户分区、大租户独立表/图与共享图；要同时报告索引体积、建索引时间和运维成本。不能将“有 RLS”表述为“租户独立 HNSW 图”。
+- 本轮简历优先强调：事务发布与历史回查、缓存失效及独立 run、容器 CI 闭环、真实模型冷/热负载测量。未新增精排服务或图分区。

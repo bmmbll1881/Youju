@@ -33,6 +33,7 @@ reports/*
 !reports/samples/*.json
 !reports/verification/
 !reports/verification/*.md
+!reports/verification/*.json
 
 # ---- IDE 与系统文件 ----
 .idea/

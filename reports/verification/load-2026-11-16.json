@@ -1,0 +1,249 @@
+{
+  "generated_at": "2026-11-16T04:38:25.733474+00:00",
+  "run_tag": "85e755955496415ca5b2406189ec6317",
+  "deployment": "local Docker production mode; 2 uvicorn workers; real Ollama OpenAI-compatible endpoint; cache TTL 600s",
+  "model": "qwen3:4b + qwen3-embedding:0.6b",
+  "hardware": "i7-12700H; 15.7 GiB RAM; RTX 3060 Laptop GPU 6144 MiB; Windows Docker Desktop WSL2",
+  "client_platform": "Windows-11-10.0.22631-SP0",
+  "git_commit": "2fc66014dd49f9613dbd420cd876ba557106a084",
+  "workload": "closed-loop HTTP; 1 document / 2 factual questions; no think controls",
+  "limits": "小样本本机生产配置抽检，非真实客户流量，非长稳或容量认证；不含上传与预热耗时。",
+  "budgets": {
+    "max_error_rate": 0,
+    "min_correct_rate": 0.9,
+    "max_p95_seconds": 120.0
+  },
+  "phases": [
+    {
+      "phase": "cold-c1",
+      "concurrency": 1,
+      "requests": 4,
+      "elapsed_seconds": 107.9547,
+      "rps": 0.0371,
+      "p50_seconds": 26.1555,
+      "p95_seconds": 31.295,
+      "max_seconds": 31.295,
+      "http_errors": 0,
+      "correct": 4,
+      "cache_hits": 0,
+      "grounded": 4,
+      "statuses": {
+        "success": 4
+      },
+      "passed": true,
+      "rows": [
+        {
+          "http": 200,
+          "seconds": 19.6463,
+          "status": "success",
+          "failure_type": null,
+          "generation": "grounded",
+          "cache": null,
+          "correct": true
+        },
+        {
+          "http": 200,
+          "seconds": 31.295,
+          "status": "success",
+          "failure_type": null,
+          "generation": "grounded",
+          "cache": null,
+          "correct": true
+        },
+        {
+          "http": 200,
+          "seconds": 26.1555,
+          "status": "success",
+          "failure_type": null,
+          "generation": "grounded",
+          "cache": null,
+          "correct": true
+        },
+        {
+          "http": 200,
+          "seconds": 30.8575,
+          "status": "success",
+          "failure_type": null,
+          "generation": "grounded",
+          "cache": null,
+          "correct": true
+        }
+      ]
+    },
+    {
+      "phase": "warm-c1",
+      "concurrency": 1,
+      "requests": 4,
+      "elapsed_seconds": 0.1953,
+      "rps": 20.4786,
+      "p50_seconds": 0.0373,
+      "p95_seconds": 0.0757,
+      "max_seconds": 0.0757,
+      "http_errors": 0,
+      "correct": 4,
+      "cache_hits": 4,
+      "grounded": 0,
+      "statuses": {
+        "success": 4
+      },
+      "passed": true,
+      "rows": [
+        {
+          "http": 200,
+          "seconds": 0.0757,
+          "status": "success",
+          "failure_type": null,
+          "generation": null,
+          "cache": "hit",
+          "correct": true
+        },
+        {
+          "http": 200,
+          "seconds": 0.0373,
+          "status": "success",
+          "failure_type": null,
+          "generation": null,
+          "cache": "hit",
+          "correct": true
+        },
+        {
+          "http": 200,
+          "seconds": 0.0451,
+          "status": "success",
+          "failure_type": null,
+          "generation": null,
+          "cache": "hit",
+          "correct": true
+        },
+        {
+          "http": 200,
+          "seconds": 0.0366,
+          "status": "success",
+          "failure_type": null,
+          "generation": null,
+          "cache": "hit",
+          "correct": true
+        }
+      ]
+    },
+    {
+      "phase": "cold-c2",
+      "concurrency": 2,
+      "requests": 4,
+      "elapsed_seconds": 141.7631,
+      "rps": 0.0282,
+      "p50_seconds": 68.47,
+      "p95_seconds": 78.3981,
+      "max_seconds": 78.3981,
+      "http_errors": 0,
+      "correct": 4,
+      "cache_hits": 0,
+      "grounded": 4,
+      "statuses": {
+        "success": 4
+      },
+      "passed": true,
+      "rows": [
+        {
+          "http": 200,
+          "seconds": 78.3981,
+          "status": "success",
+          "failure_type": null,
+          "generation": "grounded",
+          "cache": null,
+          "correct": true
+        },
+        {
+          "http": 200,
+          "seconds": 68.47,
+          "status": "success",
+          "failure_type": null,
+          "generation": "grounded",
+          "cache": null,
+          "correct": true
+        },
+        {
+          "http": 200,
+          "seconds": 71.4296,
+          "status": "success",
+          "failure_type": null,
+          "generation": "grounded",
+          "cache": null,
+          "correct": true
+        },
+        {
+          "http": 200,
+          "seconds": 63.3542,
+          "status": "success",
+          "failure_type": null,
+          "generation": "grounded",
+          "cache": null,
+          "correct": true
+        }
+      ]
+    },
+    {
+      "phase": "warm-c2",
+      "concurrency": 2,
+      "requests": 4,
+      "elapsed_seconds": 0.0727,
+      "rps": 55.0083,
+      "p50_seconds": 0.0302,
+      "p95_seconds": 0.0399,
+      "max_seconds": 0.0399,
+      "http_errors": 0,
+      "correct": 4,
+      "cache_hits": 4,
+      "grounded": 0,
+      "statuses": {
+        "success": 4
+      },
+      "passed": true,
+      "rows": [
+        {
+          "http": 200,
+          "seconds": 0.0353,
+          "status": "success",
+          "failure_type": null,
+          "generation": null,
+          "cache": "hit",
+          "correct": true
+        },
+        {
+          "http": 200,
+          "seconds": 0.0399,
+          "status": "success",
+          "failure_type": null,
+          "generation": null,
+          "cache": "hit",
+          "correct": true
+        },
+        {
+          "http": 200,
+          "seconds": 0.0302,
+          "status": "success",
+          "failure_type": null,
+          "generation": null,
+          "cache": "hit",
+          "correct": true
+        },
+        {
+          "http": 200,
+          "seconds": 0.0287,
+          "status": "success",
+          "failure_type": null,
+          "generation": null,
+          "cache": "hit",
+          "correct": true
+        }
+      ]
+    }
+  ],
+  "passed": true,
+  "hardware_observation": {
+    "source": "contemporaneous ollama ps and nvidia-smi",
+    "model_offload": "both models 100% GPU",
+    "gpu_memory_observed_mib": 5614,
+    "metadata_note": "Replaced initial CPU assumption with measured GPU state; latency samples unchanged."
+  }
+}

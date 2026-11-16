@@ -2,7 +2,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 PY := uv run
 
-.PHONY: help install lint format type check test eval eval-update eval-rewrite eval-ragas eval-report migrate final-verify up down logs ps shell
+.PHONY: help install lint format type check test eval eval-update eval-rewrite eval-ragas eval-report perf migrate final-verify container-verify up down logs ps shell
 
 help: ## 列出可用目标
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -46,8 +46,15 @@ eval-ragas: ## [可选] Ragas 交叉验证忠诚度（需裁判模型；先 uv s
 eval-report: ## [可选] 真实模型评测报告（需 PG/Redis/Ollama，20 题业务文档，产 reports/*.md）
 	$(PY) python -m tests.eval.report
 
-perf: ## [可选] 性能与负载测试（需真实 PG/Redis/模型后端，默认不在 CI 中运行）
+perf: ## [可选] 真实 HTTP 负载验收（须配置 YOUJU_LOAD_BASE_URL/API_KEY/DEPLOYMENT/MODEL/HARDWARE）
 	$(PY) pytest tests/performance -v -m performance
+
+container-verify: ## 独立 CI 拓扑：依赖→迁移→production 应用→HTTP 链路；不加载真实模型
+	YOUJU_ENV_FILE=.env.example docker compose -p youju-ci-local -f docker-compose.yml -f docker-compose.ci.yml up -d --no-build --wait postgres redis contract-model
+	YOUJU_ENV_FILE=.env.example docker compose -p youju-ci-local -f docker-compose.yml -f docker-compose.ci.yml --profile tools run --rm --no-deps migrate
+	YOUJU_ENV_FILE=.env.example docker compose -p youju-ci-local -f docker-compose.yml -f docker-compose.ci.yml up -d --no-build --wait app
+	docker compose -p youju-ci-local -f docker-compose.yml -f docker-compose.ci.yml cp scripts/container_smoke.py app:/tmp/container_smoke.py
+	docker compose -p youju-ci-local -f docker-compose.yml -f docker-compose.ci.yml exec -T app python /tmp/container_smoke.py --models
 
 final-verify: check ## [最后一步] 容器化最终验证：拓扑校验 + 镜像构建（本机无 Docker 时留待远端 CI）
 	docker compose config -q

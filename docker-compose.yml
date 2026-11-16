@@ -41,7 +41,7 @@ services:
     image: youju:2.0
     # 最终验证时 docker compose config -q 不要求本机已有 .env；部署时再提供。
     env_file:
-      - path: .env
+      - path: ${YOUJU_ENV_FILE:-.env}
         required: false
     environment:
       YOUJU_ENVIRONMENT: ${YOUJU_ENVIRONMENT:-production}

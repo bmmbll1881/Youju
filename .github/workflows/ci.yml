@@ -148,12 +148,95 @@ jobs:
           fi
 
   container-final:
-    # 最终验证：只有 static 与 test（含评测门禁）全绿才跑；本机联调阶段 0-5 用原生服务。
     needs: [static, test]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
+      COMPOSE_PROJECT_NAME: youju-ci
+      YOUJU_ENV_FILE: .env.ci
+      YOUJU_HTTP_PORT: "8000"
+      YOUJU_REPLICAS: "1"
+      YOUJU_DB_PASSWORD: youju
+      YOUJU_BOOTSTRAP_API_KEY: ci-test-key-12345
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
-      - name: Validate compose topology (final gate)
-        run: docker compose config -q
-      - name: Build image (no push, final gate)
-        run: docker build -t youju:ci .
+      - name: Configure isolated CI environment
+        run: touch .env.ci
+      - name: Validate topology and build runtime image
+        run: |
+          docker compose config -q
+          docker build -t youju:2.0 .
+      # Production bootstrap needs the schema before app startup.
+      - name: Start dependencies and migrate before production app
+        run: |
+          docker compose up -d --no-build --wait --wait-timeout 60 postgres redis contract-model
+          docker compose --profile tools run --rm --no-deps migrate
+          docker compose up -d --no-build app
+      - name: Wait up to 60 seconds for healthy services
+        run: |
+          deadline=$((SECONDS + 60))
+          while (( SECONDS < deadline )); do
+            services=$(docker compose ps --format '{{.Service}} {{.Health}}')
+            printf '%s\n' "$services"
+            healthy=true
+            for service in postgres redis contract-model app; do
+              if ! grep -qx "$service healthy" <<< "$services"; then
+                healthy=false
+              fi
+            done
+            if [ "$healthy" = true ]; then
+              exit 0
+            fi
+            remaining=$((deadline - SECONDS))
+            if (( remaining > 0 )); then
+              sleep "$((remaining < 2 ? remaining : 2))"
+            fi
+          done
+          echo "::error::Containers did not become healthy within 60 seconds"
+          exit 1
+      - name: Verify migration and restricted database role
+        run: |
+          docker compose exec -T app alembic current | grep -Fx '0004 (head)'
+          docker compose exec -T postgres psql -U youju_app -d youju -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND (rolsuper OR rolbypassrls)) OR (SELECT count(*) FROM knowledge_bases) <> 0 THEN RAISE EXCEPTION 'RLS role contract failed'; END IF; END \$\$;"
+      - name: Verify readiness probe and API authentication contract
+        run: |
+          base_url="http://localhost:${YOUJU_HTTP_PORT}"
+          status=$(curl --fail --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' "$base_url/health/ready")
+          echo "Readiness probe: HTTP $status (expected 200)"
+          test "$status" = 200
+          # This endpoint only supports POST; GET would return 405, not 401.
+          status=$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"name":"ci-unauthorized"}' "$base_url/v1/knowledge-bases")
+          echo "Unauthenticated creation: HTTP $status (expected 401)"
+          test "$status" = 401
+          status=$(curl --fail --silent --show-error --max-time 10 -o /tmp/ci-knowledge-base.json -w '%{http_code}' -H 'Content-Type: application/json' -H "X-API-Key: ${YOUJU_BOOTSTRAP_API_KEY}" -d '{"name":"ci-contract"}' "$base_url/v1/knowledge-bases")
+          cat /tmp/ci-knowledge-base.json
+          echo "Authenticated creation: HTTP $status (expected 201)"
+          test "$status" = 201
+      - name: Verify HTTP ingestion query cache replay and original download
+        run: |
+          docker compose cp scripts/container_smoke.py app:/tmp/container_smoke.py
+          docker compose exec -T app python /tmp/container_smoke.py --models --state /tmp/smoke-state.json
+      - name: Verify persisted state after app restart
+        run: |
+          docker compose restart app
+          docker compose up -d --no-build --wait --wait-timeout 60 app
+          docker compose exec -T app python /tmp/container_smoke.py --resume --state /tmp/smoke-state.json
+      - name: Capture container diagnostics
+        if: always()
+        run: |
+          mkdir -p reports/container-ci
+          docker compose logs --no-color --tail 150 app
+          docker compose ps -a > reports/container-ci/services.txt
+          docker compose logs --no-color --tail 150 > reports/container-ci/containers.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: container-diagnostics
+          path: reports/container-ci/
+      - name: Clean up isolated containers and volumes
+        if: always()
+        run: docker compose down -v --remove-orphans

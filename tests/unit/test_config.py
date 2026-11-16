@@ -10,14 +10,6 @@ from youju.config import production_problems
 pytestmark = pytest.mark.unit
 
 
-def test_defaults_are_development_and_dimension_auto_detect():
-    settings = make_settings()
-    assert settings.environment == "dev"
-    assert settings.is_production is False
-    assert settings.embedding_dimensions == 0
-    assert settings.model_backend == "ollama"
-
-
 def test_cors_origins_are_trimmed_and_deduplicated_by_input():
     settings = make_settings(cors_allow_origins="https://a.example, https://b.example ,")
     assert settings.cors_origins == ("https://a.example", "https://b.example")

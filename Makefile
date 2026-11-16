@@ -46,6 +46,9 @@ eval-ragas: ## [可选] Ragas 交叉验证忠诚度（需裁判模型；先 uv s
 eval-report: ## [可选] 真实模型评测报告（需 PG/Redis/Ollama，20 题业务文档，产 reports/*.md）
 	$(PY) python -m tests.eval.report
 
+perf: ## [可选] 性能与负载测试（需真实 PG/Redis/模型后端，默认不在 CI 中运行）
+	$(PY) pytest tests/performance -v -m performance
+
 final-verify: check ## [最后一步] 容器化最终验证：拓扑校验 + 镜像构建（本机无 Docker 时留待远端 CI）
 	docker compose config -q
 	docker build -t youju:ci .

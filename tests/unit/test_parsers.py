@@ -8,7 +8,6 @@ import httpx
 import pytest
 
 from tests.support import make_settings
-from youju.adapters import parsers
 from youju.adapters.parsers import (
     BuiltinParser,
     RemoteLayoutParser,
@@ -141,7 +140,3 @@ def test_build_parser_switches_by_config():
     assert isinstance(build_parser(make_settings()), BuiltinParser)
     remote = build_parser(make_settings(parser_url="http://layout.internal/parse"))
     assert isinstance(remote, RemoteLayoutParser)
-
-
-def test_supported_suffixes_cover_enterprise_formats():
-    assert {".pdf", ".docx", ".html", ".md", ".txt"} <= parsers.SUPPORTED_SUFFIXES

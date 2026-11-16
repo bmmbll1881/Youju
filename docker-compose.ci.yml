@@ -1,0 +1,26 @@
+# 仅用于容器契约验收：确定性 HTTP 模型替身，不用于效果或性能报告。
+services:
+  contract-model:
+    image: youju:2.0
+    command: ["python", "/checks/contract_model.py"]
+    volumes:
+      - ./scripts/contract_model.py:/checks/contract_model.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  app:
+    environment:
+      YOUJU_ENVIRONMENT: production
+      YOUJU_MODEL_BACKEND: openai-compatible
+      YOUJU_OPENAI_BASE_URL: http://contract-model:8080/v1
+      YOUJU_OPENAI_API_KEY: ci-contract-only
+      YOUJU_BOOTSTRAP_API_KEY: ${YOUJU_BOOTSTRAP_API_KEY:-ci-container-bootstrap-key}
+      YOUJU_CHAT_MODEL: contract-chat
+      YOUJU_EMBEDDING_MODEL: contract-embedding
+      YOUJU_EVIDENCE_MIN_SCORE: "0.2"
+      YOUJU_CORS_ALLOW_ORIGINS: ""
+    depends_on:
+      contract-model:
+        condition: service_healthy

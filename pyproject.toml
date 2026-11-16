@@ -78,6 +78,7 @@ markers = [
     "api: FastAPI TestClient 契约测试",
     "e2e: 端到端可溯源链路与 golden set 回归",
     "live: 需要真实 Ollama 模型的慢速冒烟（默认不跑）",
+    "performance: 真实部署 HTTP 负载验收（需显式配置地址和预算）",
 ]
 filterwarnings = [
     "ignore::DeprecationWarning:starlette.testclient.*",

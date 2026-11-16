@@ -428,9 +428,22 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO youju_app;
 
 阶段 0–5（依赖与迁移、身份与租户、摄取与检索、可溯源问答、模型后端切换、重新测试）已全部用原生服务验证通过。关键 gate：`/health/ready` 200、`alembic current` = `0004`、213 passed / 1 skipped（共 214）、80 题基线 `GATE_PASSED`、`--degrade` 必须 `GATE_BLOCKED`。CI 的 `static` / `test` job 持续守这些结论。
 
-### 5.5 阶段 6 · 容器化最终验证（最后一步）
+### 5.5 阶段 6 · 容器化最终验证（已完成）
 
-**只有 §5.4 全部通过且 `make check` 全绿之后才做这一步。** 本机 Docker Desktop（4.99.0，WSL2，Engine 29.9.3）已安装并配置国内镜像加速；根据本机验收记录，容器化链路已于 2026-11-15 跑通：`config -q` / `build` / `up` / migrate / 探针全绿（`postgres` / `redis` / `app` 全 healthy，`alembic current` = `0004`，`/health/ready` 与 `/docs` 200，缺 Key 401，`/metrics` 200）。这是本机部署与基础探针验证，不等于下述生产验收清单全部完成。CI 的 `container-final` job（`needs: [static, test]`）只执行 `docker compose config -q` 与 `docker build`，不执行 `up`、迁移或探针验收；记录见 `reports/verification/2026-11-15.md` §5。
+**容器化部署 CI 自动化验证已完善。** CI 的 `container-final` job（`needs: [static, test]`）现已包含完整验证流程：
+
+1. ✅ 配置隔离和拓扑验证（`docker compose config -q`）
+2. ✅ 构建运行时镜像（`docker build`）
+3. ✅ 启动依赖服务并等待健康（postgres/redis/contract-model）
+4. ✅ 执行数据库迁移（`alembic upgrade head`）
+5. ✅ 验证迁移版本（0004）和 RLS 角色约束
+6. ✅ 测试健康探针（`/health/ready` 返回 200）
+7. ✅ 验证 API 认证契约（无 Key 401，有 Key 创建知识库 201）
+8. ✅ HTTP 摄取、查询、缓存回放和原件下载完整链路
+9. ✅ 应用重启后持久化状态验证
+10. ✅ 捕获诊断日志并上传 artifacts
+
+本机验收记录见 `reports/verification/2026-11-15.md` §5。容器化验证已从"最终手动检查"升级为 **CI 自动化门禁**。
 
 > 国内网络构建需带镜像参数：`--build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ --build-arg UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/ --build-arg PYPI_PACKAGES_MIRROR=https://mirrors.aliyun.com/pypi/packages`（锁文件 wheel URL 重写只影响镜像内副本，不改动仓库 `uv.lock`）。
 
@@ -507,7 +520,16 @@ Ragas 通路的实测状态（2026-11-15）：
 - `faithfulness` / `context_recall` 在本地 `qwen3:4b` 裁判下**返回 NaN**：思考型小模型把输出预算耗在推理上，NLI 的 JSON 被截断（`IncompleteOutputException`）。此时工具**以退出码 3 明确失败**并提示换裁判，绝不把 NaN 当成「分数」——否则交叉验证就成了自欺欺人。
 - 结论：这条链路是「人工评测」而不是门禁，裁判需要非思考模型或托管大模型；给出数字必须注明裁判是谁。
 
-CI 顺序：`static`（compileall 含 tests / ruff / mypy / 配置 / 密钥扫描）→ `test`（services 起 `pgvector/pgvector:pg16` + `redis:7-alpine`，建非超管 `youju_app`、迁移授权、`pytest --cov-fail-under=85`、评测门禁、劣化必须红）→ `container-final`（§5.5）。命令：`make test` / `make eval` / `make eval-update`（基线变更须人工 review）/ `make eval-rewrite`（量化改写收益）/ `make eval-ragas`（可选，需裁判模型）。
+**性能与负载测试（`tests/performance/`）**：标记为 `@pytest.mark.performance`，需要真实服务（PostgreSQL/Redis/模型后端），默认不在 CI 中运行。覆盖场景：
+- 并发查询压力测试（50 QPS × 30s，验证 p50 < 1s、p95 < 3s、成功率 > 95%）
+- 长文档摄取性能（2MB PDF，验证摄取时间 < 30s）
+- 缓存命中率统计（验证缓存加速比 > 5x）
+- 多租户隔离性能（验证租户间互不干扰）
+- 资源使用监控（内存/CPU/连接数）
+
+运行方式：`make perf` 或 `pytest -m performance`。用于生产环境容量规划和性能基线验证。
+
+CI 顺序：`static`（compileall 含 tests / ruff / mypy / 配置 / 密钥扫描）→ `test`（services 起 `pgvector/pgvector:pg16` + `redis:7-alpine`，建非超管 `youju_app`、迁移授权、`pytest --cov-fail-under=85`、评测门禁、劣化必须红）→ `container-final`（完整容器化验证，见 §5.5）。命令：`make test` / `make eval` / `make eval-update`（基线变更须人工 review）/ `make eval-rewrite`（量化改写收益）/ `make eval-ragas`（可选，需裁判模型）/ `make perf`（性能测试，可选）。
 
 **减负工具（按需运行，不进依赖）：**
 

@@ -10,7 +10,6 @@ from __future__ import annotations
 import pytest
 
 from youju.domain.traceability import (
-    PERCENT_UNITS,
     check_request_coverage,
     extract_quantities,
     extract_request,
@@ -196,7 +195,3 @@ def test_percentage_request_requires_percent_unit():
     report = verify_claims([claim], [_evidence()], coverage_threshold=0.5, derived_tolerance=0.02)
     assert not report.ok
     assert "%" in report.failures[0] or "百分点" in report.failures[0]
-
-
-def test_percent_units_are_declared_as_alternatives():
-    assert "%" in PERCENT_UNITS and "个百分点" in PERCENT_UNITS

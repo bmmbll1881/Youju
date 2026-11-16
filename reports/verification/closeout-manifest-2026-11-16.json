@@ -1,0 +1,15 @@
+{
+  "implementation_commit": "fb94e124603524db18327b1b6f43b5ec1e557412",
+  "release_tag": "demo-2026-11-16",
+  "files": {
+    "reports/samples/demo-2026-11-16.json": "3cce8466c25689765d2046d7d8d5fd62b14428e5eea23be483e20b90b7c5081d",
+    "reports/samples/eval-2026-11-15-qwen3-4b.json": "80bdbb06eac513ea91ce8b13acd5ea11df8c63560b9e99f2cbc976a64993ec39",
+    "reports/verification/load-2026-11-16.json": "8db81ef63e924cdaf8f36bc568600022ab05986012d1a283aaaf20bdabbeb106",
+    "reports/verification/closeout-checks-2026-11-16.md": "c486285191c752b398ef7fad23eeb422c92ecfe09d19e741197183d75b12c24c",
+    "reports/verification/closeout-container-2026-11-16.md": "bfb79479ab34e8da4300f5b6bbc45b58a8438e02d2318c79cd5299655d6e9c25",
+    "reports/verification/closeout-red-2026-11-16.md": "61c7263de6d40d7c84a1791a15820378d54c5fd48afed4a33e9174728ea04b6e",
+    "reports/verification/closeout-eval-2026-11-16.json": "acf7a6a6ac1d8b8ea804dc11c83d556066aaf873e635e7328ca629a257bca5db",
+    "reports/verification/closeout-degraded-2026-11-16.json": "76e021a0a3c0cf8c11398974ee78465f919dc9a3e15283f92eed9e1780d2b786"
+  },
+  "hash_convention": "SHA256 of UTF-8 text with LF line endings (portable across Git autocrlf settings)"
+}

@@ -6,6 +6,8 @@
 
 收尾前基线：`98d678a`。原有真实模型效果样例为 `reports/samples/eval-2026-11-15-qwen3-4b.{json,md}`；原有真实负载逐请求数据为 `reports/verification/load-2026-11-16.json`，部署和硬件条件见同目录 `2026-11-16.md`。它们是历史实测，本次不冒充重新测量。
 
+本轮最终实测：实现提交 `fb94e124603524db18327b1b6f43b5ec1e557412`；本机 Python 3.13.14，212 passed / 1 skipped / 1 deselected，覆盖率 93.53%；Ruff、格式、mypy、锁文件通过；正门禁通过、劣化门禁按预期退出 1。独立新卷容器项目完成新镜像构建、0004 迁移、production HTTP 验收与重启持久化回查，完整命令及输出见 `closeout-container-2026-11-16.md`。镜像 `youju:demo-2026-11-16` 的 ID 为 `sha256:697e66ac13b2bc79a38eb6b76d8b445ea68fe54239a633052692223e3f84a968`，构建标签记录实现提交。
+
 本轮证据：`closeout-red-2026-11-16.md` 保存修复前两条回归失败；`closeout-checks-2026-11-16.md` 保存最终检查命令、输出和退出码；`closeout-eval-2026-11-16.json` 与 `closeout-degraded-2026-11-16.json` 保存正反门禁；三幕演示完整响应保存在 `reports/samples/demo-2026-11-16.json`。
 
 ## 在 PowerShell 复现
@@ -25,7 +27,7 @@ uv run python -m scripts.demo_release --out reports/local-demo.json
 
 从零准备数据库与受限角色，按 README §5/CI 的迁移及授权步骤操作；不要仅启动 app 后等待它自动迁移。容器协议验收可在 Bash/WSL 使用 `make container-verify`，先按 README 构建镜像；完整构建、迁移、重启持久化检查以 `.github/workflows/ci.yml` 为准。该拓扑使用 contract-model，验证部署协议，不证明模型效果。本轮最终检查是否重新跑容器，以检查日志为准。
 
-演示使用仓库 `tests.support` 的确定性模型端口及固定语料，真实执行 PG/pgvector 混合检索、RLS、Redis、校验、发布与运行记录。模型替身用于稳定触发错误；不能用此结果声称真实模型准确率。每次运行创建独立租户/库并保留运行记录，Key 不写入输出。输出中的 run/document ID 只在该次数据库存活期间可在线回查；离线审阅直接读 JSON 证据快照，重跑会得到新 ID。
+演示使用仓库 `tests.support` 的确定性模型端口及固定语料，真实执行 PG/pgvector 混合检索、RLS、Redis、校验、发布与运行记录。模型替身用于稳定触发错误；不能用此结果声称真实模型准确率。每次运行创建独立租户/库并保留运行记录，Key 不写入输出。响应中的 `usage.model` 沿用测试配置的模型标签，仅是配置快照，并非实际调用该模型的证明；实际模型端口类型以输出顶层 `mode` 为准。输出中的 run/document ID 只在该次数据库存活期间可在线回查；离线审阅直接读 JSON 证据快照，重跑会得到新 ID。
 
 ## 三幕讲解（约五分钟）
 

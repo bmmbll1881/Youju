@@ -4,19 +4,21 @@
 
 ## 准备阶段与冻结范围
 
-面试准备版本标签为 `interview-2026-11-16`，包含归整后的文档与必要证据；原始三幕演示标签 `demo-2026-11-16` 保持不变。运行时实现仍为 `fb94e12`，后续文档整理不改变该代码基线。
+面试准备版本标签为 `interview-v1`，包含归整后的文档与必要证据；原始三幕演示标签为 `demo-v1`。标签仅更名，指向的提交保持不变。运行时实现仍为 `fb94e12`，后续文档整理不改变该代码基线。
 
 进入简历与面试准备阶段后，只处理影响已声明能力的可复现缺陷、演示阻断和文档事实错误。精排效果消融、HNSW 独立图、多轮会话与业务扩展不进入当前冻结范围。新增效果数字必须附对应提交、样例、模型与环境；不能用历史报告代替当前测量。
 
 ## 版本与证据约定
 
-固定标签：`demo-2026-11-16`。标签指向包含最终证据的提交；`demo-2026-11-16.json` 的 `source_commit` 指向已提交的实现版本。后续证据提交只加入报告，不改变运行时代码。不依赖默认分支后续变化复现。当前默认分支已归整文档与证据目录；旧标签保留原始目录快照。
+命名约定：演示与面试标签使用 `demo-vN`、`interview-vN`，固定证据使用类型加 `vN`；后续新增版本递增编号。真实模型报告默认输出 `reports/eval-vN.md` 与同编号 JSON，保留生成时间字段。
 
-收尾前基线：`98d678a`。原有真实模型效果样例为 `reports/samples/eval-2026-11-15-qwen3-4b.{json,md}`；原有真实负载逐请求数据为 `reports/verification/load-2026-11-16.json`，部署和硬件条件见 `reports/verification/load-2026-11-16.md`。它们是历史实测，本次不冒充重新测量。
+固定标签：`demo-v1`。标签指向包含最终证据的提交；`demo-v1.json` 的 `source_commit` 指向已提交的实现版本。后续证据提交只加入报告，不改变运行时代码。不依赖默认分支后续变化复现。当前默认分支已归整文档与证据目录；标签保留原始提交的历史目录快照；当前分支中的证据文件统一按版本号命名。
 
-本轮最终实测：实现提交 `fb94e124603524db18327b1b6f43b5ec1e557412`；本机 Python 3.13.14，212 passed / 1 skipped / 1 deselected，覆盖率 93.53%；Ruff、格式、mypy、锁文件通过；正门禁通过、劣化门禁按预期退出 1。独立新卷容器项目完成新镜像构建、0004 迁移、production HTTP 验收与重启持久化回查，完整命令及输出见 `reports/verification/closeout-container-2026-11-16.md`。镜像 `youju:demo-2026-11-16` 的 ID 为 `sha256:697e66ac13b2bc79a38eb6b76d8b445ea68fe54239a633052692223e3f84a968`，构建标签记录实现提交。
+收尾前基线：`98d678a`。原有真实模型效果样例为 `reports/samples/eval-v1-qwen3-4b.{json,md}`；原有真实负载逐请求数据为 `reports/verification/load-v1.json`，部署和硬件条件见 `reports/verification/load-v1.md`。它们是历史实测，本次不冒充重新测量。
 
-本轮证据：`reports/verification/closeout-checks-2026-11-16.md` 保存最终检查命令、输出和退出码；`reports/verification/closeout-eval-2026-11-16.json` 与 `reports/verification/closeout-degraded-2026-11-16.json` 保存正反门禁；三幕演示完整响应保存在 `reports/samples/demo-2026-11-16.json`。
+本轮最终实测：实现提交 `fb94e124603524db18327b1b6f43b5ec1e557412`；本机 Python 3.13.14，212 passed / 1 skipped / 1 deselected，覆盖率 93.53%；Ruff、格式、mypy、锁文件通过；正门禁通过、劣化门禁按预期退出 1。独立新卷容器项目完成新镜像构建、0004 迁移、production HTTP 验收与重启持久化回查，完整命令及输出见 `reports/verification/closeout-container-v1.md`。原测量镜像的 ID 为 `sha256:697e66ac13b2bc79a38eb6b76d8b445ea68fe54239a633052692223e3f84a968`；文档中的镜像展示名统一为 `youju:demo-v1`，镜像 ID 和构建提交不变。
+
+本轮证据：`reports/verification/closeout-checks-v1.md` 保存最终检查命令、输出和退出码；`reports/verification/closeout-eval-v1.json` 与 `reports/verification/closeout-degraded-v1.json` 保存正反门禁；三幕演示完整响应保存在 `reports/samples/demo-v1.json`。
 
 ## 文档与证据导航
 
@@ -24,13 +26,13 @@
 - `docs/demo.md`：演示步骤、面试叙事与简历表述。
 - `reports/samples/`：一次固定演示及真实模型逐题评测样例。
 - `reports/verification/`：最终回归/容器输出、正反门禁及真实负载条件和逐请求数据。
-- `reports/verification/closeout-manifest-2026-11-16.json`：必要证据的可移植内容哈希；移除文件不会继续列在清单中。
+- `reports/verification/closeout-manifest-v1.json`：必要证据的可移植内容哈希；移除文件不会继续列在清单中。
 
-旧测试汇总及修复前失败堆栈不保留在当前目录；需要审计时可从 `demo-2026-11-16` 标签取回。后续临时评测输出默认忽略，只有明确列入 `.gitignore` 白名单的固定证据可提交。
+旧测试汇总及修复前失败堆栈不保留在当前目录；需要审计时可从 `demo-v1` 标签取回。后续临时评测输出默认忽略，只有明确列入 `.gitignore` 白名单的固定证据可提交。
 
 ## 在 PowerShell 复现
 
-先在独立本地 checkout 执行 `git checkout demo-2026-11-16`、`uv sync --frozen --extra test`。要求 Python 3.12+、带 pgvector 的 PostgreSQL 与 Redis；数据库必须已迁移到 0004，应用测试角色须为非 superuser / NOBYPASSRLS。不可使用管理员角色跑 RLS 验证。
+先在独立本地 checkout 执行 `git checkout demo-v1`、`uv sync --frozen --extra test`。要求 Python 3.12+、带 pgvector 的 PostgreSQL 与 Redis；数据库必须已迁移到 0004，应用测试角色须为非 superuser / NOBYPASSRLS。不可使用管理员角色跑 RLS 验证。
 
 ```powershell
 # 默认测试服务：127.0.0.1:55432/youju 和 127.0.0.1:56379/0。
@@ -73,9 +75,9 @@ uv run python -m scripts.demo_release --out reports/local-demo.json
 |---|---|---|
 | 为什么不用两个独立的检索服务？ | 当前优先保证原件、元数据与索引发布的一致性，PG 单库减少跨存储双写；代价是文档存储与检索共享数据库资源，规模或过滤条件超出当前边界时，再通过 Store 端口替换检索适配器 | README §2.2；`adapters/postgres.py` |
 | 有引用为什么还会答错？ | 引用 ID 存在只证明能找到片段，不能证明属性、数字、单位、派生方向正确，更不能证明回答了所问问题；所以分阶段校验并检查完成度 | 三幕演示第二幕；`test_incomplete_answer.py` |
-| 如何证明更新失败后仍能服务？ | 对准备阶段注入嵌入故障，核对旧 ready 文档和内容指纹，再用未预热的新问题查询旧值；不能只展示一次缓存命中 | `demo-2026-11-16.json` 的 failed_update 与 old_version_uncached_answer |
+| 如何证明更新失败后仍能服务？ | 对准备阶段注入嵌入故障，核对旧 ready 文档和内容指纹，再用未预热的新问题查询旧值；不能只展示一次缓存命中 | `demo-v1.json` 的 failed_update 与 old_version_uncached_answer |
 | 事务保证覆盖整个更新过程吗？ | 不覆盖整个解析、嵌入与建索引过程。增量发布及全量激活分别用事务切换；失败可能残留 building 索引，并发全量重建也没有全生命周期快照锁 | `pipeline.py`、`postgres.py`；数据一致性边界 |
-| 准确率和性能能承诺多少？ | 真实模型样例可答题正确完成 13/15，不能写成 100%；负载只有 16 次计时、单文档两问题，缓存吞吐与冷查询推理分开说明 | 固定逐题评测与 `load-2026-11-16.{md,json}` |
+| 准确率和性能能承诺多少？ | 真实模型样例可答题正确完成 13/15，不能写成 100%；负载只有 16 次计时、单文档两问题，缓存吞吐与冷查询推理分开说明 | 固定逐题评测与 `load-v1.{md,json}` |
 
 练习顺序：先脱稿讲项目介绍，再现场跑三幕演示，最后针对四条主线各回答一次“为什么、怎么证明、还缺什么”。讲不清或没有证据的内容，先从简历承诺中删去。
 

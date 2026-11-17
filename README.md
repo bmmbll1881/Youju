@@ -6,7 +6,7 @@
 
 **本文件是主说明文档**：产品、架构、部署与边界以这里为准；`reports/` 保存带日期的验证证据与评测样例。固定演示版本、复现步骤与面试叙事见 [演示与面试手册](docs/demo.md)，历史报告不代表每次提交都重新完成全部实测。
 
-**当前阶段：简历与面试准备。** 完整准备版本固定为 `interview-2026-11-16`，原始演示保留 `demo-2026-11-16`；运行时实现基线为 `fb94e12`。仅修复影响已声明能力的明确缺陷，冻结范围、90 秒介绍与追问要点见演示手册。
+**当前阶段：简历与面试准备。** 完整准备版本固定为 `interview-v1`，原始演示保留 `demo-v1`；运行时实现基线为 `fb94e12`。仅修复影响已声明能力的明确缺陷，冻结范围、90 秒介绍与追问要点见演示手册。
 
 | § | 内容 |
 |---|---|
@@ -406,7 +406,7 @@ uv run python -m tests.eval.gate --degrade --enforce  # 必须 GATE_BLOCKED 并�
 uv run python -m scripts.demo_release --out reports/local-demo.json
 ```
 
-无 Make/Bash 的环境使用 [PowerShell 演示步骤](docs/demo.md#在-powershell-复现)。演示必须分别展示正常回答、未完成回答拦截和更新失败后旧索引继续服务；替身协议验证与真实模型效果分开报告。最终验证输出见 [回归记录](reports/verification/closeout-checks-2026-11-16.md)，固定实现与证据标签见演示手册。
+无 Make/Bash 的环境使用 [PowerShell 演示步骤](docs/demo.md#在-powershell-复现)。演示必须分别展示正常回答、未完成回答拦截和更新失败后旧索引继续服务；替身协议验证与真实模型效果分开报告。最终验证输出见 [回归记录](reports/verification/closeout-checks-v1.md)，固定实现与证据标签见演示手册。
 
 ### 5.4 生产验收边界
 
@@ -426,7 +426,7 @@ curl http://localhost:8000/health/ready
 
 CI 的 `container-final` 依赖 `static`、`test` 通过，使用独立 Compose 项目和 `docker-compose.ci.yml`：构建镜像 → 依赖健康等待 → 迁移 → production app → 受限角色检查 → HTTP 摄取/问答/缓存/原件/run 回查 → 重启持久化 → 上传诊断 → 清理独立卷。`contract-model` 是确定性 HTTP 替身，只验证部署协议，不代表真实推理效果。远端 Actions 的结果须以对应提交运行记录为准。
 
-本地完整执行证据见 [容器记录](reports/verification/closeout-container-2026-11-16.md)。已有镜像时可用 `make container-verify` 复现基础链路；完整流程以工作流为准。
+本地完整执行证据见 [容器记录](reports/verification/closeout-container-v1.md)。已有镜像时可用 `make container-verify` 复现基础链路；完整流程以工作流为准。
 
 网络受限时可向构建命令添加镜像参数：`--build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ --build-arg UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/ --build-arg PYPI_PACKAGES_MIRROR=https://mirrors.aliyun.com/pypi/packages`。wheel URL 重写只影响镜像内副本，不修改 `uv.lock`。
 
@@ -441,7 +441,7 @@ CI 的 `container-final` 依赖 `static`、`test` 通过，使用独立 Compose 
 
 | 可选负载 | `tests/performance/` | 1 | 外部真实 HTTP 部署；未指定地址时跳过，复用 `tests/eval/load.py` |
 
-**共 214 用例：常规 212 条、可选 performance 1 条、live 1 条**。固定实现 `fb94e12` 的回归结果为 **212 passed / 1 skipped / 1 deselected，覆盖率 93.53%**（门槛 85%），输出见 `reports/verification/closeout-checks-2026-11-16.md`。另有固定合成语料 **80 题 / 4 知识库回归集**，其正向门禁通过、故意劣化会阻断；这不是大规模真实准确率。模型使用确定性端口（`tests/support.py`），PG/Redis 使用真实实例；CI 用 `-m "not live"` 排除真实模型用例。可选负载未指定地址时跳过，不计为通过的性能验收。
+**共 214 用例：常规 212 条、可选 performance 1 条、live 1 条**。固定实现 `fb94e12` 的回归结果为 **212 passed / 1 skipped / 1 deselected，覆盖率 93.53%**（门槛 85%），输出见 `reports/verification/closeout-checks-v1.md`。另有固定合成语料 **80 题 / 4 知识库回归集**，其正向门禁通过、故意劣化会阻断；这不是大规模真实准确率。模型使用确定性端口（`tests/support.py`），PG/Redis 使用真实实例；CI 用 `-m "not live"` 排除真实模型用例。可选负载未指定地址时跳过，不计为通过的性能验收。
 
 `tests/e2e/golden.py` 生成 **80 题 / 4 知识库 / 8 文档**（每题数值全局唯一）。`tests/eval/baseline.json`（version 2）锁定 7 个指标（容差 0.005）：
 
@@ -462,14 +462,14 @@ CI 的 `container-final` 依赖 `static`、`test` 通过，使用独立 Compose 
 | 入口 | 模型 / 语料 | 用途 | 是否阻塞 CI |
 |---|---|---|---|
 | `make eval`（`tests/eval/gate.py`） | 确定性 fake 模型 + 模板语料 80 题 | 回归门禁：改坏了就红，指标可复现 | ✅ |
-| `make eval-report`（`tests/eval/report.py`） | **真实模型 + 自写业务文档 20 题**，产 `reports/eval-*.md` | 效果抽检：正确 / 误答 / 误拒 / 越界作答逐题留痕，失败案例带 `run_id` 可回放 | ❌ |
+| `make eval-report`（`tests/eval/report.py`） | **真实模型 + 自写业务文档 20 题**，产 `reports/eval-v*.md` | 效果抽检：正确 / 误答 / 误拒 / 越界作答逐题留痕，失败案例带 `run_id` 可回放 | ❌ |
 | `make eval-ragas`（`tests/eval/ragas_suite.py`） | 裁判模型（需自备端点） | 用外部框架交叉验证忠诚度 | ❌ |
 
 报告工具的判定是**规则式**（答案须包含预期片段、不可答题须拒答），既不引裁判模型、也不把「抽取式兜底」算成模型成绩——`report.py` 启动时先预检模型可用性，不可用就直接退出，避免报告变成「兜底路径的成绩单」。语料是自写的中文业务文档（员工手册 / 差旅报销 / 财务简报 / SLA / 合同评审），**不是客户数据**，因此只能说明「在这个小语料上表现如何」，不能当成业务效果。
 
 报告现在逐题记录**生成方式**（`grounded` / `extractive` / `abstained`）与降级原因，并分组统计——`extractive` 是「模型调用失败后抄原文」，把它算进模型成绩是自欺欺人。判定也加严了：派生题要求**方向 + 数值 + 单位**同时成立（只查 `160` 会让 `-160` 过关）。
 
-最近一次真实模型抽检（20 题，`qwen3:4b` + `qwen3-embedding:0.6b`，本机运行）：15 道可答题正确完成 13 道，另外 2 道因未完成被系统拒答（问「增长多少」算出负数；问「能否结转」只答「有几天」），返回的答案中误答 0；5 道不可答题均拒答，p50/p95 29.8 s / 56.8 s。13 条成功回答均为 `grounded`，本次规则判定 13/13 正确；这是经过检索、门控及运行时校验筛选后的子集，不能代表生成模型整体能力。报告中的「误拒 0」仅指未归入「未完成」的其他拒答，不表示可答题没有被拒答。**该次未保留同期硬件卸载观测，不能据此断言 CPU/GPU 方式，也不能当在线低延迟服务宣传。** 固定版本的逐题样例见 `reports/samples/eval-2026-11-15-qwen3-4b.md`，固定实现的回归与门禁输出见 `reports/verification/closeout-checks-2026-11-16.md`。
+最近一次真实模型抽检（20 题，`qwen3:4b` + `qwen3-embedding:0.6b`，本机运行）：15 道可答题正确完成 13 道，另外 2 道因未完成被系统拒答（问「增长多少」算出负数；问「能否结转」只答「有几天」），返回的答案中误答 0；5 道不可答题均拒答，p50/p95 29.8 s / 56.8 s。13 条成功回答均为 `grounded`，本次规则判定 13/13 正确；这是经过检索、门控及运行时校验筛选后的子集，不能代表生成模型整体能力。报告中的「误拒 0」仅指未归入「未完成」的其他拒答，不表示可答题没有被拒答。**该次未保留同期硬件卸载观测，不能据此断言 CPU/GPU 方式，也不能当在线低延迟服务宣传。** 固定版本的逐题样例见 `reports/samples/eval-v1-qwen3-4b.md`，固定实现的回归与门禁输出见 `reports/verification/closeout-checks-v1.md`。
 
 **正确率 ≠ 成功作答率。** 15 道可答题里 13 道完成、2 道未完成，正确数是 13；被拦住的这两例原本是误答，所以这是**可靠性提升，不是准确率提升**，不能写成「准确率 100%」。准确表述是：**将两类已知错误输出（属性错配、派生方向错误）转为明确拒答，并保留证据与失败归因。**
 
@@ -495,7 +495,7 @@ Ragas 通路的实测状态（2026-11-15）：
 
 **真实模型 HTTP 负载抽检**：`tests/eval/load.py` 是唯一实现，`tests/performance/test_load.py` 只是可选 pytest 入口。先创建真实知识库并上传文档，再分别测唯一问句（未命中回答缓存）和已预热的重复问句。每阶段记录样本数、实际吞吐、nearest-rank p50/p95/max、HTTP 错误、业务状态、缓存命中、grounded 数量和简单取值正确数；超出预算、冷查询误命中缓存或热请求未命中时以非 0 退出。预热失败直接失败，拒答不算业务成功。
 
-本机 2026-11-16：Docker production 模式 / 两个 uvicorn worker / 真实 OpenAI-compatible 端点 / qwen3:4b + qwen3-embedding:0.6b。实测两模型均为 **100% GPU offload（RTX 3060 Laptop 6 GiB）**，不可沿用旧报告的 CPU 假设。并发 1 / 2，各 4 次冷查询和 4 次热查询，共 16 次计时请求；冷 p95 为 31.295 / 78.398 秒，热 p95 为 0.0757 / 0.0399 秒，HTTP 错误 0、简单取值正确 16/16。原始结果见 `reports/verification/load-2026-11-16.json`。样本很小、单文档两问题、闭环发压，上传/预热不计时；这是**本机生产配置抽检，不是客户生产流量、长稳或容量认证**，不能宣传 50 QPS 或稳定 p99。宿主机同时有测试服务，结果也不用于跨机器性能比较。
+本机 2026-11-16：Docker production 模式 / 两个 uvicorn worker / 真实 OpenAI-compatible 端点 / qwen3:4b + qwen3-embedding:0.6b。实测两模型均为 **100% GPU offload（RTX 3060 Laptop 6 GiB）**，不可沿用旧报告的 CPU 假设。并发 1 / 2，各 4 次冷查询和 4 次热查询，共 16 次计时请求；冷 p95 为 31.295 / 78.398 秒，热 p95 为 0.0757 / 0.0399 秒，HTTP 错误 0、简单取值正确 16/16。原始结果见 `reports/verification/load-v1.json`。样本很小、单文档两问题、闭环发压，上传/预热不计时；这是**本机生产配置抽检，不是客户生产流量、长稳或容量认证**，不能宣传 50 QPS 或稳定 p99。宿主机同时有测试服务，结果也不用于跨机器性能比较。
 
 独立部署（先将 API Key 放入环境变量，不写入命令历史或报告）：
 

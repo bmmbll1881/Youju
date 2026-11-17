@@ -458,6 +458,16 @@ def render_markdown(summary: dict[str, Any], outcomes: list[Outcome]) -> str:
     return "\n".join(lines)
 
 
+def next_report_path(directory: Path) -> Path:
+    """按递增版本号命名，已有 Markdown 或 JSON 都占用该编号。"""
+    versions = []
+    for path in directory.glob("eval-v*.*"):
+        version = path.stem.removeprefix("eval-v")
+        if path.suffix in {".md", ".json"} and version.isdigit():
+            versions.append(int(version))
+    return directory / f"eval-v{max(versions, default=0) + 1}.md"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="真实模型评测报告（可选，需模型服务）")
     parser.add_argument("--limit", type=int, default=0, help="只跑前 N 题（0 = 全部）")
@@ -475,8 +485,7 @@ def main() -> int:
     if args.dry_run:
         return 0
 
-    stamp = datetime.now().strftime("%Y%m%d-%H%M")
-    report_path = Path(args.report_out or f"reports/eval-{stamp}.md")
+    report_path = Path(args.report_out) if args.report_out else next_report_path(Path("reports"))
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(render_markdown(summary, outcomes) + "\n", encoding="utf-8")
     json_path = Path(args.json_out or report_path.with_suffix(".json"))

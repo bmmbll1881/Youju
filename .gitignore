@@ -30,18 +30,18 @@ dump.rdb
 reports/*
 !reports/samples/
 reports/samples/*
-!reports/samples/demo-2026-11-16.json
-!reports/samples/eval-2026-11-15-qwen3-4b.md
-!reports/samples/eval-2026-11-15-qwen3-4b.json
+!reports/samples/demo-v1.json
+!reports/samples/eval-v1-qwen3-4b.md
+!reports/samples/eval-v1-qwen3-4b.json
 !reports/verification/
 reports/verification/*
-!reports/verification/closeout-checks-2026-11-16.md
-!reports/verification/closeout-container-2026-11-16.md
-!reports/verification/closeout-eval-2026-11-16.json
-!reports/verification/closeout-degraded-2026-11-16.json
-!reports/verification/closeout-manifest-2026-11-16.json
-!reports/verification/load-2026-11-16.md
-!reports/verification/load-2026-11-16.json
+!reports/verification/closeout-checks-v1.md
+!reports/verification/closeout-container-v1.md
+!reports/verification/closeout-eval-v1.json
+!reports/verification/closeout-degraded-v1.json
+!reports/verification/closeout-manifest-v1.json
+!reports/verification/load-v1.md
+!reports/verification/load-v1.json
 
 # ---- IDE 与系统文件 ----
 .idea/

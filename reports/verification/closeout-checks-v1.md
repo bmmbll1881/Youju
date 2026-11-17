@@ -1,5 +1,7 @@
 # 收尾验证 2026-11-16
 
+> 文件路径、标签与实验资源标识已规范为版本编号；测量日期、退出码、提交号与指标保持原样。这是原始记录的标识规范化副本，不代表重新执行。
+
 实现提交：`fb94e124603524db18327b1b6f43b5ec1e557412`。本机执行；真实模型效果与负载沿用历史报告，未重新测量。
 
 ## uv run python --version
@@ -75,7 +77,7 @@ SKIPPED [1] tests\performance\test_load.py:20: 未指定真实负载测试地址
 exit_code=0; expected=0
 ```
 
-## uv run python -m tests.eval.gate --enforce --json-out reports/verification/closeout-eval-2026-11-16.json
+## uv run python -m tests.eval.gate --enforce --json-out reports/verification/closeout-eval-v1.json
 
 ```text
 E:\PycharmProjects\traceable-kb-qa\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
@@ -99,7 +101,7 @@ GATE_PASSED
 exit_code=0; expected=0
 ```
 
-## uv run python -m tests.eval.gate --degrade --enforce --json-out reports/verification/closeout-degraded-2026-11-16.json
+## uv run python -m tests.eval.gate --degrade --enforce --json-out reports/verification/closeout-degraded-v1.json
 
 ```text
 E:\PycharmProjects\traceable-kb-qa\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
@@ -128,13 +130,13 @@ GATE_BLOCKED:
 exit_code=1; expected=1
 ```
 
-## uv run python -m scripts.demo_release --out reports/samples/demo-2026-11-16.json
+## uv run python -m scripts.demo_release --out reports/samples/demo-v1.json
 
 ```text
 E:\PycharmProjects\traceable-kb-qa\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
   from starlette.testclient import TestClient as TestClient  # noqa
 DEMO_PASSED: normal / incomplete interception / failed update with uncached old answer
-Evidence: reports\samples\demo-2026-11-16.json
+Evidence: reports\samples\demo-v1.json
 exit_code=0; expected=0
 ```
 

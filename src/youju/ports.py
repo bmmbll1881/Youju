@@ -148,7 +148,7 @@ class Evidence:
 
     分数量纲刻意分开存：``dense_score`` 是余弦，``lexical_score`` 是 BM25，
     ``fused_score`` 是 RRF，``rerank_score`` 是精排模型的 sigmoid 概率。
-    门控只用 ``gate_score``（精排优先，否则余弦），不允许混用量纲。
+    门控按通道选精排、余弦或问题内容词覆盖率；BM25 原始分数不参与门控。
     """
 
     citation_id: str
@@ -161,15 +161,26 @@ class Evidence:
     lexical_score: float = 0.0
     rerank_score: float | None = None
     level: str = "flat"
+    # 审计标签；新证据自动推导，旧缓存缺省时按精排分是否存在回退为 rerank/dense。
+    gate_signal: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.gate_signal is None:
+            signal = "dense"
+            if self.rerank_score is not None:
+                signal = "rerank"
+            elif self.channels and "dense" not in self.channels and "bm25" in self.channels:
+                signal = "lexical"
+            object.__setattr__(self, "gate_signal", signal)
 
     @property
     def gate_score(self) -> float:
-        """门控使用的相关性信号：有精排分就用精排分（已归一到 0–1）。"""
+        """精排或余弦分的兼容视图；不含依赖问题文本的词法覆盖率。"""
         return self.rerank_score if self.rerank_score is not None else self.dense_score
 
     def with_rerank(self, score: float) -> Evidence:
         # 用 replace 而不是手写全字段：以后加字段不会在这里被悄悄丢掉。
-        return replace(self, rerank_score=score)
+        return replace(self, rerank_score=score, gate_signal=None)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -182,6 +193,7 @@ class Evidence:
             "fused_score": round(self.fused_score, 6),
             "rerank_score": None if self.rerank_score is None else round(self.rerank_score, 6),
             "gate_score": round(self.gate_score, 6),
+            "gate_signal": self.gate_signal,
             "channels": list(self.channels),
             "level": self.level,
         }
@@ -213,6 +225,8 @@ class Evidence:
             lexical_score=float(payload.get("lexical_score") or 0.0),
             rerank_score=payload.get("rerank_score"),
             level=str(payload.get("level") or "flat"),
+            gate_signal=payload.get("gate_signal")
+            or ("rerank" if payload.get("rerank_score") is not None else "dense"),
         )
 
 
@@ -352,7 +366,7 @@ class Store(Protocol):
         self,
         tenant: TenantContext,
         index_id: str,
-        chunks: Sequence[tuple[ChunkDraft, list[float]]],
+        chunks: Sequence[tuple[ChunkDraft, list[float] | None]],
     ) -> int: ...
 
     async def publish_document_chunks(
@@ -361,7 +375,7 @@ class Store(Protocol):
         index_id: str,
         document_id: str,
         filename: str,
-        chunks: Sequence[tuple[ChunkDraft, list[float]]],
+        chunks: Sequence[tuple[ChunkDraft, list[float] | None]],
     ) -> int:
         """单文档原子发布：旧同名版本让位 + 新块写入 + 内容代数推进（同一事务）。
 

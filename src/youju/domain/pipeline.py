@@ -83,7 +83,11 @@ def answer_fingerprint(settings: Settings) -> str:
         "rerank_candidates": settings.rerank_candidates,
         "rerank": bool(settings.rerank_url),
         "rewrite": [settings.query_rewrite, settings.query_rewrite_max_queries],
-        "gate": [settings.evidence_min_score, settings.evidence_min_margin],
+        "gate": [
+            settings.evidence_min_score,
+            settings.evidence_min_margin,
+            settings.evidence_lexical_min_overlap,
+        ],
         "verifier": settings.verifier_coverage_threshold,
         "derived_tolerance": settings.derived_tolerance,
         "prompt": hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:12],
@@ -125,16 +129,25 @@ class IngestionPipeline:
         saved = await self.deps.store.save_document(tenant, kb_id, filename, content, page_count=0)
         return {**saved, "filename": filename}
 
-    async def _embed_drafts(self, drafts: Sequence[ChunkDraft]) -> tuple[list[list[float]], int]:
-        vectors = await self.deps.models.embedding.embed([draft.text for draft in drafts])
+    async def _embed_drafts(
+        self, drafts: Sequence[ChunkDraft]
+    ) -> tuple[list[list[float] | None], int]:
+        leaves = [draft for draft in drafts if draft.level != "parent"]
+        if not leaves:
+            raise ValueError("文档没有可嵌入的非父块")
+        vectors = await self.deps.models.embedding.embed([draft.text for draft in leaves])
+        if len(vectors) != len(leaves):
+            raise ValueError("嵌入服务返回的向量数量与非父块数量不一致")
         actual_dim = len(vectors[0]) if vectors else 0
         if actual_dim <= 0 or any(len(vector) != actual_dim for vector in vectors):
             raise ValueError("嵌入服务返回的维度为空或不一致")
-        return vectors, actual_dim
+        leaf_vectors = iter(vectors)
+        aligned = [None if draft.level == "parent" else next(leaf_vectors) for draft in drafts]
+        return aligned, actual_dim
 
     async def _prepare(
         self, document_id: str, filename: str, content: bytes
-    ) -> tuple[list[ChunkDraft], list[list[float]], int]:
+    ) -> tuple[list[ChunkDraft], list[list[float] | None], int]:
         """解析 + 切块 + 嵌入，纯准备阶段：不碰已有索引。"""
         blocks = await self.deps.parser.parse(content, filename)
         drafts = chunk_blocks(
@@ -205,7 +218,7 @@ class IngestionPipeline:
                     for document in await self.deps.store.list_documents(tenant, kb_id)
                     if str(document["filename"]) != filename
                 ]
-                pairs: list[tuple[ChunkDraft, list[float]]] = []
+                pairs: list[tuple[ChunkDraft, list[float] | None]] = []
                 try:
                     for document in reusable:
                         raw = await self.deps.store.get_document_bytes(
@@ -401,6 +414,7 @@ class QAPipeline:
                 question=question,
                 thresholds=GateThresholds(
                     min_score=settings.evidence_min_score,
+                    lexical_min_overlap=settings.evidence_lexical_min_overlap,
                     min_margin=settings.evidence_min_margin,
                 ),
             )

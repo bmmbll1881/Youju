@@ -5,9 +5,24 @@ from __future__ import annotations
 import pytest
 
 from tests.support import make_settings
-from youju.config import production_problems
+from youju.config import Settings, production_problems
+from youju.domain.pipeline import answer_fingerprint
 
 pytestmark = pytest.mark.unit
+
+
+def test_lexical_overlap_default_and_environment(monkeypatch):
+    monkeypatch.delenv("YOUJU_EVIDENCE_LEXICAL_MIN_OVERLAP", raising=False)
+    assert Settings(_env_file=None).evidence_lexical_min_overlap == 0.60
+    monkeypatch.setenv("YOUJU_EVIDENCE_LEXICAL_MIN_OVERLAP", "0.75")
+    assert Settings(_env_file=None).evidence_lexical_min_overlap == 0.75
+    assert make_settings().evidence_lexical_min_overlap == 0.0
+
+
+def test_lexical_threshold_changes_answer_fingerprint():
+    assert answer_fingerprint(
+        make_settings(evidence_lexical_min_overlap=0.6)
+    ) != answer_fingerprint(make_settings(evidence_lexical_min_overlap=0.7))
 
 
 def test_cors_origins_are_trimmed_and_deduplicated_by_input():

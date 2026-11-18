@@ -93,6 +93,60 @@ async def test_parent_child_returns_parent_context_but_matches_children(
     assert len({item.chunk_id for item in evidence}) == len(evidence)
 
 
+@pytest.mark.parametrize("mode", ["rebuild", "incremental"])
+async def test_parent_embeddings_are_null_and_only_leaves_are_embedded(
+    store, cache, tenant, kb_id, db_settings, mode
+):
+    from sqlalchemy import text
+
+    settings = make_settings_for(db_settings)
+    if mode == "incremental":
+        await _ingest(store, cache, tenant, kb_id, settings=settings)
+    embedding = FakeEmbedding(16)
+    deps = make_dependencies(settings, store=store, cache=cache, embedding=embedding)
+    try:
+        result = await IngestionPipeline(deps).ingest(
+            tenant.context, kb_id, "new.md", CORPUS.encode("utf-8")
+        )
+    finally:
+        await deps.models.aclose()
+    assert result["mode"] == mode
+    meta = await store.active_index_version(tenant.context, kb_id)
+    table = meta["chunk_table"]
+    async with store.tenant_session(tenant.context) as session:
+        rows = (
+            (
+                await session.execute(
+                    text(
+                        f"SELECT text, level, embedding IS NULL AS no_vector, token_count "
+                        f"FROM {table} WHERE document_id = :doc ORDER BY ordinal"
+                    ),
+                    {"doc": result["document_id"]},
+                )
+            )
+            .mappings()
+            .all()
+        )
+        parent_postings = (
+            await session.execute(
+                text(
+                    f"SELECT count(*) FROM chunk_postings p JOIN {table} c ON c.id = p.chunk_id "
+                    "WHERE c.document_id = :doc AND c.level = 'parent'"
+                ),
+                {"doc": result["document_id"]},
+            )
+        ).scalar_one()
+    parents = [row for row in rows if row["level"] == "parent"]
+    leaves = [row for row in rows if row["level"] != "parent"]
+    assert parents and leaves
+    assert all(row["no_vector"] for row in parents)
+    assert all(not row["no_vector"] for row in leaves)
+    assert all(row["token_count"] > 0 for row in rows)
+    assert parent_postings == 0
+    assert [value for call in embedding.calls for value in call] == [row["text"] for row in leaves]
+    assert meta["embedding_dim"] == 16
+
+
 async def test_multi_query_fusion_uses_all_queries(store, cache, tenant, kb_id, db_settings):
     settings = make_settings_for(db_settings)
     await _ingest(store, cache, tenant, kb_id, settings=settings)

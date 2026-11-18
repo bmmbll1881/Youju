@@ -180,13 +180,13 @@ def _chunk_rows(
     tenant: TenantContext,
     index_id: str,
     dimension: int,
-    chunks: Sequence[tuple[ChunkDraft, list[float]]],
+    chunks: Sequence[tuple[ChunkDraft, list[float] | None]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """把块草稿转为批量 INSERT 参数（块 + 倒排）；写入前统一校验向量维度。"""
     rows: list[dict[str, Any]] = []
     postings: list[dict[str, Any]] = []
     for draft, vector in chunks:
-        if len(vector) != dimension:
+        if vector is not None and len(vector) != dimension:
             raise DimensionMismatch(f"写入向量 {len(vector)} 维与索引分表 {dimension} 维不一致")
         frequencies = term_frequencies(draft.text)
         rows.append(
@@ -202,7 +202,7 @@ def _chunk_rows(
                 "char_start": draft.source.char_start,
                 "char_end": draft.source.char_end,
                 "bbox": json.dumps(draft.source.bbox) if draft.source.bbox else None,
-                "embedding": _vector_literal(vector),
+                "embedding": _vector_literal(vector) if vector is not None else None,
                 "level": draft.level,
                 "parent_id": draft.parent_id,
                 "token_count": sum(frequencies.values()),
@@ -647,7 +647,7 @@ class PostgresStore:
         self,
         tenant: TenantContext,
         index_id: str,
-        chunks: Sequence[tuple[ChunkDraft, list[float]]],
+        chunks: Sequence[tuple[ChunkDraft, list[float] | None]],
     ) -> int:
         """全量替换某个索引版本的块（新建版本时使用）。"""
         table, dimension = await self._index_meta(tenant, index_id)
@@ -676,7 +676,7 @@ class PostgresStore:
         index_id: str,
         document_id: str,
         filename: str,
-        chunks: Sequence[tuple[ChunkDraft, list[float]]],
+        chunks: Sequence[tuple[ChunkDraft, list[float] | None]],
     ) -> int:
         """单文档的原子发布：旧同名版本让位 + 新块写入 + 内容代数推进，全在一个事务里。
 

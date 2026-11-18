@@ -1,12 +1,12 @@
-"""可溯源核心域：本项目唯一保留下来的旧资产，按新架构重写。
+"""可溯源核心域：证据门控、受约束生成与回答校验。
 
-四件事，缺一不可：
+核心步骤：
 
 1. **证据门控**：分数/分差/时间/实体约束不满足就拒答，并给出**具体**失败原因；
 2. **受约束生成**：模型只输出「每行一个断言 + 引用编号」的结构化 JSON，不许自由发挥；
-3. **四阶段引用校验**：引用格式 → 引用支撑 → 事实级「属性↔数值」绑定 → 派生数值重算；
-4. **派生数值重算**：差值与百分比不在原文里，只能从引用片段重新取两个值算出来比对，
-   字面匹配必然判错。这是「算出来的数也能复现」的关键。
+3. **引用与数值校验**：引用格式 → 引用支撑 → 属性/数值/单位/关系 → 派生重算；
+   差值与百分比从引用片段取值后重新计算，并与回答比对。
+4. **完成度与问句形态检查**：检查回答是否给出问题要求的派生结论或判定。
 
 不变量：非 success 状态不携带答案；结论行至少带一个 ``[Sx]``；校验与答案来自同一条链路。
 """
@@ -34,7 +34,7 @@ ENTITY_RE = re.compile(r"\b[A-Z]{1,4}[-]?\d{2,5}\b")
 
 FAILURE_ATTRIBUTION: dict[str, tuple[str, str]] = {
     "no_evidence": ("知识库中没有可召回的片段", "补充相关文档或检查索引版本"),
-    "low_score": ("最高语义分低于门控阈值", "换嵌入模型后重新标定阈值，或补充语料"),
+    "low_score": ("最高相关信号低于门控阈值", "按语料标定对应信号阈值"),
     "low_margin": ("候选之间分差不足，无法判定唯一证据", "提高 top_k 或引入精排"),
     "missing_entity": ("问句里的实体/时间约束在证据中找不到", "确认型号与期次，或补录对应文档"),
     "time_conflict": ("多条证据的时间约束互相冲突", "拆分成单期次问题"),
@@ -68,6 +68,7 @@ class ModelAbstained(GenerationError):
 class GateThresholds:
     min_score: float
     min_margin: float
+    lexical_min_overlap: float = 0.60
 
 
 def attribution(failure_type: str | None, detail: str) -> dict[str, str]:
@@ -97,29 +98,43 @@ def evaluate_gate(
 ) -> GateDecision:
     """按**检索给出的最终排序**判门控，不在这里重新排序。
 
-    旧实现按 ``dense_score`` 再排一次，等于把 RRF 与精排的结果丢掉：词法强命中的片段
-    ``dense_score`` 可能是 0，一重排就被判成低分拒答。现在排序权归检索，门控只做判定；
-    分数统一取 ``gate_score``（精排 sigmoid 优先，否则余弦），不跨量纲比较。
+    信号按精排、dense、纯词法覆盖率选择；词法使用独立阈值。
+    分差复用同一组相关信号，不使用 BM25 原始分数。
     """
     if not evidence:
         return GateDecision("abstain", "知识库中没有召回任何片段", "no_evidence", ())
     ranked = tuple(evidence)
-    top = ranked[0]
-    signal = "rerank" if top.rerank_score is not None else "dense"
-    if top.gate_score < thresholds.min_score:
+    terms = key_terms(question)
+
+    def relevance(item: Evidence) -> tuple[str, float]:
+        if item.rerank_score is not None:
+            return "rerank", item.rerank_score
+        if not item.channels or "dense" in item.channels:
+            return "dense", item.dense_score
+        if "bm25" in item.channels:
+            text = item.text.lower()
+            overlap = sum(term in text for term in terms) / len(terms) if terms else 0.0
+            return "lexical", overlap
+        return "dense", item.dense_score
+
+    signals = tuple(relevance(item) for item in ranked)
+    signal, score = signals[0]
+    min_score = thresholds.lexical_min_overlap if signal == "lexical" else thresholds.min_score
+    if score < min_score:
         return GateDecision(
             "abstain",
-            f"最高相关度 {top.gate_score:.3f} 低于阈值 "
-            f"{thresholds.min_score:.3f}（信号：{signal}）",
+            f"最高相关信号 {signal} 实际值 {score:.3f} 低于阈值 {min_score:.3f}",
             "low_score",
             ranked,
         )
     if len(ranked) > 1:
-        rest_mean = sum(item.gate_score for item in ranked[1:]) / (len(ranked) - 1)
-        if top.gate_score - rest_mean < thresholds.min_margin:
+        rest_mean = sum(value for _, value in signals[1:]) / (len(ranked) - 1)
+        margin = score - rest_mean
+        if margin < thresholds.min_margin:
             return GateDecision(
                 "clarify",
-                f"候选分差仅 {top.gate_score - rest_mean:.3f}，无法判定唯一证据（信号：{signal}）",
+                f"候选分差 {margin:.3f} 低于阈值 {thresholds.min_margin:.3f}，"
+                f"无法判定唯一证据（信号：{', '.join(name for name, _ in signals)}）",
                 "low_margin",
                 ranked,
             )

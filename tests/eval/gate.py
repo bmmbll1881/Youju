@@ -46,6 +46,7 @@ async def run_eval(
         chunk_overlap_chars=0,
         retrieve_top_k=5,
         evidence_min_score=0.0,
+        evidence_lexical_min_overlap=0.0,
         evidence_min_margin=0.0,
         query_rewrite=rewrite,
     )

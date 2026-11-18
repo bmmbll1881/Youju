@@ -76,6 +76,7 @@ class Settings(BaseSettings):
     query_rewrite: bool = False
     query_rewrite_max_queries: int = 3
     evidence_min_score: float = 0.20
+    evidence_lexical_min_overlap: float = 0.60
     evidence_min_margin: float = 0.10
     verifier_coverage_threshold: float = 0.50
     derived_tolerance: float = 0.02

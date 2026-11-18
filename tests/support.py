@@ -56,6 +56,7 @@ TEST_OVERRIDES: dict[str, Any] = {
     "retrieve_top_k": 5,
     "retrieve_candidates": 20,
     "evidence_min_score": 0.0,
+    "evidence_lexical_min_overlap": 0.0,
     "evidence_min_margin": 0.0,
     "verifier_coverage_threshold": 0.50,
     "derived_tolerance": 0.02,

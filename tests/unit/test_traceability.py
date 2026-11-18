@@ -27,13 +27,19 @@ REPORT_TEXT = (
 )
 
 
-def evidence(citation_id: str = "S1", text: str = REPORT_TEXT, score: float = 0.90) -> Evidence:
+def evidence(
+    citation_id: str = "S1",
+    text: str = REPORT_TEXT,
+    score: float = 0.90,
+    channels: tuple[str, ...] = (),
+) -> Evidence:
     return Evidence(
         citation_id=citation_id,
         chunk_id=f"chunk-{citation_id}",
         text=text,
         source=SourceRef(document_id="doc-1", filename="report.md", page_no=3),
         dense_score=score,
+        channels=channels,
     )
 
 
@@ -140,7 +146,114 @@ def test_gate_uses_rerank_score_when_present():
     assert "rerank" in decision.reason
 
 
+def test_gate_lexical_high_coverage_passes_independent_threshold():
+    item = evidence(text="alpha beta gamma", score=0.0, channels=("bm25",))
+    decision = evaluate_gate(
+        [item], question="alpha beta gamma", thresholds=GateThresholds(1.1, 0.0)
+    )
+    assert decision.route == "answer"
+
+
+def test_gate_lexical_low_coverage_abstains_independent_threshold():
+    item = evidence(text="alpha unrelated", score=0.99, channels=("bm25",))
+    decision = evaluate_gate(
+        [item], question="alpha beta gamma", thresholds=GateThresholds(0.0, 0.0)
+    )
+    assert decision.route == "abstain"
+    assert decision.failure_type == "low_score"
+    assert "lexical" in decision.reason
+    assert "0.333" in decision.reason
+    assert "0.600" in decision.reason
+
+
+@pytest.mark.parametrize(
+    ("text", "rerank", "route"),
+    [
+        ("alpha beta gamma", 0.0, "abstain"),
+        ("unrelated", 0.9, "answer"),
+    ],
+)
+def test_gate_rerank_takes_priority_over_lexical(text, rerank, route):
+    item = evidence(text=text, score=0.0, channels=("bm25",)).with_rerank(rerank)
+    decision = evaluate_gate(
+        [item], question="alpha beta gamma", thresholds=GateThresholds(0.2, 0.0)
+    )
+    assert decision.route == route
+    if route == "abstain":
+        assert decision.failure_type == "low_score"
+        assert "rerank" in decision.reason
+        assert "0.000" in decision.reason
+        assert "0.200" in decision.reason
+
+
+@pytest.mark.parametrize("channels", [(), ("dense",), ("dense", "bm25")])
+def test_gate_dense_uses_semantic_threshold(channels):
+    item = evidence(text="alpha beta gamma", score=0.1, channels=channels)
+    decision = evaluate_gate(
+        [item], question="alpha beta gamma", thresholds=GateThresholds(0.2, 0.0, 0.0)
+    )
+    assert decision.failure_type == "low_score"
+    assert "dense" in decision.reason
+    assert "0.100" in decision.reason
+    assert "0.200" in decision.reason
+
+
+def test_gate_margin_uses_channel_signals_and_preserves_order():
+    first = evidence("S1", "alpha beta gamma", 0.0, ("bm25",))
+    second = evidence("S2", "unrelated", 0.9, ("dense",))
+    decision = evaluate_gate(
+        [first, second], question="alpha beta gamma", thresholds=GateThresholds(0.2, 0.2)
+    )
+    assert decision.evidence == (first, second)
+    assert decision.failure_type == "low_margin"
+    assert "0.100" in decision.reason
+    assert "0.200" in decision.reason
+    assert "lexical, dense" in decision.reason
+
+
+def test_gate_lexical_without_content_terms_has_zero_overlap():
+    decision = evaluate_gate(
+        [evidence(channels=("bm25",))], question="123", thresholds=GateThresholds(0.0, 0.0)
+    )
+    assert decision.failure_type == "low_score"
+    assert "lexical" in decision.reason
+    assert "0.000" in decision.reason
+
+
 # ---------------------------------------------------------------- 四阶段校验
+
+
+@pytest.mark.parametrize(
+    ("channels", "rerank", "signal"),
+    [
+        ((), None, "dense"),
+        (("dense", "bm25"), None, "dense"),
+        (("bm25",), None, "lexical"),
+        (("bm25",), 0.0, "rerank"),
+    ],
+)
+def test_evidence_gate_signal_round_trip(channels, rerank, signal):
+    item = evidence(score=0.0, channels=channels)
+    if rerank is not None:
+        item = item.with_rerank(rerank)
+    payload = item.to_dict()
+    assert payload["gate_signal"] == signal
+    assert payload["gate_score"] == 0.0
+    assert Evidence.from_dict(payload) == item
+
+
+@pytest.mark.parametrize("rerank", [None, 0.0, 0.9])
+def test_evidence_missing_gate_signal_falls_back_to_rerank_or_dense(rerank):
+    item = evidence(channels=("bm25",))
+    if rerank is not None:
+        item = item.with_rerank(rerank)
+    payload = item.to_dict()
+    del payload["gate_signal"]
+    restored = Evidence.from_dict(payload)
+    expected = "rerank" if rerank is not None else "dense"
+    assert restored.gate_signal == expected
+    assert restored.to_dict()["gate_signal"] == expected
+    assert restored.channels == ("bm25",)
 
 
 def test_verify_claims_accepts_grounded_claim():

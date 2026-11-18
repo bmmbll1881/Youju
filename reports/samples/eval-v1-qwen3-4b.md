@@ -1,22 +1,17 @@
 # 真实模型评测报告
 
-> **固定版本证据（可公开查阅）**
-> - 代码提交：`b1ac78e`（`fix: label extractive fallback after verification failure`）
-> - 题集：`tests/eval/report.py::CASES`（20 题：15 可答 + 5 不可答）
-> - 模型：Ollama / chat `qwen3:4b` / embedding `qwen3-embedding:0.6b`（本机 CPU）
-> - 语料：5 篇自写中文业务文档，非客户数据
-> - 判定：规则式（`must_contain` / `must_not_contain` / 单位 / 方向），不使用裁判模型
-> - 脱敏：已移除 run_id；不含租户、密钥或本机路径
->
-> 这是**单次抽检**，不是回归门禁；稳定性由 `tests/eval/gate.py` 的 80 题确定性门禁保证。
-- 生成时间：2026-11-15 22:58:35
-- 模型：`ollama` / chat `qwen3:4b` / embedding `qwen3-embedding:0.6b`
-- 语料：5 份**自写的中文业务文档**（员工手册 / 差旅报销 / 财务简报 / SLA / 合同评审），非任何客户数据
-- 题量：20 题（可答 + 不可答混排）
-- 判定：规则式（答案须包含预期片段；不可答题须拒答），不使用裁判模型
+> 固定版本效果抽检；逐题结果与实测数据保留如下。确定性回归门禁入口为 `tests/eval/gate.py`，两类证据的适用范围见 README §6。
 
-> 这是**效果抽检**，不是回归门禁：真实模型有随机性，同一批题两次结果可能不同。
-> 工程稳定性由 `tests/eval/gate.py`（确定性 fake 模型）保证，两者互补。
+| 项目 | 口径 |
+|---|---|
+| 生成时间 | 2026-11-15 22:58:35 |
+| 代码提交 | `b1ac78e`（`fix: label extractive fallback after verification failure`） |
+| 模型 | Ollama / chat `qwen3:4b` / embedding `qwen3-embedding:0.6b`（本机；该次未记录硬件卸载状态） |
+| 题集 | `tests/eval/report.py::CASES`，20 题：15 可答 + 5 不可答 |
+| 语料 | 5 篇自写中文业务文档：员工手册 / 差旅报销 / 财务简报 / SLA / 合同评审；非客户数据 |
+| 判定 | 规则式：`must_contain` / `must_not_contain` / 单位 / 方向；答案包含预期片段，不可答题须拒答；未使用裁判模型 |
+| 脱敏 | 已移除 run_id；不含租户、密钥或本机路径 |
+| 不覆盖 | 单次小样本以外的模型泛化与重复运行稳定性；模型输出存在随机性。固定合成集的回归退化由 80 题确定性门禁检查 |
 
 ## 总览
 

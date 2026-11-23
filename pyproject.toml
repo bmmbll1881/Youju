@@ -19,6 +19,7 @@ dependencies = [
     "alembic>=1.14,<2",
     "redis>=5.2,<7",
     "httpx>=0.27,<1",
+    "mcp>=1.30,<2",
     "structlog>=24.4,<26",
     "opentelemetry-api>=1.28,<2",
     "opentelemetry-sdk>=1.28,<2",
@@ -45,6 +46,9 @@ test = [
 eval = [
     "ragas>=0.4.4,<0.5",
 ]
+
+[project.scripts]
+youju-mcp = "youju.mcp_server:main"
 
 [dependency-groups]
 dev = [

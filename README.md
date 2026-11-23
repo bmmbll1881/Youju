@@ -320,6 +320,27 @@ PostgreSQL 方案优先满足可追溯、多租户和发布一致性，减少跨
 | `GET /health/live` / `GET /health/ready` | 存活 / 就绪探针 |
 | `GET /docs` · `/openapi.json` · `/metrics` | 接口文档 / 契约 / Prometheus |
 
+### MCP stdio
+
+MCP server 使用同一 API Key 调用上述查询与运行记录接口，权限和租户隔离由 Youju API 执行。服务端配置 `YOUJU_MCP_BASE_URL`（默认 `http://localhost:8000`）、`YOUJU_MCP_API_KEY` 和可选 `YOUJU_MCP_TIMEOUT_SECONDS`（默认 `30`），然后运行 `uv run youju-mcp`。stdio 工具为 `query_knowledge(question, knowledge_base_id)` 与 `get_query_run(run_id)`。
+
+LocalLife 等 stdio 客户端可配置为：
+
+```json
+{
+  "mcpServers": {
+    "youju": {
+      "command": "uv",
+      "args": ["run", "--project", "<youju-project-path>", "youju-mcp"],
+      "env": {
+        "YOUJU_MCP_BASE_URL": "http://localhost:8000",
+        "YOUJU_MCP_API_KEY": "<api-key>"
+      }
+    }
+  }
+}
+```
+
 ```bash
 curl -X POST http://localhost:8000/v1/knowledge-bases \
   -H "X-API-Key: $YOUJU_BOOTSTRAP_API_KEY" -H 'Content-Type: application/json' \

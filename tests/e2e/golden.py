@@ -1,7 +1,12 @@
-"""可复现 golden set：4 个知识库 × 2 份文档 × 8 条事实 = 64 取值题 + 16 拒答题。
+"""可复现 golden set：4 个知识库 × 2 份文档 × 8 条事实 = 64 取值题 + 20 拒答题。
 
 语料与答案全部由模板生成，不写死几十条 JSON；每个数值在全局唯一，
 因此「检索是否命中 gold 片段」可以精确判定，指标不会因重复数值而虚高。
+
+拒答题分两类：
+* ``out``：完全离题（量子纠缠、火星车），检验检索层能不能不给证据；
+* ``unwritten``：同域同期间的措辞、但问的指标语料里没有（例如 finance 库问
+  「员工人数」）。检索照样返回高分的相邻指标，检验生成与校验层不会拿相邻指标顶替。
 """
 
 from __future__ import annotations
@@ -30,6 +35,15 @@ OUT_OF_SCOPE_QUESTIONS = (
     "深海热液喷口的生态系统如何形成？",
     "简述中世纪欧洲锻甲工艺的演变。",
 )
+
+# 每个库问一个它没有的指标：措辞、期间与库内文档同构，检索不会空手，
+# 但答案确实没写在语料里，只能拒答。
+UNWRITTEN_METRIC = {
+    "finance": "员工人数",
+    "hr": "合规得分",
+    "product": "纠纷件数",
+    "legal": "崩溃率",
+}
 
 
 def fact_value(domain: str, period_index: int, metric_index: int) -> int:
@@ -72,6 +86,16 @@ def build_golden() -> dict[str, Any]:
                     "gold_terms": (),
                 }
             )
+        cases.append(
+            {
+                "id": f"{domain}-unwritten",
+                "kb": domain,
+                "kind": "abstain",
+                "question": f"{PERIODS[2]}{UNWRITTEN_METRIC[domain]}是多少？",
+                "gold_value": "",
+                "gold_terms": (),
+            }
+        )
         knowledge_bases.append({"name": domain, "documents": documents})
 
     return {"knowledge_bases": knowledge_bases, "cases": cases}

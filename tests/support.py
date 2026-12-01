@@ -200,25 +200,58 @@ def _bigram_overlap(left: str, right: str) -> float:
     return len(left_grams & right_grams) / len(left_grams)
 
 
+# 期间、疑问尾巴这类脚手架各句都有，拿它算重合会把「问的是什么」淹掉：
+# 「2025 年第三季度」一重合，句子换成毛利率也照样过线。
+_QUESTION_SCAFFOLD = (
+    "第一季度",
+    "第二季度",
+    "第三季度",
+    "第四季度",
+    "年度",
+    "季度",
+    "是多少",
+    "多少",
+    "是什么",
+    "怎么样",
+    "如何",
+    "请问",
+)
+
+
+def _asked_terms(question: str) -> set[str]:
+    """问题里真正在问的内容词二元组：去掉年份数字、期次与疑问尾巴。"""
+    stripped = re.sub(r"[0-9]+", "", question)
+    for token in _QUESTION_SCAFFOLD:
+        stripped = stripped.replace(token, "")
+    chars = re.sub(r"[^\u4e00-\u9fff]", "", stripped).replace("年", "")
+    return {chars[i : i + 2] for i in range(len(chars) - 1)}
+
+
+_EVIDENCE_BLOCK = re.compile(r"\[S(\d+)\][^\n]*\n(.*?)(?=\n\[S\d+\]|\Z)", re.DOTALL)
+
+
 def default_chat_handler(question: str, evidence_text: str) -> dict[str, Any]:
     """模拟「模型依据证据作答、证据不足返回空 claims」的契约行为。
 
-    从 top1 证据里挑与问题字面重合最高的整句作为断言：天然带引用、数字可回查，
-    能覆盖生成主路径；标题行因重合度低不会被误选。全部句子重合过低时返回
-    ``{"claims": []}``，触发 ``ModelAbstained`` 拒答。
+    在所有证据块里挑既回答了问题、又与问题字面重合最高的整句作为断言：天然带引用、
+    数字可回查。只选命中问题内容词的句子——期间、疑问词不算内容词，否则「问毛利率
+    答净利润」这种错位会因为「2025 年第三季度」重合而过线。没有句子命中内容词时
+    返回空 claims，触发 ``ModelAbstained`` 拒答。
     """
-    match = re.search(r"\[S(\d+)\][^\n]*\n(.*?)(?=\n\[S\d+\]|\Z)", evidence_text, re.DOTALL)
-    if match is None:
+    asked = _asked_terms(question)
+    candidates: list[tuple[str, str]] = []
+    for block in _EVIDENCE_BLOCK.finditer(evidence_text):
+        citation = f"S{block.group(1)}"
+        for line in re.split(r"(?<=[。！？；.!?])\s*|\n", block.group(2)):
+            sentence = line.strip()
+            if len(sentence) >= 8 and (not asked or asked & _asked_terms(sentence)):
+                candidates.append((citation, sentence))
+    if not candidates:
         return {"claims": []}
-    sentences = [
-        line.strip()
-        for line in re.split(r"(?<=[。！？；.!?])\s*|\n", match.group(2))
-        if len(line.strip()) >= 8
-    ]
-    best = max(sentences, key=lambda line: _bigram_overlap(question, line), default="")
-    if not best or _bigram_overlap(question, best) < 0.20:
+    citation, best = max(candidates, key=lambda item: _bigram_overlap(question, item[1]))
+    if _bigram_overlap(question, best) < 0.20:
         return {"claims": []}
-    return {"claims": [{"text": best, "citations": [f"S{match.group(1)}"], "derived": False}]}
+    return {"claims": [{"text": best, "citations": [citation], "derived": False}]}
 
 
 ChatHandler = Callable[[str, str], dict[str, Any] | Exception]

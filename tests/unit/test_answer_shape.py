@@ -176,7 +176,7 @@ def test_unspecified_is_not_an_answer_to_a_fact_question():
         [evidence("一线城市住宿上限为 600 元。")],
     )
     assert not ok
-    assert "是非题" in reason
+    assert reason == "证据不足以直接回答该问题"
 
 
 def test_rejection_points_at_the_evidence_to_read():

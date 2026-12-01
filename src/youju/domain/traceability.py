@@ -855,9 +855,9 @@ def check_answer_shape(
         return True, ""
 
     if not is_yes_no(question) and _declares_unspecified(answer):
-        # 「未明确规定」是是非题的合法答复之一；事实题这么说等于没答，
-        # 按契约应返回空断言、由门控给出拒答原因。
-        return False, "「文档未明确规定」只适用于是非题；本题要按证据作答，证据不足时应返回空断言"
+        # 「未明确规定」是是非题的合法答复之一；事实题这么说等于没答。
+        # 这种形态在事实题上无法用覆盖率或数值校验独立复核，只能按拒答处理。
+        return False, "证据不足以直接回答该问题"
 
     cjk_chars = sum(1 for char in answer if "\u4e00" <= char <= "\u9fff")
     if cjk_chars >= _MIN_TOPIC_CHARS:

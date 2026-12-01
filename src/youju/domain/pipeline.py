@@ -522,6 +522,13 @@ class QAPipeline:
             shaped, shape_reason = check_answer_shape(question, claims, decision.evidence)
             if not shaped:
                 VERIFICATION_FAILURES.labels(stage="answer_shape").inc()
+                # 对外只说「证据不足」，具体是形态判死还是主题跑偏留在日志里，
+                # 否则事实题里的「未明确规定」会带着契约话术出现在响应中。
+                log.info(
+                    "answer_shape_rejected",
+                    reason=shape_reason,
+                    claims=[claim.text for claim in claims][:3],
+                )
                 return await self._finish(
                     tenant,
                     question,

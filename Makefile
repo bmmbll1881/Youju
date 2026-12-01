@@ -31,7 +31,7 @@ migrate: ## 执行数据库迁移
 test: ## 全量测试 + 覆盖率门禁（85%，与 CI 一致）
 	$(PY) pytest tests -q --cov=youju --cov-report=term --cov-fail-under=85
 
-eval: ## 检索/答案质量回归门禁（80 题 / 4 库）
+eval: ## 检索/答案质量回归门禁（84 题 / 4 库）
 	$(PY) python -m tests.eval.gate --enforce
 
 eval-update: ## 重新生成评测基线（改动后必须人工 review 再入库）

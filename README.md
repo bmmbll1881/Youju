@@ -105,7 +105,7 @@ LocalLife 等 stdio 客户端可配置为：
 | 当前全量回归 | **268 项收集、266 通过、1 跳过、1 未选中（`-m "not live"`），代码覆盖率 92.95%**。 |
 | [合成语料门禁](reports/verification/closeout-eval-v1.json) · [故障门禁](reports/verification/closeout-degraded-v1.json) | 80 题确定性评测，正常通过，注入劣化后阻断。 |
 | [真实模型抽检](reports/samples/eval-v1-qwen3-4b.md) | 历史记录，`qwen3:4b` 的 20 题抽检。 |
-| [三幕演示](reports/demo/traceability.json) · [固定原始样例](reports/samples/demo-v1.json) | 真实 PostgreSQL/pgvector 与 Redis，可控模型替身。2026-11-23 对 `9be8e1e` 核对正常回答、原文与运行回查、未完成拒答、更新失败后旧版本未命中缓存仍可查询。 |
+| [三幕演示](reports/demo/traceability.json) · [固定原始样例](reports/samples/demo-v1.json) | 真实 PostgreSQL/pgvector 与 Redis，可控模型替身。2026-12-01 对 `fd9dbef` 核对正常回答、原文与运行回查、未完成拒答、更新失败后旧版本未命中缓存仍可查询。 |
 
 [演示手册](docs/demo.md)包含测试服务要求与命令。`uv run --locked pytest tests/unit -q` 运行 198 项不依赖外部存储的单元测试。
 

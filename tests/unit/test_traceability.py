@@ -359,6 +359,34 @@ def test_unspecified_claim_is_exempt_from_coverage_but_not_from_numbers():
     assert "800" in smuggled.failures[0]
 
 
+def test_deictic_year_words_are_not_treated_as_numeric_quantities():
+    """「下一年 / 上一年 / 这一年」不是数量「1 年」，证据没写「一年」也不该误拒。"""
+    unspec = verify_claims(
+        [Claim("文档未明确规定年假能否结转至下一年。", ("S1",))],
+        [evidence(text="员工享有带薪年假。年假当年有效。")],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert unspec.ok, unspec.failures
+
+    grounded = verify_claims(
+        [Claim("年假当年有效，不可结转至下一年。", ("S1",))],
+        [evidence(text="年假当年有效，不可结转。")],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert grounded.ok, grounded.failures
+
+    real_one_year = verify_claims(
+        [Claim("年假有效期为一年。", ("S1",))],
+        [evidence(text="年假有效期为两年。")],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert not real_one_year.ok
+    assert any("数值 一" in failure for failure in real_one_year.failures)
+
+
 @pytest.mark.parametrize(
     ("text", "source_text", "amount"),
     [

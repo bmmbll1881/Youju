@@ -179,6 +179,24 @@ def test_unspecified_is_not_an_answer_to_a_fact_question():
     assert reason == "证据不足以直接回答该问题"
 
 
+def test_unspecified_echoing_question_modal_still_checks_evidence():
+    """「未明确规定是否可以……」复述了提问里的「可以」，不能绕过强判定词检查。"""
+    ok, reason = check_answer_shape(
+        "年假可以结转到下一年吗？",
+        claims("文档未明确规定年假是否可以结转。"),
+        [evidence("年假当年有效，不得结转至下一年。")],
+    )
+    assert not ok
+    assert "判定" in reason
+
+    ok_silent, _ = check_answer_shape(
+        "年假可以结转到下一年吗？",
+        claims("文档未明确规定年假是否可以结转。"),
+        [evidence("员工入职满一年享有 5 天带薪年假。年假当年有效。")],
+    )
+    assert ok_silent
+
+
 def test_rejection_points_at_the_evidence_to_read():
     """拒答不是黑箱：要告诉用户哪条证据提到了关键词、但没给判定。"""
     ok, reason = check_answer_shape(

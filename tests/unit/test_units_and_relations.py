@@ -104,6 +104,13 @@ def test_relation_synonyms_are_accepted():
     assert report.ok, report.failures
 
 
+def test_relation_negated_modal_is_classified_as_forbidden():
+    """「不可 / 不能」属于禁止而不是允许，不能被「可以 / 可」子串误判。"""
+    report = _verify(Claim("该类费用可以报销 600 元。", ("S1",)), "该类费用不可报销 600 元。")
+    assert not report.ok
+    assert "关系词" in report.failures[0]
+
+
 def test_relation_out_of_scope_is_not_guessed():
     """没有数字可绑的关系（「允许/禁止」）不在覆盖范围内，宁可不管也不乱判。"""
     text = "休息日加班优先安排调休。"
@@ -195,3 +202,26 @@ def test_percentage_request_requires_percent_unit():
     report = verify_claims([claim], [_evidence()], coverage_threshold=0.5, derived_tolerance=0.02)
     assert not report.ok
     assert "%" in report.failures[0] or "百分点" in report.failures[0]
+
+
+def test_request_coverage_accepts_matching_claim_after_other_derived_claim():
+    """第一条派生是 delta、第二条才是 percentage 时，不能在第一条就提前判死。"""
+    claims = [
+        _delta_claim("第四季度营业收入比第三季度增长 160 万元。"),
+        Claim(
+            text="第四季度营业收入增长率为 14.29%。",
+            citations=("S1",),
+            derived=True,
+            derived_spec={
+                "kind": "percentage",
+                "left_citation": "S1",
+                "right_citation": "S1",
+                "left_value": "1280",
+                "right_value": "1120",
+            },
+        ),
+    ]
+    covered, reason = check_request_coverage(
+        "第四季度营业收入的增长率是多少？", claims, [_evidence()], tolerance=0.02
+    )
+    assert covered, reason

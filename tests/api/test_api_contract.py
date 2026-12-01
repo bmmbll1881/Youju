@@ -3,11 +3,45 @@
 from __future__ import annotations
 
 import pytest
+from fastapi.testclient import TestClient
+from prometheus_client import CollectorRegistry, Counter
 
 from tests.conftest import SAMPLE_DOCUMENT
 from tests.support import make_client, make_settings, unique
+from youju.api.app import app
 
 pytestmark = pytest.mark.api
+
+
+def test_request_metrics_use_route_templates(monkeypatch):
+    requests = Counter(
+        "test_requests", "HTTP requests", ("route", "status"), registry=CollectorRegistry()
+    )
+    monkeypatch.setattr("youju.api.app.REQUESTS", requests)
+    client = TestClient(app)
+    try:
+        for run_id in (
+            "00000000-0000-0000-0000-000000000001",
+            "00000000-0000-0000-0000-000000000002",
+        ):
+            assert client.get(f"/v1/runs/{run_id}").status_code == 401
+        assert client.get("/missing-one").status_code == 404
+        assert client.get("/missing-two").status_code == 404
+        assert client.get("/health/live").status_code == 200
+    finally:
+        client.close()
+
+    totals = {
+        (sample.labels["route"], sample.labels["status"]): sample.value
+        for metric in requests.collect()
+        for sample in metric.samples
+        if sample.name == "test_requests_total"
+    }
+    assert totals == {
+        ("/v1/runs/{run_id}", "401"): 2,
+        ("unmatched", "404"): 2,
+        ("/health/live", "200"): 1,
+    }
 
 
 async def test_openapi_contract_and_probes(ingested):

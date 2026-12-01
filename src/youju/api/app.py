@@ -96,7 +96,8 @@ async def trace_middleware(request: Request, call_next: Any) -> Any:
     request.state.trace_id = trace_id
     response = await call_next(request)
     response.headers["X-Trace-Id"] = trace_id
-    REQUESTS.labels(route=request.url.path, status=str(response.status_code)).inc()
+    route = getattr(request.scope.get("route"), "path", None) or "unmatched"
+    REQUESTS.labels(route=route, status=str(response.status_code)).inc()
     return response
 
 

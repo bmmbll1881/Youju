@@ -1,6 +1,6 @@
 # 有据 2.0 · 生产拓扑
 # 应用无状态（可多副本）；状态全部外置到 PG（含原始文件）/ Redis。
-# 容器化是最终验证阶段：本机联调阶段 0-5 用原生服务，最后再跑本文件（见 README.md §5）。
+# 容器化是最终验证阶段：本机联调阶段 0-5 用原生服务，最后再跑本文件（见 README.md「本地运行」）。
 # Ollama 仅为本地调试后端，放在 debug profile 里；生产用 openai-compatible 指向推理网关。
 
 services:
@@ -15,7 +15,7 @@ services:
       YOUJU_APP_PASSWORD: ${YOUJU_DB_PASSWORD:-youju}
     volumes:
       - pg-data:/var/lib/postgresql/data
-      # 首次初始化建角色；已有数据卷需手动再跑一次（幂等，README §5.5）
+      # 首次初始化建角色；已有数据卷需手动再跑一次（幂等，见 README.md「本地运行」）
       - ./docker/postgres-init.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U youju -d youju"]

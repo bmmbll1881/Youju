@@ -28,6 +28,9 @@ data/
 dump.rdb
 # 临时报告默认忽略；仅允许固定演示、评测及最终验证证据。
 reports/*
+!reports/demo/
+reports/demo/*
+!reports/demo/traceability.json
 !reports/samples/
 reports/samples/*
 !reports/samples/demo-v1.json

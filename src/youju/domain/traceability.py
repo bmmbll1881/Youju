@@ -325,9 +325,12 @@ def extract_quantities(text: str) -> list[Quantity]:
     """抽取阿拉伯数字，以及带明确单位的中文整数。"""
     items: list[Quantity] = []
     for match in QUANTITY_RE.finditer(text):
+        chinese = match.group("chinese")
+        if chinese == "一" and match.start() > 0 and text[match.start() - 1] in "上下这那哪同":
+            continue
         percentage = match.group("percentage")
         bare_amount = match.group("bare_amount")
-        raw = percentage or match.group("chinese") or bare_amount or match.group("value")
+        raw = percentage or chinese or bare_amount or match.group("value")
         value = float(raw) if raw[0].isascii() else _chinese_number(raw)
         items.append(
             Quantity(
@@ -358,7 +361,7 @@ def _same_amount(left: Quantity, right: Quantity) -> bool:
 _RELATION_GROUPS: dict[str, tuple[str, ...]] = {
     "上限": ("不超过", "不得超过", "最多", "不高于", "上限为", "上限"),
     "下限": ("不低于", "不得低于", "至少", "不少于", "下限为", "下限"),
-    "禁止": ("禁止", "严禁", "不允许", "不得"),
+    "禁止": ("禁止", "严禁", "不允许", "不得", "不可以", "不可", "不能"),
     "允许": ("允许", "可以", "可"),
     "超过": ("超过", "超出", "大于"),
     "低于": ("低于", "少于", "小于"),
@@ -619,18 +622,23 @@ def check_request_coverage(
     derived = [claim for claim in claims if claim.derived]
     if not derived:
         return False, (f"问题要求{spec.label}，但答案没有给出派生结论（只返回了原文片段）")
+    last_reason = f"答案里的派生结论无法重算，不能算作回答了{spec.label}"
     for claim in derived:
         actual, reason = _recompute(claim, evidence_map)
         if actual is None:
-            return False, f"派生结论无法重算：{reason}"
+            last_reason = f"派生结论无法重算：{reason}"
+            continue
         if claim.derived_spec.get("kind") != spec.kind:
-            return False, (
+            last_reason = (
                 f"问题要求{spec.label}，但派生结论的计算类型是 {claim.derived_spec.get('kind')}"
             )
+            continue
         if spec.direction == "increase" and actual <= 0:
-            return False, f"问题问的是增长，但重算结果是 {actual:.4f}（非正数）"
+            last_reason = f"问题问的是增长，但重算结果是 {actual:.4f}（非正数）"
+            continue
         if spec.direction == "decrease" and actual >= 0:
-            return False, f"问题问的是下降，但重算结果是 {actual:.4f}（非负数）"
+            last_reason = f"问题问的是下降，但重算结果是 {actual:.4f}（非负数）"
+            continue
         matched = [
             item
             for item in extract_quantities(claim.text)
@@ -638,9 +646,10 @@ def check_request_coverage(
             or abs(item.value - abs(actual)) <= max(tolerance, 0.02)
         ]
         if not matched:
-            return False, "派生结论的数值与重算结果不一致"
+            last_reason = "派生结论的数值与重算结果不一致"
+            continue
         return True, ""
-    return False, f"答案里的派生结论无法重算，不能算作回答了{spec.label}"
+    return False, last_reason
 
 
 # ---------------------------------------------------------------- 问题形态与断言形态
@@ -868,15 +877,18 @@ def check_answer_shape(
                 f"（{'、'.join(terms[:4])}）"
             )
 
-    if not is_yes_no(question) or _has_judgement(answer):
+    if not is_yes_no(question):
         return True, ""
 
     evidence_map = {item.citation_id: item for item in evidence}
     cited_text = " ".join(
         evidence_map[cid].text for claim in claims for cid in claim.citations if cid in evidence_map
     )
-    if _declares_unspecified(answer) and not any(word in cited_text for word in _EXPLICIT_MODALS):
-        # 证据里真的没有规定，模型如实说「没写」——这比硬给一个「可以/不可以」更可信。
+    if _declares_unspecified(answer):
+        if not any(word in cited_text for word in _EXPLICIT_MODALS):
+            # 证据里真的没有规定，模型如实说「没写」——这比硬给一个「可以/不可以」更可信。
+            return True, ""
+    elif _has_judgement(answer):
         return True, ""
 
     hint = ""

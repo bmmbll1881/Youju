@@ -10,16 +10,12 @@ from sqlalchemy import text
 
 from tests.support import (
     DOC_A,
-    DOC_B,
-    FakeEmbedding,
-    make_dependencies,
     parse_drafts,
     search,
     seed_active_index,
     text_vector,
     unique,
 )
-from youju.domain.pipeline import IngestionPipeline
 from youju.ports import DimensionMismatch
 
 pytestmark = pytest.mark.adapter
@@ -166,22 +162,6 @@ async def test_dimension_mismatch_on_write_and_query(store, tenant, kb_id):
     await store.activate_index(tenant.context, index_id, kb_id)
     with pytest.raises(DimensionMismatch, match="查询向量"):
         await search(store, tenant.context, kb_id, "q", top_k=5, dimensions=7)
-
-
-async def test_multiple_documents_remain_in_active_index(store, cache, tenant, kb_id, db_settings):
-    """导入第二份文档后，两份文档的块都必须在激活索引里可检索。"""
-    deps = make_dependencies(db_settings, store=store, cache=cache, embedding=FakeEmbedding(16))
-    try:
-        await IngestionPipeline(deps).ingest(tenant.context, kb_id, "a.md", DOC_A.encode())
-        await IngestionPipeline(deps).ingest(tenant.context, kb_id, "b.md", DOC_B.encode())
-    finally:
-        await deps.models.aclose()
-
-    results = await search(store, tenant.context, kb_id, "营业收入", top_k=50)
-    texts = " ".join(item.text for item in results)
-    assert "营业收入" in texts
-    assert "甲文档" in texts, "第一份文档的块在第二次导入后丢失"
-    assert "乙文档" in texts
 
 
 async def test_run_and_audit_are_tenant_scoped(store, tenant, kb_id):

@@ -142,10 +142,12 @@ async def test_fake_derived_number_is_rejected(store, cache, tenant, kb_id):
     result = await _run_derived_claim(
         store, cache, tenant, kb_id, "第三季度营业收入较第二季度增长 999 万元。"
     )
-    # 造假断言未通过四阶段校验，降级抽取式后答案仍必须来自原文
-    assert "999" not in (result.answer or "")
-    if result.status == "success":
-        assert "[S1]" in result.answer
+    # 造假断言重算不过，降级抽取式也补不出差值：请求按「没回答问题」拒答，
+    # 编出来的数字一个都不能进答案。
+    assert result.status == "abstain"
+    assert result.failure_type == "incomplete_answer"
+    assert result.answer is None
+    assert "999" not in (result.reason or "")
 
 
 async def test_out_of_scope_question_abstains_with_reason(store, cache, tenant, kb_id):
@@ -167,6 +169,7 @@ async def test_low_score_gate_abstains(store, cache, tenant, kb_id):
     )
     assert result.status == "abstain"
     assert result.failure_type == "low_score"
+    assert result.answer is None
     assert "阈值" in result.reason
 
 
@@ -174,6 +177,7 @@ async def test_time_conflict_abstains_with_missing_constraint(store, cache, tena
     result = await run_flow(store, cache, tenant, kb_id, "2024 年营业收入是多少？")
     assert result.status == "abstain"
     assert result.failure_type == "missing_entity"
+    assert result.answer is None
     assert "2024" in result.reason
 
 
@@ -206,15 +210,3 @@ async def test_model_outage_abstains_without_5xx(store, cache, tenant, kb_id):
     assert result.status == "abstain"
     assert result.answer is None
     assert result.failure_type == "upstream_error"
-
-
-async def test_every_non_success_result_has_no_answer(store, cache, tenant, kb_id):
-    """不变量：非 success 状态绝不携带答案（跨多条拒答路径）。"""
-    questions = [
-        "请解释量子纠缠实验装置的关键细节。",
-        "2024 年营业收入是多少？",
-    ]
-    for question in questions:
-        result = await run_flow(store, cache, tenant, kb_id, question)
-        assert result.status != "success"
-        assert result.answer is None

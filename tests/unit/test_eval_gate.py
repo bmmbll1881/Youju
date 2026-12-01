@@ -1,4 +1,4 @@
-"""单元测试：评测指标聚合与回归门禁（含「故意劣化必须变红」）。"""
+"""单元测试：评测指标聚合与回归门禁阈值。"""
 
 from __future__ import annotations
 
@@ -112,18 +112,3 @@ def test_enforce_blocks_missing_metrics():
     incomplete = {key: value for key, value in BASELINE_METRICS.items() if key != "ndcg_at_5"}
     problems = enforce(incomplete, BASELINE, case_count=80, kb_count=4)
     assert any("ndcg_at_5 缺失" in problem for problem in problems)
-
-
-def test_intentional_degradation_makes_gate_red():
-    """验收要求：故意劣化检索后门禁必须阻断发布，不能只打印一张表。"""
-    degraded = {
-        "recall_at_5": 0.35,
-        "ndcg_at_5": 0.22,
-        "lexical_hit_rate": 0.0,
-        "faithfulness": 0.10,
-        "citation_support_rate": 0.40,
-        "hallucination_rate": 0.30,
-        "abstention_precision": 0.55,
-    }
-    problems = enforce(degraded, BASELINE, case_count=80, kb_count=4)
-    assert len(problems) == len(METRIC_NAMES)

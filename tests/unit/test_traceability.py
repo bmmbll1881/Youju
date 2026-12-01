@@ -124,6 +124,23 @@ def test_gate_missing_entity_constraint():
     assert "2024" in decision.reason
 
 
+@pytest.mark.parametrize(
+    ("question_year", "evidence_year", "expected_route"),
+    [
+        ("2025 年", "2025年", "answer"),
+        ("2025年", "2025\u3000年", "answer"),
+        ("2025 年", "2024年", "abstain"),
+    ],
+)
+def test_gate_normalizes_year_whitespace(question_year, evidence_year, expected_route):
+    decision = evaluate_gate(
+        [evidence(text=f"{evidence_year}营业收入为100万元。")],
+        question=f"{question_year}营业收入是多少？",
+        thresholds=thresholds(),
+    )
+    assert decision.route == expected_route
+
+
 def test_gate_keeps_retrieval_order_instead_of_resorting():
     """排序权归检索（RRF + 精排），门控不得按 dense 再排一次。
 

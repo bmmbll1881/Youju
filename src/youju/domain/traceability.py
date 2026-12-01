@@ -30,6 +30,7 @@ CITATION_RE = re.compile(r"\[S(\d+)\]")
 NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
 WORD_RE = re.compile(r"[a-zA-Z0-9]+|[\u4e00-\u9fff]")
 TIME_RE = re.compile(r"(?:19|20)\d{2}\s*年?|(?:第[一二三四]季度|Q[1-4])", re.IGNORECASE)
+YEAR_WHITESPACE_RE = re.compile(r"((?:19|20)\d{2})\s+(?=年)")
 ENTITY_RE = re.compile(r"\b[A-Z]{1,4}[-]?\d{2,5}\b")
 
 FAILURE_ATTRIBUTION: dict[str, tuple[str, str]] = {
@@ -85,7 +86,7 @@ def attribution(failure_type: str | None, detail: str) -> dict[str, str]:
 
 def extract_constraints(question: str) -> tuple[str, ...]:
     """抽出问句里必须被证据满足的时间与型号 token。"""
-    tokens = [item.strip() for item in TIME_RE.findall(question)]
+    tokens = [YEAR_WHITESPACE_RE.sub(r"\1", item.strip()) for item in TIME_RE.findall(question)]
     tokens.extend(item.strip() for item in ENTITY_RE.findall(question))
     return tuple(dict.fromkeys(token for token in tokens if token))
 
@@ -140,8 +141,8 @@ def evaluate_gate(
             )
     constraints = extract_constraints(question)
     if constraints:
-        head = " ".join(item.text for item in ranked[:3])
-        missing = [token for token in constraints if token.lower() not in head.lower()]
+        head = " ".join(YEAR_WHITESPACE_RE.sub(r"\1", item.text) for item in ranked[:3]).lower()
+        missing = [token for token in constraints if token.lower() not in head]
         if missing:
             return GateDecision(
                 "abstain",

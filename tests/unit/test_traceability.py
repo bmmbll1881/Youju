@@ -125,17 +125,24 @@ def test_gate_missing_entity_constraint():
 
 
 @pytest.mark.parametrize(
-    ("question_year", "evidence_year", "expected_route"),
+    ("question_time", "evidence_time", "expected_route"),
     [
         ("2025 年", "2025年", "answer"),
         ("2025年", "2025\u3000年", "answer"),
         ("2025 年", "2024年", "abstain"),
+        ("2025 年第 三 季度", "2025年第三季度", "answer"),
+        ("第三季度", "第\u3000三季\n度", "answer"),
+        ("2025 年第 三 季度", "2025年第二季度", "abstain"),
+        ("Q 3", "q3", "answer"),
+        ("Q3", "q 2", "abstain"),
+        ("Q30", "Q 30", "abstain"),
+        ("Q3１", "Q 3１", "abstain"),
     ],
 )
-def test_gate_normalizes_year_whitespace(question_year, evidence_year, expected_route):
+def test_gate_normalizes_time_whitespace(question_time, evidence_time, expected_route):
     decision = evaluate_gate(
-        [evidence(text=f"{evidence_year}营业收入为100万元。")],
-        question=f"{question_year}营业收入是多少？",
+        [evidence(text=f"{evidence_time}营业收入为100万元。")],
+        question=f"{question_time}营业收入是多少？",
         thresholds=thresholds(),
     )
     assert decision.route == expected_route

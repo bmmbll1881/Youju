@@ -549,9 +549,13 @@ def verify_claims(
             quantities = extract_quantities(claim.text)
             claim_prose = QUANTITY_RE.sub(" ", claim.text)
             cited_prose = QUANTITY_RE.sub(" ", cited_text)
+            # 只有「陈述了具体数值」才取消「未明确规定」的豁免。时间量不算：
+            # 「文档未明确规定能否结转至下一年」里的「一」会被当成时间量，
+            # 若按数值对待，这条如实说「没规定」的答复就会被覆盖率判死。
+            numeric = any(item.dimension != "time" for item in quantities)
             if (
                 _words(claim_prose)
-                and (quantities or not _declares_unspecified(claim.text))
+                and (numeric or not _declares_unspecified(claim.text))
                 and _coverage(claim_prose, cited_prose) < coverage_threshold
             ):
                 failures.append(f"第 {line} 行与引用片段的字符覆盖率不足")

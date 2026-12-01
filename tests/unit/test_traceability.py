@@ -338,6 +338,27 @@ def test_verify_claims_rejects_unsupported_text(text):
     assert "覆盖率不足" in report.failures[0]
 
 
+def test_unspecified_claim_is_exempt_from_coverage_but_not_from_numbers():
+    """「未明确规定」本身就是在说证据里没这句话，不适用覆盖率；夹带数值照样拦。"""
+    source = evidence(text="一线城市住宿上限为 600 元。")
+    honest = verify_claims(
+        [Claim("文档未明确规定住宿费能否报销。", ("S1",))],
+        [source],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert honest.ok, honest.failures
+
+    smuggled = verify_claims(
+        [Claim("文档未明确规定住宿上限为 800 元。", ("S1",))],
+        [source],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert not smuggled.ok
+    assert "800" in smuggled.failures[0]
+
+
 @pytest.mark.parametrize(
     ("text", "source_text", "amount"),
     [

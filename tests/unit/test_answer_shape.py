@@ -168,6 +168,17 @@ def test_plain_facts_are_still_rejected_even_when_unspecified_is_allowed():
     assert not ok
 
 
+def test_unspecified_is_not_an_answer_to_a_fact_question():
+    """事实题没有「未明确规定」这个选项：该按证据作答，答不了就返回空断言让门控拒答。"""
+    ok, reason = check_answer_shape(
+        "一线城市住宿每晚上限是多少？",
+        claims("文档未明确规定住宿费报销标准。"),
+        [evidence("一线城市住宿上限为 600 元。")],
+    )
+    assert not ok
+    assert "是非题" in reason
+
+
 def test_rejection_points_at_the_evidence_to_read():
     """拒答不是黑箱：要告诉用户哪条证据提到了关键词、但没给判定。"""
     ok, reason = check_answer_shape(

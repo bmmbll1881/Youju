@@ -549,13 +549,11 @@ def verify_claims(
             quantities = extract_quantities(claim.text)
             claim_prose = QUANTITY_RE.sub(" ", claim.text)
             cited_prose = QUANTITY_RE.sub(" ", cited_text)
-            # 只有「陈述了具体数值」才取消「未明确规定」的豁免。时间量不算：
-            # 「文档未明确规定能否结转至下一年」里的「一」会被当成时间量，
-            # 若按数值对待，这条如实说「没规定」的答复就会被覆盖率判死。
-            numeric = any(item.dimension != "time" for item in quantities)
+            # 「未明确规定」是在报告「证据里没有这句话」，对它做措辞覆盖率检查自相矛盾，
+            # 所以整条跳过。夹带的数值仍由下面的数值 / 单位 / 关系词 / 属性绑定校验兜底。
             if (
                 _words(claim_prose)
-                and (numeric or not _declares_unspecified(claim.text))
+                and not _declares_unspecified(claim.text)
                 and _coverage(claim_prose, cited_prose) < coverage_threshold
             ):
                 failures.append(f"第 {line} 行与引用片段的字符覆盖率不足")
@@ -841,6 +839,7 @@ def check_answer_shape(
     1. **给出判定**：可以 / 不可以 / 需要 / 不需要 / 允许 / 禁止…；
     2. **明说文档没规定**：「文档未明确规定能否结转」——这是可核对的答复，但只在
        被引用的证据里确实找不到强判定词时才成立，否则就是拿「未明确」当挡箭牌；
+       而且只有是非题可以用它，事实题这么说等于没答；
     3. 短答案豁免 / 普通事实题不受影响；
     4. 只陈述同一条款的相关事实 → 拒。
 
@@ -854,6 +853,11 @@ def check_answer_shape(
     if spec is not None and spec.kind in {"delta", "percentage"}:
         # 计算题由 check_request_coverage 负责，这里不重复判
         return True, ""
+
+    if not is_yes_no(question) and _declares_unspecified(answer):
+        # 「未明确规定」是是非题的合法答复之一；事实题这么说等于没答，
+        # 按契约应返回空断言、由门控给出拒答原因。
+        return False, "「文档未明确规定」只适用于是非题；本题要按证据作答，证据不足时应返回空断言"
 
     cjk_chars = sum(1 for char in answer if "\u4e00" <= char <= "\u9fff")
     if cjk_chars >= _MIN_TOPIC_CHARS:

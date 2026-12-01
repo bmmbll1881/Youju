@@ -27,7 +27,6 @@ from youju.ports import (
 )
 
 CITATION_RE = re.compile(r"\[S(\d+)\]")
-NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
 WORD_RE = re.compile(r"[a-zA-Z0-9]+|[\u4e00-\u9fff]")
 TIME_RE = re.compile(
     r"(?:19|20)\d{2}(?:\s*年)?|第\s*[一二三四]\s*季\s*度|Q[1-4]"
@@ -181,10 +180,6 @@ def _coverage(claim_text: str, cited_text: str) -> float:
     return len(claim_grams & _bigrams(cited_text)) / len(claim_grams)
 
 
-def _numbers(text: str) -> list[str]:
-    return [item.rstrip("%") for item in NUMBER_RE.findall(text)]
-
-
 _ATTRIBUTE_SUFFIXES = (
     "为",
     "是",
@@ -202,39 +197,29 @@ _ATTRIBUTE_SUFFIXES = (
 )
 
 
-def _binding_attributes(text: str, number: str) -> set[str]:
-    """抽取某个数字前面的属性词（连续中文/英文词，不再按单字切分）。
+_CLAUSE_END = re.compile(r"[，、。；！？,;!?\n]|(?<!\d)\.|\.(?!\d)")
 
-    单字切分会放过「毛利率为 100 万元」这类张冠李戴：证据里 100 绑定的是营业收入。
-    """
-    attributes: set[str] = set()
-    start = 0
-    while True:
-        index = text.find(number, start)
-        if index < 0:
+
+def _binding_attribute(text: str, quantity: Quantity) -> str:
+    prefix = _CLAUSE_END.split(text[: quantity.position])[-1].strip().rstrip("：:").strip()
+    prefix = TIME_RE.sub("", prefix).strip()
+    prefix = re.sub(r"[二〇零一三四五六七八九]{4}\s*年", "", prefix).strip()
+    for word in _RELATION_WORDS:
+        if prefix.endswith(word):
+            prefix = prefix.removesuffix(word).rstrip()
             break
-        prefix = text[max(0, index - 16) : index]
-        tokens = re.findall(r"[\u4e00-\u9fff]{2,}|[A-Za-z]{3,}", prefix)
-        if tokens:
-            attribute = tokens[-1]
-            for suffix in _ATTRIBUTE_SUFFIXES:
-                if attribute.endswith(suffix):
-                    attribute = attribute[: -len(suffix)]
-                    break
-            # 关系词（最多/不超过/不低于…）由 _quantity_failure 单独判，
-            # 留在这里会把「最多 600 元」和「不超过 600 元」判成属性不符。
-            for words in _RELATION_GROUPS.values():
-                for word in words:
-                    attribute = attribute.replace(word, "")
-            attribute = attribute.strip()
-            if len(attribute) >= 2:
-                attributes.add(attribute)
-        start = index + len(number)
-    return attributes
-
-
-def _compatible(left: str, right: str) -> bool:
-    return left in right or right in left
+    for suffix in _ATTRIBUTE_SUFFIXES:
+        if prefix.endswith(suffix):
+            prefix = prefix.removesuffix(suffix)
+            break
+    for label in ("上限", "下限"):
+        prefix = prefix.rstrip().removesuffix(label)
+    normalized = "".join(prefix.split()).casefold()
+    if not normalized:
+        suffix = _CLAUSE_END.split(text[quantity.end :], maxsplit=1)[0].strip()
+        if suffix.startswith(("为", "是")):
+            return "".join(suffix[1:].split()).casefold()
+    return normalized.removeprefix("本") if normalized.startswith("本合同") else normalized
 
 
 # ---------------------------------------------------------------- 数值与单位
@@ -253,6 +238,7 @@ MONEY_UNITS: dict[str, float] = {
 }
 PERCENT_UNITS = ("个百分点", "百分点", "%", "％")
 COUNT_UNITS = (
+    "家",
     "工作日",
     "小时",
     "分钟",
@@ -268,15 +254,46 @@ COUNT_UNITS = (
     "倍",
     "分",
 )
-TIME_UNITS = ("季度", "年度", "年", "月", "日", "周")  # 时间单位不做量纲校验
+TIME_UNITS = ("季度", "年度", "年", "月", "日", "周")
 _ALL_UNITS = tuple(
     sorted({*MONEY_UNITS, *PERCENT_UNITS, *COUNT_UNITS, *TIME_UNITS}, key=len, reverse=True)
 )
 _UNIT_PATTERN = "|".join(re.escape(unit) for unit in _ALL_UNITS)
+_CHINESE_UNIT_PATTERN = "|".join(re.escape(unit) for unit in _ALL_UNITS if unit not in {"万", "亿"})
+_CHINESE_NUMBER = r"负?[零〇一二两三四五六七八九十百千万亿]+"
 # 完整数字边界：160 不能命中 1160 / 1600 / 1.60
 QUANTITY_RE = re.compile(
     rf"(?<![0-9.])(?P<value>-?[0-9]+(?:\.[0-9]+)?)\s*(?P<unit>{_UNIT_PATTERN})?"
+    rf"|百分之(?P<percentage>{_CHINESE_NUMBER}|[0-9]+(?:\.[0-9]+)?)"
+    rf"|(?<![第负零〇一二两三四五六七八九十百千万亿])(?:"
+    rf"(?P<chinese>{_CHINESE_NUMBER})\s*(?P<chinese_unit>{_CHINESE_UNIT_PATTERN})"
+    rf"|(?P<bare_amount>负?[零〇一二两三四五六七八九]+[零〇一二两三四五六七八九十百千万亿]*[万亿])"
+    rf"(?=\s*(?:$|[，、。；！？,;!?]))"
+    rf")"
 )
+
+_CHINESE_DIGITS = {char: value for value, char in enumerate("零一二三四五六七八九")}
+_CHINESE_DIGITS.update({"〇": 0, "两": 2})
+_CHINESE_PLACES = {"十": 10, "百": 100, "千": 1000}
+
+
+def _chinese_number(raw: str) -> int:
+    total = section = digits = 0
+    for char in raw.removeprefix("负"):
+        if char in _CHINESE_DIGITS:
+            digits = digits * 10 + _CHINESE_DIGITS[char]
+        elif char in _CHINESE_PLACES:
+            section += (digits or 1) * _CHINESE_PLACES[char]
+            digits = 0
+        else:
+            section += digits
+            if char == "亿":
+                total = (total + section) * 100_000_000
+            else:
+                total += section * 10_000
+            section = digits = 0
+    value = total + section + digits
+    return -value if raw.startswith("负") else value
 
 
 @dataclass(frozen=True)
@@ -285,6 +302,7 @@ class Quantity:
     value: float
     unit: str
     position: int
+    end: int
 
     @property
     def dimension(self) -> str:
@@ -304,16 +322,25 @@ class Quantity:
 
 
 def extract_quantities(text: str) -> list[Quantity]:
-    """抽出带单位的数量。只认阿拉伯数字；中文数字（「三十天」）不在覆盖范围内。"""
+    """抽取阿拉伯数字，以及带明确单位的中文整数。"""
     items: list[Quantity] = []
     for match in QUANTITY_RE.finditer(text):
-        raw = match.group("value")
-        try:
-            value = float(raw)
-        except ValueError:  # pragma: no cover - 正则已保证可解析
-            continue
+        percentage = match.group("percentage")
+        bare_amount = match.group("bare_amount")
+        raw = percentage or match.group("chinese") or bare_amount or match.group("value")
+        value = float(raw) if raw[0].isascii() else _chinese_number(raw)
         items.append(
-            Quantity(raw=raw, value=value, unit=match.group("unit") or "", position=match.start())
+            Quantity(
+                raw=raw,
+                value=value,
+                unit="%"
+                if percentage
+                else match.group("unit")
+                or match.group("chinese_unit")
+                or ("元" if bare_amount else ""),
+                position=match.start(),
+                end=match.end(),
+            )
         )
     return items
 
@@ -336,6 +363,9 @@ _RELATION_GROUPS: dict[str, tuple[str, ...]] = {
     "超过": ("超过", "超出", "大于"),
     "低于": ("低于", "少于", "小于"),
 }
+_RELATION_WORDS = sorted(
+    {word for words in _RELATION_GROUPS.values() for word in words}, key=len, reverse=True
+)
 _RELATION_WINDOW = 12
 
 
@@ -356,7 +386,9 @@ def _quantity_failure(claim_quantity: Quantity, claim_text: str, cited_text: str
 
     dimension = claim_quantity.dimension
     if dimension == "time":
-        return None
+        if any(item.unit == claim_quantity.unit for item in matches):
+            return None
+        return f"数值 {claim_quantity.raw} 的单位 {claim_quantity.unit} 与引用不符"
     if dimension == "none":
         # 引用里同一个数带了单位、答案却没写 → 单位无法确认，不放行（宁可拒答）
         if any(item.dimension not in {"time", "none"} for item in matches):
@@ -468,30 +500,6 @@ def _recompute(claim: Claim, evidence_map: dict[str, Evidence]) -> tuple[float |
     return (left - right if kind == "delta" else (left - right) / right * 100), ""
 
 
-def _normalize_amounts(text: str, cited_text: str) -> str:
-    """把答案里「等价但写法不同」的金额换成引用里的写法（1600000 元 → 160 万元）。
-
-    属性绑定是按「数字前面的词」定位的，写法不统一会导致找不到数字、绑定直接跳过，
-    于是「换算正确但属性张冠李戴」这类就被放过了。
-    """
-    cited_quantities = extract_quantities(cited_text)
-    normalized = text
-    for quantity in reversed(extract_quantities(text)):
-        match = next(
-            (
-                item
-                for item in cited_quantities
-                if _same_amount(quantity, item) and item.raw != quantity.raw
-            ),
-            None,
-        )
-        if match is None:
-            continue
-        start = quantity.position
-        normalized = normalized[:start] + match.raw + normalized[start + len(quantity.raw) :]
-    return normalized
-
-
 def _verify_derived(
     claim: Claim,
     evidence_map: dict[str, Evidence],
@@ -537,32 +545,51 @@ def verify_claims(
             continue
         cited_text = " ".join(evidence_map[cid].text for cid in claim.citations)
 
-        if (
-            not claim.derived
-            and not _declares_unspecified(claim.text)
-            and _coverage(claim.text, cited_text) < coverage_threshold
-            and not _numbers(claim.text)
-        ):
-            # 含数字/时间的断言允许低字面覆盖，但必须逐数字核对，避免「引用对但不支撑结论」
-            failures.append(f"第 {line} 行与引用片段的字符覆盖率不足")
         if not claim.derived:
-            # 数值 + 单位 + 关系词：三者任一不成立都不放行
-            for quantity in extract_quantities(claim.text):
+            quantities = extract_quantities(claim.text)
+            claim_prose = QUANTITY_RE.sub(" ", claim.text)
+            cited_prose = QUANTITY_RE.sub(" ", cited_text)
+            if (
+                _words(claim_prose)
+                and (quantities or not _declares_unspecified(claim.text))
+                and _coverage(claim_prose, cited_prose) < coverage_threshold
+            ):
+                failures.append(f"第 {line} 行与引用片段的字符覆盖率不足")
+            cited_bindings = [
+                (
+                    item,
+                    _binding_attribute(source, item),
+                    _relation_before(source, item.position),
+                )
+                for cid in claim.citations
+                for source in (evidence_map[cid].text,)
+                for item in extract_quantities(source)
+                if item.dimension != "time"
+            ]
+            for quantity in quantities:
                 problem = _quantity_failure(quantity, claim.text, cited_text)
                 if problem:
                     failures.append(f"第 {line} 行{problem}")
-            # 事实级「属性 ↔ 数值」绑定：答案里的 (属性, 数值) 对必须在引用里成立。
-            # 只查「数字在不在证据里」会放过「毛利率为 100 万元」这类张冠李戴。
-            normalized = _normalize_amounts(claim.text, cited_text)
-            for value in dict.fromkeys(_numbers(normalized)):
-                claim_attributes = _binding_attributes(normalized, value)
-                if not claim_attributes:
+                if quantity.dimension == "time":
                     continue
-                cited_attributes = _binding_attributes(cited_text, value)
-                if not any(_compatible(a, b) for a in claim_attributes for b in cited_attributes):
+                attribute = _binding_attribute(claim.text, quantity)
+                if not attribute:
+                    continue
+                claim_relation = _relation_before(claim.text, quantity.position)
+                cited_attributes = {
+                    binding
+                    for item, binding, relation in cited_bindings
+                    if _same_amount(quantity, item)
+                    and (not claim_relation or relation in {None, claim_relation})
+                    and (
+                        item.unit == quantity.unit
+                        or item.dimension == quantity.dimension == "money"
+                    )
+                }
+                if attribute not in cited_attributes:
                     failures.append(
-                        f"第 {line} 行数值 {value} 的属性 "
-                        f"{sorted(claim_attributes)} 与引用 {sorted(cited_attributes)} 不符"
+                        f"第 {line} 行数值 {quantity.raw} 的属性 "
+                        f"{attribute} 与引用 {sorted(cited_attributes)} 不符"
                     )
         else:
             ok, reason = _verify_derived(claim, evidence_map, derived_tolerance)
@@ -897,11 +924,13 @@ def parse_claims(payload: dict[str, Any], allowed: set[str]) -> list[Claim]:
         if not isinstance(item, dict):
             continue
         text = str(item.get("text", "")).strip()
-        citations = tuple(
-            cid for cid in (str(value) for value in item.get("citations", [])) if cid in allowed
-        )
-        if not text or not citations:
+        raw_citations = item.get("citations")
+        if not text or not isinstance(raw_citations, list) or not raw_citations:
             continue
+        citations = tuple(str(value) for value in raw_citations)
+        unknown = [cid for cid in citations if cid not in allowed]
+        if unknown:
+            raise GenerationError(f"模型输出引用越界：{'、'.join(unknown)}")
         spec = item.get("derived_spec") or {}
         claims.append(
             Claim(
@@ -926,8 +955,10 @@ async def grounded_generate(
         user=f"问题：{question}\n\n证据：\n{_render_evidence(evidence)}",
     )
     claims = parse_claims(payload, {item.citation_id for item in evidence})
-    if not claims:
+    if payload["claims"] == []:
         raise ModelAbstained("模型判定证据不足（返回空 claims），按契约拒答")
+    if not claims:
+        raise GenerationError("模型未输出带有效引用的断言")
     return claims
 
 

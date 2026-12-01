@@ -280,9 +280,25 @@ def test_evidence_missing_gate_signal_falls_back_to_rerank_or_dense(rerank):
     assert restored.channels == ("bm25",)
 
 
-def test_verify_claims_accepts_grounded_claim():
-    claim = Claim("2025年第三季度营业收入为100万元。", ("S1",))
-    report = verify_claims([claim], [evidence()], coverage_threshold=0.50, derived_tolerance=0.02)
+@pytest.mark.parametrize(
+    ("text", "source_text"),
+    [
+        ("2025年第三季度营业收入为100万元。", REPORT_TEXT),
+        ("2025年第三季度营业收入为一百万元。", REPORT_TEXT),
+        ("二〇二五年第三季度营业收入为一百万元。", REPORT_TEXT),
+        ("有效期为三十天。", "有效期为30天。"),
+        ("有效期为30天。", "有效期为三十天。"),
+        ("营业收入为一亿三千万。", "营业收入为一亿三千万元。"),
+        ("合同有效期为30天。", "本合同有效期为30天。"),
+        ("报销上限为600元。", "报销上限：600元。"),
+        ("退款比例为百分之三十。", "退款比例为30%。"),
+    ],
+)
+def test_verify_claims_accepts_grounded_claim(text, source_text):
+    claim = Claim(text, ("S1",))
+    report = verify_claims(
+        [claim], [evidence(text=source_text)], coverage_threshold=0.50, derived_tolerance=0.02
+    )
     assert report.ok, report.failures
 
 
@@ -306,24 +322,61 @@ def test_verify_claims_rejects_missing_and_out_of_range_citation():
     assert "引用越界" in out_of_range.failures[0]
 
 
-def test_verify_claims_rejects_unsupported_text():
-    claim = Claim("公司在海外设立了三家全资子公司并开展并购。", ("S1",))
-    report = verify_claims([claim], [evidence()], coverage_threshold=0.50, derived_tolerance=0.02)
+@pytest.mark.parametrize(
+    "text",
+    [
+        "公司在海外设立全资子公司并开展并购。",
+        "2025年公司完成了对子公司的收购。",
+        "2025年公司完成了对三家子公司的收购。",
+    ],
+)
+def test_verify_claims_rejects_unsupported_text(text):
+    claim = Claim(text, ("S1",))
+    source = evidence(text="2025年公司发布年报。")
+    report = verify_claims([claim], [source], coverage_threshold=0.50, derived_tolerance=0.02)
     assert not report.ok
     assert "覆盖率不足" in report.failures[0]
 
 
-def test_verify_claims_rejects_number_not_in_evidence():
-    claim = Claim("2025年第三季度营业收入为999万元。", ("S1",))
-    report = verify_claims([claim], [evidence()], coverage_threshold=0.50, derived_tolerance=0.02)
+@pytest.mark.parametrize(
+    ("text", "source_text", "amount"),
+    [
+        ("2025年第三季度营业收入为999万元。", REPORT_TEXT, "999"),
+        ("有效期为三十天。", "有效期为31天。", "三十"),
+        ("营业收入为一亿元。", "营业收入为一亿三千万。", "一亿"),
+        ("营业收入为一亿三千万。", "营业收入为一亿元。", "一亿三千万"),
+        ("退款比例为百分之三十。", "退款比例为百分之四十。", "三十"),
+        ("证书有效期为两年。", "证书有效期为2月。", "两"),
+    ],
+)
+def test_verify_claims_rejects_number_not_in_evidence(text, source_text, amount):
+    report = verify_claims(
+        [Claim(text, ("S1",))],
+        [evidence(text=source_text)],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
     assert not report.ok
-    assert any("999" in failure for failure in report.failures)
+    assert any(f"数值 {amount}" in failure for failure in report.failures)
 
 
-def test_verify_claims_rejects_wrong_attribute_binding():
+@pytest.mark.parametrize(
+    ("text", "source_text"),
+    [
+        ("2025年第三季度毛利率为100万元。", REPORT_TEXT),
+        ("营业收入为100万元，研发支出为100万元。", "营业收入为100万元，研发支出为90万元。"),
+        ("研发支出为100万元。", "研发支出。100万元。"),
+        ("华东区域直营网点补贴金额为100元。", "华南区域直营网点补贴金额为100元。"),
+        ("报名期最多30天。", "报名期至少30天。其他事项最多30天。"),
+        ("30天为报名期。", "30天为公示期。报名期另行通知。"),
+    ],
+)
+def test_verify_claims_rejects_wrong_attribute_binding(text, source_text):
     """数字都在证据里但配错属性，也必须拦截（联调实测修复过的缺陷）。"""
-    claim = Claim("2025年第三季度毛利率为100万元。", ("S1",))
-    report = verify_claims([claim], [evidence()], coverage_threshold=0.50, derived_tolerance=0.02)
+    claim = Claim(text, ("S1",))
+    report = verify_claims(
+        [claim], [evidence(text=source_text)], coverage_threshold=0.50, derived_tolerance=0.02
+    )
     assert not report.ok
     assert any("属性" in failure for failure in report.failures)
 
@@ -419,10 +472,10 @@ def test_derived_rejects_invalid_specs(spec: dict):
 # ---------------------------------------------------------------- 生成与降级
 
 
-def test_parse_claims_filters_invalid_rows_and_citations():
+def test_parse_claims_filters_invalid_rows():
     payload = {
         "claims": [
-            {"text": "营业收入为100万元。", "citations": ["S1", "S9"]},
+            {"text": "营业收入为100万元。", "citations": ["S1"]},
             {"text": "", "citations": ["S1"]},
             {"text": "无引用", "citations": []},
             "not-a-dict",
@@ -457,12 +510,14 @@ async def test_grounded_generate_returns_claims_and_uses_system_prompt():
 
 
 @pytest.mark.parametrize(
-    "payload",
-    [{"claims": []}, {"claims": [{"text": "x", "citations": ["S9"]}]}],
+    ("citations", "error"),
+    [(None, ModelAbstained), (["S9"], GenerationError), (["S1", "S9"], GenerationError)],
 )
-async def test_grounded_generate_empty_claims_is_model_abstained(payload: dict):
-    with pytest.raises(ModelAbstained):
+async def test_grounded_generate_distinguishes_abstention_from_bad_citations(citations, error):
+    payload = {"claims": [] if citations is None else [{"text": "x", "citations": citations}]}
+    with pytest.raises(error, match="S9" if citations else "证据不足") as caught:
         await grounded_generate(StubChat(payload), question="库外问题", evidence=[evidence()])
+    assert type(caught.value) is error
 
 
 def test_extractive_fallback_picks_question_relevant_sentence():

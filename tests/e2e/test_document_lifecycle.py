@@ -71,11 +71,22 @@ async def test_update_keeps_old_document_row_for_historical_evidence(store, cach
         first = await IngestionPipeline(deps).ingest(tenant.context, kb_id, "a.md", V1.encode())
         old_sha = str(first["content_sha256"])
         await IngestionPipeline(deps).ingest(tenant.context, kb_id, "a.md", V2.encode())
+        broken = make_dependencies(
+            settings, store=store, cache=cache, embedding=FakeEmbedding(16, fail=True)
+        )
+        try:
+            with pytest.raises(UpstreamError):
+                await IngestionPipeline(broken).ingest(
+                    tenant.context, kb_id, "renamed.md", V1.encode()
+                )
+        finally:
+            await broken.models.aclose()
     finally:
         await deps.models.aclose()
 
     old = await store.get_document(tenant.context, str(first["document_id"]))
     assert old is not None, "旧文档行被删了，历史证据就无法回取"
+    assert old["filename"] == "a.md"
     assert str(old["content_sha256"]) == old_sha
     assert await store.get_document_bytes(tenant.context, old_sha) == V1.encode()
 
@@ -109,7 +120,10 @@ async def test_model_failure_surfaces_as_upstream_error_not_bad_request():
     assert issubclass(ModelError, RuntimeError)
 
 
-async def test_identical_reupload_failure_preserves_ready_document(store, cache, tenant, kb_id):
+@pytest.mark.parametrize("filename", ["a.md", "renamed.md"])
+async def test_identical_reupload_failure_preserves_ready_document(
+    store, cache, tenant, kb_id, filename
+):
     settings, deps = _deps(store, cache)
     try:
         first = await IngestionPipeline(deps).ingest(tenant.context, kb_id, "a.md", V1.encode())
@@ -119,15 +133,43 @@ async def test_identical_reupload_failure_preserves_ready_document(store, cache,
         )
         try:
             with pytest.raises(UpstreamError):
-                await IngestionPipeline(broken).ingest(tenant.context, kb_id, "a.md", V1.encode())
+                await IngestionPipeline(broken).ingest(tenant.context, kb_id, filename, V1.encode())
         finally:
             await broken.models.aclose()
         ready = await store.list_documents(tenant.context, kb_id)
         assert [str(row["id"]) for row in ready] == [first["document_id"]]
+        assert ready[0]["filename"] == "a.md"
         assert await store.cache_token(tenant.context, kb_id) == token
         answer = await QAPipeline(deps).answer(tenant.context, QUESTION, kb_id)
         assert answer.status == "success" and "100" in (answer.answer or "")
+        assert {item.source.filename for item in answer.evidence} == {"a.md"}
     finally:
+        await deps.models.aclose()
+
+
+@pytest.mark.parametrize("mode", ["incremental", "rebuild"])
+async def test_identical_upload_publishes_new_filename(store, cache, tenant, kb_id, mode):
+    _, deps = _deps(store, cache)
+    overrides = {"embedding_model": "rename-rebuild-test"} if mode == "rebuild" else {}
+    _, renamed_deps = _deps(store, cache, **overrides)
+    try:
+        first = await IngestionPipeline(deps).ingest(tenant.context, kb_id, "a.md", V1.encode())
+        token = await store.cache_token(tenant.context, kb_id)
+        renamed = await IngestionPipeline(renamed_deps).ingest(
+            tenant.context, kb_id, "renamed.md", V1.encode()
+        )
+
+        assert renamed["mode"] == mode
+        assert renamed["document_id"] == first["document_id"]
+        assert renamed["chunk_count"] == first["chunk_count"]
+        assert await store.cache_token(tenant.context, kb_id) != token
+        ready = await store.list_documents(tenant.context, kb_id)
+        assert [item["filename"] for item in ready] == ["renamed.md"]
+        answer = await QAPipeline(renamed_deps).answer(tenant.context, QUESTION, kb_id)
+        assert answer.status == "success"
+        assert {item.source.filename for item in answer.evidence} == {"renamed.md"}
+    finally:
+        await renamed_deps.models.aclose()
         await deps.models.aclose()
 
 

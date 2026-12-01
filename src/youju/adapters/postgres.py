@@ -470,7 +470,7 @@ class PostgresStore:
     ) -> dict[str, Any]:
         """只落原件与**待发布**的文档行，不删任何旧数据。
 
-        已 ready 的相同原件重传保留 ready，准备失败也不能使旧文档退出服务。
+        相同原件重传保留已有文件名，成功发布时才更新；已发布的文档仍为 ready。
         更新流程刻意拆成两步：``save_document``（新原件写 pending）→ 解析/嵌入 → ``publish``
         （一个事务里让旧版本让位、写新块、推进内容代数）。旧实现把「删旧」放在这里，
         结果是：新文件解析失败或模型超时，旧索引已经没了、新内容没就绪、内容代数还没动
@@ -504,7 +504,7 @@ class PostgresStore:
                         "(tenant_id, kb_id, filename, content_sha256, page_count, status) "
                         "VALUES (:tid, :kb, :name, :sha, :pages, 'pending') "
                         "ON CONFLICT (tenant_id, kb_id, content_sha256) DO UPDATE "
-                        "SET filename = EXCLUDED.filename, page_count = EXCLUDED.page_count, "
+                        "SET page_count = EXCLUDED.page_count, "
                         "    status = CASE WHEN documents.status = 'ready' THEN 'ready' "
                         "                  ELSE 'pending' END "
                         "RETURNING id"
@@ -681,22 +681,18 @@ class PostgresStore:
         """单文档的原子发布：旧同名版本让位 + 新块写入 + 内容代数推进，全在一个事务里。
 
         失败只会回滚到「旧版本继续服务」，不会出现「旧的删了、新的没进来」。
-        同名并发更新用事务级 advisory lock 串行化（按 租户+知识库+文件名 取锁），
-        第二个请求会等第一个提交后再让位，最终只有一份 ``ready`` 文档。
+        同一知识库的发布事务串行化，因为改名可能同时涉及两个文件名。
         """
         table, dimension = await self._index_meta(tenant, index_id)
         kb_id = await self._index_kb(tenant, index_id)
         rows, postings = _chunk_rows(tenant, index_id, dimension, chunks)
         async with self.tenant_session(tenant) as session:
-            await session.execute(
-                text("SELECT pg_advisory_xact_lock(hashtext(:scope))"),
-                {"scope": f"doc:{tenant.tenant_id}:{kb_id}:{filename}"},
-            )
+            await self._lock_publication(session, tenant, kb_id)
             await self._supersede_same_name(session, table, kb_id, filename, document_id)
             await self._write_document_chunks(session, table, rows, postings, document_id)
             await session.execute(
-                text("UPDATE documents SET status = 'ready' WHERE id = :new"),
-                {"new": document_id},
+                text("UPDATE documents SET status = 'ready', filename = :name WHERE id = :new"),
+                {"new": document_id, "name": filename},
             )
             await session.execute(
                 text(REFRESH_INDEX_STATS_SQL.format(table=table)), {"idx": index_id}
@@ -720,6 +716,13 @@ class PostgresStore:
         if value is None:
             raise ValueError("索引版本不存在或不属于当前租户")
         return str(value)
+
+    @staticmethod
+    async def _lock_publication(session: AsyncSession, tenant: TenantContext, kb_id: str) -> None:
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:scope))"),
+            {"scope": f"publish:{tenant.tenant_id}:{kb_id}"},
+        )
 
     @staticmethod
     async def _supersede_same_name(
@@ -786,6 +789,7 @@ class PostgresStore:
     ) -> None:
         table, _ = await self._index_meta(tenant, index_id)
         async with self.tenant_session(tenant) as session:
+            await self._lock_publication(session, tenant, kb_id)
             count: Any = (
                 await session.execute(
                     text(f"SELECT COUNT(*) FROM {table} WHERE index_version_id = :idx"),
@@ -819,16 +823,15 @@ class PostgresStore:
             # 激活与文档晋升必须同事务：否则「新索引已生效、本次文档还是 pending」
             # 会让这份文档在下次重建时被漏掉；旧同名版本也必须在这时让位。
             if promote_document_id:
-                await session.execute(
-                    text("SELECT pg_advisory_xact_lock(hashtext(:scope))"),
-                    {"scope": f"doc:{tenant.tenant_id}:{kb_id}:{filename}"},
-                )
                 await self._supersede_same_name(
                     session, table, kb_id, filename, promote_document_id
                 )
                 await session.execute(
-                    text("UPDATE documents SET status = 'ready' WHERE id = :new"),
-                    {"new": promote_document_id},
+                    text(
+                        "UPDATE documents SET status = 'ready', "
+                        "filename = COALESCE(NULLIF(:name, ''), filename) WHERE id = :new"
+                    ),
+                    {"new": promote_document_id, "name": filename},
                 )
             # 旧版本保留短期以便回滚；动态分表的外键 ON DELETE CASCADE 会一起清掉旧块。
             await session.execute(

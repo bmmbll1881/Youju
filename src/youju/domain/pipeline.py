@@ -76,6 +76,7 @@ def answer_fingerprint(settings: Settings) -> str:
         "chat": settings.chat_model,
         "top_k": settings.retrieve_top_k,
         "candidates": settings.retrieve_candidates,
+        "hnsw_ef_search": settings.hnsw_ef_search,
         "rrf_k": settings.rrf_k,
         "w_dense": settings.rrf_weight_dense,
         "w_lexical": settings.rrf_weight_lexical,
@@ -212,11 +213,11 @@ class IngestionPipeline:
                 mode = "incremental"
             else:
                 # 向量空间变了：所有 ready 文档都按新模型重新嵌入，否则门控阈值会失准。
-                # 同名旧版本不进重建（它会在激活时被降级），本次文档单独补齐。
+                # 同名旧版本会在激活时降级，同内容改名时本次文档也只写一次。
                 reusable = [
                     document
                     for document in await self.deps.store.list_documents(tenant, kb_id)
-                    if str(document["filename"]) != filename
+                    if str(document["filename"]) != filename and str(document["id"]) != document_id
                 ]
                 pairs: list[tuple[ChunkDraft, list[float] | None]] = []
                 try:

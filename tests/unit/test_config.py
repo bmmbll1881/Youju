@@ -25,6 +25,12 @@ def test_lexical_threshold_changes_answer_fingerprint():
     ) != answer_fingerprint(make_settings(evidence_lexical_min_overlap=0.7))
 
 
+def test_hnsw_ef_search_changes_answer_fingerprint():
+    assert answer_fingerprint(make_settings(hnsw_ef_search=0)) != answer_fingerprint(
+        make_settings(hnsw_ef_search=200)
+    )
+
+
 def test_cors_origins_are_trimmed_and_deduplicated_by_input():
     settings = make_settings(cors_allow_origins="https://a.example, https://b.example ,")
     assert settings.cors_origins == ("https://a.example", "https://b.example")

@@ -140,3 +140,32 @@ def test_build_parser_switches_by_config():
     assert isinstance(build_parser(make_settings()), BuiltinParser)
     remote = build_parser(make_settings(parser_url="http://layout.internal/parse"))
     assert isinstance(remote, RemoteLayoutParser)
+
+
+async def test_chunk_blocks_parent_child_contract():
+    """切块契约：每个子块都有父块，父块覆盖子块区间。"""
+    corpus = (
+        "# 经营数据\n\n## 营业收入\n\n"
+        "2025 年第三季度营业收入为 100 万元，同比增长 12.5%。\n"
+        "2025 年第二季度营业收入为 90 万元，同比持平。\n\n"
+        "## 毛利\n\n2025 年第三季度毛利率为 35%，环比提升 2 个百分点。\n"
+    )
+    blocks = await BuiltinParser().parse(corpus.encode("utf-8"), "a.md")
+    drafts = chunk_blocks(
+        blocks,
+        document_id="doc-1",
+        filename="a.md",
+        target_chars=40,
+        overlap_chars=0,
+        parent_chars=120,
+    )
+    parents = {draft.chunk_id: draft for draft in drafts if draft.level == "parent"}
+    children = [draft for draft in drafts if draft.level == "child"]
+    assert parents and children
+    assert all(child.parent_id in parents for child in children)
+    for child in children:
+        parent = parents[str(child.parent_id)]
+        assert parent.source.char_start <= child.source.char_start
+        assert child.source.char_end <= parent.source.char_end
+        assert child.text in parent.text or child.text.strip() in parent.text
+    assert [draft.ordinal for draft in drafts] == list(range(len(drafts)))

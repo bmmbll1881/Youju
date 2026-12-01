@@ -158,16 +158,6 @@ def test_unspecified_is_rejected_when_evidence_does_state_the_rule():
     assert "判定" in reason
 
 
-def test_plain_facts_are_still_rejected_even_when_unspecified_is_allowed():
-    """「未明确」这条出口不能顺手放过「只答了天数」。"""
-    ok, _ = check_answer_shape(
-        "年假可以结转到下一年吗？",
-        claims("入职满一年享有 5 天年假。"),
-        [evidence("员工入职满一年享有 5 天带薪年假。年假当年有效。")],
-    )
-    assert not ok
-
-
 def test_unspecified_is_not_an_answer_to_a_fact_question():
     """事实题没有「未明确规定」这个选项：该按证据作答，答不了就返回空断言让门控拒答。"""
     ok, reason = check_answer_shape(
@@ -205,4 +195,5 @@ def test_rejection_points_at_the_evidence_to_read():
         [evidence("员工入职满一年享有 5 天带薪年假。年假当年有效。", "S1")],
     )
     assert not ok
+    assert "判定" in reason
     assert "S1" in reason and "未明确规定" in reason

@@ -81,6 +81,7 @@ async def test_derived_request_needs_a_computed_answer(store, cache, tenant, kb_
 
     computed = await _ask(store, cache, tenant, kb_id, GROWTH_QUESTION, DELTA_OK)
     assert computed.status == "success"
+    assert "[S1]" in (computed.answer or "")
     assert "10" in (computed.answer or "") and "万元" in (computed.answer or "")
 
 

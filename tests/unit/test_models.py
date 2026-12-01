@@ -20,6 +20,7 @@ from youju.adapters.models import (
     _validate_vectors,
     build_models,
 )
+from youju.ports import UpstreamError
 
 pytestmark = pytest.mark.unit
 
@@ -230,3 +231,9 @@ async def test_post_json_network_failure_becomes_model_error(monkeypatch):
     async with mock_client(handler) as client:
         with pytest.raises(ModelError, match="模型服务调用失败"):
             await _post_json(client, "http://svc/x", {}, attempts=2)
+
+
+def test_model_failure_surfaces_as_upstream_error_not_bad_request():
+    """UpstreamError 与 ValueError 是两种语义：前者 503，后者 400。"""
+    assert not issubclass(UpstreamError, ValueError)
+    assert issubclass(ModelError, RuntimeError)

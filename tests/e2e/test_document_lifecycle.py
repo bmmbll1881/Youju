@@ -114,12 +114,6 @@ async def test_concurrent_same_name_updates_leave_exactly_one_ready_document(
     assert await store.cache_token(tenant.context, kb_id)
 
 
-async def test_model_failure_surfaces_as_upstream_error_not_bad_request():
-    """UpstreamError 与 ValueError 是两种语义：前者 503，后者 400。"""
-    assert not issubclass(UpstreamError, ValueError)
-    assert issubclass(ModelError, RuntimeError)
-
-
 @pytest.mark.parametrize("filename", ["a.md", "renamed.md"])
 async def test_identical_reupload_failure_preserves_ready_document(
     store, cache, tenant, kb_id, filename

@@ -13,7 +13,6 @@ from __future__ import annotations
 import pytest
 
 from tests.support import FakeEmbedding, make_dependencies, search, text_vector, unique
-from youju.adapters.parsers import BuiltinParser, chunk_blocks
 from youju.domain.pipeline import IngestionPipeline
 from youju.ports import QuerySpec, SearchOptions
 
@@ -249,26 +248,3 @@ def make_settings_for(db_settings):
         evidence_min_score=0.0,
         evidence_min_margin=0.0,
     )
-
-
-async def test_chunk_blocks_parent_child_contract():
-    """切块契约：每个子块都有父块，父块覆盖子块区间。"""
-    blocks = await BuiltinParser().parse(CORPUS.encode("utf-8"), "a.md")
-    drafts = chunk_blocks(
-        blocks,
-        document_id="doc-1",
-        filename="a.md",
-        target_chars=40,
-        overlap_chars=0,
-        parent_chars=120,
-    )
-    parents = {draft.chunk_id: draft for draft in drafts if draft.level == "parent"}
-    children = [draft for draft in drafts if draft.level == "child"]
-    assert parents and children
-    assert all(child.parent_id in parents for child in children)
-    for child in children:
-        parent = parents[str(child.parent_id)]
-        assert parent.source.char_start <= child.source.char_start
-        assert child.source.char_end <= parent.source.char_end
-        assert child.text in parent.text or child.text.strip() in parent.text
-    assert [draft.ordinal for draft in drafts] == list(range(len(drafts)))

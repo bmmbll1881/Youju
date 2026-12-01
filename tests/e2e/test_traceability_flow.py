@@ -1,4 +1,4 @@
-"""E2E：阶段 3 的 8 个可溯源验收用例，走完整管线（真实 PG/Redis + fake 模型）。"""
+"""E2E：可溯源验收用例，走完整管线（真实 PG/Redis + fake 模型）。"""
 
 from __future__ import annotations
 
@@ -104,14 +104,12 @@ async def test_wrong_attribute_binding_falls_back_to_verbatim_evidence(store, ca
     assert report.ok, report.failures
 
 
-async def _run_derived_claim(store, cache, tenant, kb_id, text: str):
-    """用同一条派生断言跑完整问答；各处只差模型编出来的那句数值。"""
-
+async def test_fake_derived_number_is_rejected(store, cache, tenant, kb_id):
     def handler(_question: str, _evidence: str):
         return {
             "claims": [
                 {
-                    "text": text,
+                    "text": "第三季度营业收入较第二季度增长 999 万元。",
                     "citations": ["S1"],
                     "derived": True,
                     "derived_spec": DELTA_SPEC,
@@ -119,28 +117,13 @@ async def _run_derived_claim(store, cache, tenant, kb_id, text: str):
             ]
         }
 
-    return await run_flow(
+    result = await run_flow(
         store,
         cache,
         tenant,
         kb_id,
         "第三季度营业收入比第二季度增长多少？",
         chat=ScriptedChat(handler),
-    )
-
-
-async def test_derived_delta_is_recomputed_from_citations(store, cache, tenant, kb_id):
-    result = await _run_derived_claim(
-        store, cache, tenant, kb_id, "第三季度营业收入较第二季度增长 10 万元。"
-    )
-    assert result.status == "success"
-    assert "10 万元" in result.answer
-    assert "[S1]" in result.answer
-
-
-async def test_fake_derived_number_is_rejected(store, cache, tenant, kb_id):
-    result = await _run_derived_claim(
-        store, cache, tenant, kb_id, "第三季度营业收入较第二季度增长 999 万元。"
     )
     # 造假断言重算不过，降级抽取式也补不出差值：请求按「没回答问题」拒答，
     # 编出来的数字一个都不能进答案。

@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-01T15:11:06.207829+00:00",
-  "source_commit": "2506ed04b40152c372a987559c693b948855f302",
+  "generated_at": "2026-12-01T15:23:38.060693+00:00",
+  "source_commit": "39f72844fa5aa8ace23610dffc0444fee8c765e7",
   "working_tree_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "mode": "deterministic model ports; real PostgreSQL/pgvector and Redis",
   "normal": {
@@ -12,10 +12,10 @@
     "evidence": [
       {
         "citation_id": "S1",
-        "chunk_id": "c51678e1-9111-5c08-8e04-b17be15ef4fc",
+        "chunk_id": "54ee3826-62c3-5b10-8c9a-b938b39a659f",
         "text": "# 经营数据\n2025 年第三季度营业收入为 100 万元。",
         "source": {
-          "document_id": "3c028642-77d1-4ede-8811-bb6bdd08ac64",
+          "document_id": "15502f86-ffec-4312-9e61-8148f0d68ee4",
           "filename": "report.md",
           "page_no": null,
           "char_start": 0,
@@ -38,7 +38,7 @@
     "route": "answer",
     "reason": null,
     "failure_type": null,
-    "run_id": "81270649-71d2-45b2-bb2d-d96f1ed3b8cf",
+    "run_id": "738d7c44-f337-481e-ac1d-1f00b668b0a2",
     "trace_id": "demo-normal",
     "usage": {
       "model": "qwen3:8b",
@@ -56,10 +56,10 @@
     "evidence": [
       {
         "citation_id": "S1",
-        "chunk_id": "c51678e1-9111-5c08-8e04-b17be15ef4fc",
+        "chunk_id": "54ee3826-62c3-5b10-8c9a-b938b39a659f",
         "text": "# 经营数据\n2025 年第三季度营业收入为 100 万元。",
         "source": {
-          "document_id": "3c028642-77d1-4ede-8811-bb6bdd08ac64",
+          "document_id": "15502f86-ffec-4312-9e61-8148f0d68ee4",
           "filename": "report.md",
           "page_no": null,
           "char_start": 0,
@@ -82,7 +82,7 @@
     "route": "answer",
     "reason": null,
     "failure_type": null,
-    "run_id": "878a58d4-7ea0-4def-a033-a09ae7880782",
+    "run_id": "d03c7354-4bbf-4f94-ad52-833bc5778954",
     "trace_id": "demo-cache",
     "usage": {
       "cache": "hit",
@@ -96,10 +96,10 @@
     "evidence": [
       {
         "citation_id": "S1",
-        "chunk_id": "a3cbda3a-f438-5e8b-98b3-31e64c4cc9f1",
+        "chunk_id": "29d0d16a-1a20-58b9-84e2-0600c9f66eb5",
         "text": "# 经营数据\n2025 年第三季度营业收入为 100 万元。\n2025 年第二季度营业收入为 90 万元。",
         "source": {
-          "document_id": "688a80c1-5281-4242-9012-c5ad04a6679c",
+          "document_id": "dd201a22-8853-44f3-afad-a2d396fca7dd",
           "filename": "report.md",
           "page_no": null,
           "char_start": 0,
@@ -122,7 +122,7 @@
     "route": "abstain",
     "reason": "问题要求差值，但答案没有给出派生结论（只返回了原文片段）",
     "failure_type": "incomplete_answer",
-    "run_id": "147b2a79-f91f-43ea-88ea-f4e2dd20d017",
+    "run_id": "9777441a-5059-4608-ac4f-687e796a0f59",
     "trace_id": "demo-incomplete",
     "usage": {}
   },
@@ -139,10 +139,10 @@
     "evidence": [
       {
         "citation_id": "S1",
-        "chunk_id": "c51678e1-9111-5c08-8e04-b17be15ef4fc",
+        "chunk_id": "54ee3826-62c3-5b10-8c9a-b938b39a659f",
         "text": "# 经营数据\n2025 年第三季度营业收入为 100 万元。",
         "source": {
-          "document_id": "3c028642-77d1-4ede-8811-bb6bdd08ac64",
+          "document_id": "15502f86-ffec-4312-9e61-8148f0d68ee4",
           "filename": "report.md",
           "page_no": null,
           "char_start": 0,
@@ -165,7 +165,7 @@
     "route": "answer",
     "reason": null,
     "failure_type": null,
-    "run_id": "b1a83276-3b2b-46e2-8fd1-412155a229ae",
+    "run_id": "59ab894d-42b8-449b-b0b0-8cde64d4b578",
     "trace_id": "",
     "usage": {
       "model": "qwen3:8b",

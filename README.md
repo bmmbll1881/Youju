@@ -120,12 +120,12 @@ LocalLife 等 stdio 客户端可配置为：
 | 证据 | 实际覆盖 |
 | --- | --- |
 | [冻结回归](reports/verification/closeout-checks-v1.md) | **`fb94e12`，214 项收集、212 通过、1 跳过、1 未选中，代码覆盖率 93.53%**。 |
-| 当前全量回归 | **272 项收集、270 通过、1 跳过、1 未选中（`-m "not live"`），代码覆盖率 92.95%**。 |
+| 当前全量回归 | **274 项收集、272 通过、1 跳过、1 未选中（`-m "not live"`），代码覆盖率 93.04%**。 |
 | [合成语料门禁](reports/verification/closeout-eval-v1.json) · [故障门禁](reports/verification/closeout-degraded-v1.json) | 84 题确定性评测，正常通过，注入劣化后阻断。 |
 | [真实模型抽检](reports/samples/eval-v1-qwen3-4b.md) | 历史记录，`qwen3:4b` 的 20 题抽检。 |
 | [三幕演示](reports/demo/traceability.json) · [固定原始样例](reports/samples/demo-v1.json) | 真实 PostgreSQL/pgvector 与 Redis，可控模型替身。2026-12-01 对 `5709a82` 核对正常回答、原文与运行回查、未完成拒答、更新失败后旧版本未命中缓存仍可查询。 |
 
-[演示手册](docs/demo.md)包含测试服务要求与命令。`uv run --locked pytest tests/unit -q` 运行 205 项不依赖外部存储的单元测试。
+[演示手册](docs/demo.md)包含测试服务要求与命令。`uv run --locked pytest tests/unit -q` 运行 207 项不依赖外部存储的单元测试。
 
 ## 目录
 

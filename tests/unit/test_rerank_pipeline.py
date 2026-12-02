@@ -12,7 +12,7 @@ import pytest
 from tests.support import make_models, make_settings
 from youju.adapters.models import ModelError
 from youju.domain.pipeline import Dependencies, QAPipeline
-from youju.ports import Evidence, SourceRef
+from youju.ports import Evidence, SourceRef, TenantContext
 
 pytestmark = pytest.mark.unit
 
@@ -100,3 +100,52 @@ async def test_empty_evidence_short_circuits():
     pipeline = _pipeline(FakeRerank([0.9]))
     assert await pipeline._rerank("问题", []) == []
     await pipeline.deps.models.aclose()
+
+
+async def test_rerank_renumbers_citations_after_reordering():
+    pipeline = _pipeline(FakeRerank([0.10, 0.90, 0.50]))
+    evidence = [_evidence("S1", 0.9), _evidence("S2", 0.5), _evidence("S3", 0.7)]
+    result = await pipeline._rerank("问题", evidence)
+    assert [item.chunk_id for item in result] == ["S2", "S3"]
+    assert [item.citation_id for item in result] == ["S1", "S2"]
+    await pipeline.deps.models.aclose()
+
+
+async def test_answer_fetches_rerank_candidate_pool_when_reranker_enabled():
+    class StubCache:
+        async def allow(self, key: str, limit_per_minute: int) -> bool:
+            return True
+
+    class StubStore:
+        def __init__(self) -> None:
+            self.seen_top_k: list[int] = []
+
+        async def cache_token(self, tenant: TenantContext, kb_id: str) -> str:
+            return ""
+
+        async def hybrid_search(self, tenant, kb_id, queries, options) -> list[Evidence]:
+            self.seen_top_k.append(options.top_k)
+            return []
+
+        async def save_run(self, tenant: TenantContext, record) -> str:
+            return "run-1"
+
+        async def audit(self, *args) -> None:
+            return None
+
+    tenant = TenantContext(tenant_id="t1", key_label="k1")
+    for rerank, expected_top_k in [(FakeRerank([]), 30), (None, 8)]:
+        store = StubStore()
+        settings = make_settings(retrieve_top_k=8, rerank_candidates=30)
+        deps = Dependencies(
+            settings=settings,
+            store=store,  # type: ignore[arg-type]
+            models=make_models(rerank=rerank),
+            cache=StubCache(),  # type: ignore[arg-type]
+            parser=None,  # type: ignore[arg-type]
+        )
+        try:
+            await QAPipeline(deps).answer(tenant, "问题", "kb-1")
+        finally:
+            await deps.models.aclose()
+        assert store.seen_top_k == [expected_top_k]

@@ -693,3 +693,38 @@ def test_derived_rejects_empty_or_none_values(bad_values):
     )
     assert not report.ok
     assert any("缺少左右取值" in failure for failure in report.failures)
+
+
+@pytest.mark.parametrize(
+    ("claim_text", "source_text", "left", "right"),
+    [
+        (
+            "营业收入增长 1160 万元。",
+            "2025 年第三季度营业收入为 1120 万元。2025 年第四季度营业收入为 1280 万元。",
+            "1280",
+            "120",
+        ),
+        (
+            "营业收入增长 0.6 亿元。",
+            "2025 年营业收入为 1.60 亿元。",
+            "1.60",
+            "1",
+        ),
+        (
+            "时限差 14 分钟。",
+            "P1 故障 15 分钟内响应。",
+            "15",
+            "1",
+        ),
+    ],
+)
+def test_derived_rejects_partial_number_substring_bypass(claim_text, source_text, left, right):
+    """'120' 虽是 '1120' 的子串、'1' 虽是 '1.60'/'P1' 的子串，但不是原文完整数值，必须拦截。"""
+    report = verify_claims(
+        [derived_claim(claim_text, delta_spec(left=left, right=right))],
+        [evidence(text=source_text)],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert not report.ok
+    assert any("不存在于对应引用片段" in failure for failure in report.failures)

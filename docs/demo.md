@@ -7,7 +7,7 @@
 - **从答案回到原文**。询问第三季度营业收入，得到「100 万元 [S1]」，可核对文件、原文字符位置和当次运行。
 - **文档更新失败**。注入嵌入错误后，用另一个未缓存的问题查询，仍能取得旧版本的原文。
 
-[三幕输出](../reports/demo/traceability.json) · [冻结样例](../reports/samples/demo-v1.json)
+[三幕输出](../reports/demo/traceability.json)
 
 ## 现场顺序
 
@@ -15,7 +15,7 @@
 2. 询问季度变化，故障夹具只列出两期原文数字，未回答差值。服务输出 `incomplete_answer`，答案字段为空，保留可回查的运行 ID。
 3. 注入嵌入错误让同名文档更新失败。换一个未缓存的问法，仍能从旧版本取到 100 万元的原文。核对缓存代数和已发布文档未随失败改变。
 
-[三幕输出](../reports/demo/traceability.json) · [冻结版本原始演示](../reports/samples/demo-v1.json)
+[三幕输出](../reports/demo/traceability.json)
 
 ## 在 PowerShell 复现
 
@@ -26,7 +26,7 @@ uv run --locked python -m scripts.demo_release --out "$env:TEMP/youju-demo.json"
 uv run --locked pytest tests/e2e/test_traceability_flow.py tests/e2e/test_incomplete_answer.py tests/e2e/test_document_lifecycle.py -q
 ```
 
-2026-12-02 在 `5251741` 上复测三幕退出 0：正常回答、未完成拒答、更新失败后旧版本仍可答；三个文件 19 项全过，全量 294 项收集、292 通过、1 跳过、1 未选中，代码覆盖率 93.39%（此前 `5709a82` 为 272 项收集 / 270 通过 / 92.95%；2026-11-23 在 `9be8e1e` 上的定向 E2E 为 24 项，是合并重复用例前的记录）。数据库和 Redis 为真实服务，模型调用使用确定性替身，语料为合成文档。独立的 [冻结回归](../reports/verification/closeout-checks-v1.md) 以 `fb94e12` 为准。
+2026-12-02 在冻结基线 `cfc48ff`（标签 `v2.0`）上验证三幕退出 0：正常回答、未完成拒答、更新失败后旧版本仍可答；三个文件 19 项全过，全量 294 项收集、292 通过、1 跳过、1 未选中，代码覆盖率 93.39%，84 题确定性门禁通过。数据库和 Redis 为真实服务，模型调用使用确定性替身，语料为合成文档。完整命令与实测输出见[全量回归记录](../reports/verification/closeout-checks.md)与[基线清单](../reports/verification/closeout-manifest.json)。
 
 ## 面试讲解
 

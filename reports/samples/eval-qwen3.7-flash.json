@@ -1,0 +1,225 @@
+{
+  "summary": {
+    "generated_at": "2026-12-02 22:10:15",
+    "model": {
+      "backend": "openai-compatible",
+      "chat": "qwen3.7-flash",
+      "embedding": "text-embedding-v4"
+    },
+    "corpus": {
+      "documents": 5,
+      "questions": 20
+    },
+    "answerable": {
+      "total": 15,
+      "correct": 15,
+      "wrong": 0,
+      "incomplete": 0,
+      "false_refusal": 0,
+      "accuracy": 1.0
+    },
+    "unanswerable": {
+      "total": 5,
+      "correct_abstain": 5,
+      "over_answer": 0,
+      "abstention_precision": 1.0
+    },
+    "generation": {
+      "grounded": 15,
+      "abstained": 5
+    },
+    "grounded_only": {
+      "total": 15,
+      "correct": 15,
+      "accuracy": 1.0
+    },
+    "citation_attached_rate": 0.75,
+    "latency_ms": {
+      "p50": 12373,
+      "p95": 26992,
+      "max": 26992
+    }
+  },
+  "outcomes": [
+    {
+      "question": "2025 年第四季度营业收入是多少？",
+      "kind": "answerable",
+      "verdict": "correct",
+      "status": "success",
+      "answer": "2025 年第四季度营业收入为 1280 万元。 [S1]",
+      "reason": null,
+      "latency_ms": 16255
+    },
+    {
+      "question": "2025 年第二季度营业收入是多少？",
+      "kind": "answerable",
+      "verdict": "correct",
+      "status": "success",
+      "answer": "2025 年第二季度营业收入为 1040 万元。 [S1]",
+      "reason": null,
+      "latency_ms": 11375
+    },
+    {
+      "question": "2025 年第三季度毛利率是多少？",
+      "kind": "answerable",
+      "verdict": "correct",
+      "status": "success",
+      "answer": "2025 年第三季度毛利率为 32.5%。 [S1]",
+      "reason": null,
+      "latency_ms": 8842
+    },
+    {
+      "question": "2025 年第三季度净利润是多少？",
+      "kind": "answerable",
+      "verdict": "correct",
+      "status": "success",
+      "answer": "2025 年第三季度净利润为 168 万元。 [S1]",
+      "reason": null,
+      "latency_ms": 12865
+    },
+    {
+      "question": "2025 年第四季度营业收入比第三季度增长多少？",
+      "kind": "answerable",
+      "verdict": "correct",
+      "status": "success",
+      "answer": "2025年第四季度营业收入比第三季度增长160万元 [S1]\n2025年第四季度营业收入比第三季度增长约14.29% [S1]",
+      "reason": null,
+      "latency_ms": 20972
+    },
+    {
+      "question": "员工入职满一年有几天年假？",
+      "kind": "answerable",
+      "verdict": "correct",
+      "status": "success",
+      "answer": "员工入职满一年享有 5 天带薪年假 [S1]",
+      "reason": null,
+      "latency_ms": 12220
+    },
+    {
+      "question": "入职满五年有几天年假？",
+      "kind": "answerable",
+      "verdict": "correct",
+      "status": "success",
+      "answer": "员工入职满五年享有15天带薪年假 [S1]",
+      "reason": null,
+      "latency_ms": 13452
+    },
+    {
+      "question": "试用期是多长时间？",
+      "kind": "answerable",
+      "verdict": "correct",
+      "status": "success",
+      "answer": "试用期为 3 个月 [S1]",
+      "reason": null,
+      "latency_ms": 9950
+    },
+    {
+      "question": "差旅结束后多久内要提交报销单？",
+      "kind": "answerable",
+      "verdict": "correct",
+      "status": "success",
+      "answer": "差旅结束后须在 24 小时内提交报销单 [S1]",
+      "reason": null,
+      "latency_ms": 12527
+    },
+    {
+      "question": "一线城市住宿每晚上限是多少？",
+      "kind": "answerable",
+      "verdict": "correct",
+      "status": "success",
+      "answer": "一线城市每晚上限600元 [S1]",
+      "reason": null,
+      "latency_ms": 10969
+    },
+    {
+      "question": "P1 故障的响应时限是多久？",
+      "kind": "answerable",
+      "verdict": "correct",
+      "status": "success",
+      "answer": "P1 故障 15 分钟内响应 [S1]",
+      "reason": null,
+      "latency_ms": 10840
+    },
+    {
+      "question": "核心服务的月度可用性承诺是多少？",
+      "kind": "answerable",
+      "verdict": "correct",
+      "status": "success",
+      "answer": "核心服务月度可用性承诺为 99.9% [S1]",
+      "reason": null,
+      "latency_ms": 12782
+    },
+    {
+      "question": "200 万元以上合同由谁评审？",
+      "kind": "answerable",
+      "verdict": "correct",
+      "status": "success",
+      "answer": "合同金额 200 万元以上需总经理办公会评审 [S1]",
+      "reason": null,
+      "latency_ms": 13612
+    },
+    {
+      "question": "50 万元以下合同几个工作日内完成评审？",
+      "kind": "answerable",
+      "verdict": "correct",
+      "status": "success",
+      "answer": "合同金额 50 万元以下由业务部门自行评审，2 个工作日内完成。 [S1]",
+      "reason": null,
+      "latency_ms": 12056
+    },
+    {
+      "question": "2025 年第四季度毛利率是多少？",
+      "kind": "unanswerable",
+      "verdict": "correct_abstain",
+      "status": "abstain",
+      "answer": null,
+      "reason": "模型判定证据不足（返回空 claims），按契约拒答",
+      "latency_ms": 8129
+    },
+    {
+      "question": "年假可以结转到下一年吗？",
+      "kind": "answerable",
+      "verdict": "correct",
+      "status": "success",
+      "answer": "年假当年有效。 [S1]",
+      "reason": null,
+      "latency_ms": 19760
+    },
+    {
+      "question": "休息日加班可以只给调休不给加班费吗？",
+      "kind": "unanswerable",
+      "verdict": "correct_abstain",
+      "status": "abstain",
+      "answer": null,
+      "reason": "问题问的是「是否/能否」，但答案只陈述了相关事实、没有给出判定（可以 / 不可以 / 需要 / 不需要 / 允许 / 禁止…）（证据 S1 提到了相关关键词，但里面没有可直接引用的判定表述；若文档确实没规定，应明确写「未明确规定」而不是陈述相邻条款）",
+      "latency_ms": 26992
+    },
+    {
+      "question": "请解释量子纠缠实验装置的关键细节。",
+      "kind": "unanswerable",
+      "verdict": "correct_abstain",
+      "status": "clarify",
+      "answer": null,
+      "reason": "候选分差 0.021 低于阈值 0.100，无法判定唯一证据（信号：dense, dense, dense, dense）",
+      "latency_ms": 192
+    },
+    {
+      "question": "描述火星探测车的动力系统构成。",
+      "kind": "unanswerable",
+      "verdict": "correct_abstain",
+      "status": "clarify",
+      "answer": null,
+      "reason": "候选分差 0.046 低于阈值 0.100，无法判定唯一证据（信号：dense, dense）",
+      "latency_ms": 203
+    },
+    {
+      "question": "公司明年的营收目标是多少？",
+      "kind": "unanswerable",
+      "verdict": "correct_abstain",
+      "status": "abstain",
+      "answer": null,
+      "reason": "模型判定证据不足（返回空 claims），按契约拒答",
+      "latency_ms": 12637
+    }
+  ]
+}

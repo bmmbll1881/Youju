@@ -1,0 +1,14 @@
+{
+  "implementation_commit": "cfc48ff6f5ee9bcf0ecef2b7b611a3f550e3fffb",
+  "code_commit": "5251741a27a38da757044f767bc0793916d015fa",
+  "release_tag": "v2.0",
+  "files": {
+    "reports/demo/traceability.json": "55aa9f1f3564aa80e88735c7fb833269364bd59ea59b743b7d6c4e270ee72c3a",
+    "reports/samples/eval-qwen3.7-flash.md": "1ff2b266f5bf4c886f2b9a57207d591d8854e89d146bd56ca1dc0aa6c3d10ac4",
+    "reports/samples/eval-qwen3.7-flash.json": "e4ce5c53822a165f97fd708ab2b09a6e6701a304eee6a7e2475d793f45f54365",
+    "reports/verification/closeout-checks.md": "4ea114b3d196d478d5c67cad52142ec7f0ec6baaded39a5fb339d8882580f2d2",
+    "reports/verification/closeout-eval.json": "52b2a19483bb277ec0887e4a465561d03225acd1499aee792df582a1cef1a132",
+    "reports/verification/closeout-degraded.json": "1ded9e9e057b523e030d6fda8f8244e484f5f5445de9852ca4dd64ec548331b4"
+  },
+  "hash_convention": "SHA256 of UTF-8 text with LF line endings (portable across Git autocrlf settings)"
+}

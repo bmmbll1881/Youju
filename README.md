@@ -14,7 +14,7 @@
 | 问季度变化，生成结果只列两期数值 | 返回 `incomplete_answer` 和可回查的运行 ID。 |
 | 同名文档更新时注入嵌入错误 | 换一个未缓存的问法，仍能从已发布的旧版本查到 100 万元的原文。 |
 
-演示使用合成文档、真实 PostgreSQL/pgvector 和 Redis，以及确定性模型替身。[三幕输出](reports/demo/traceability.json) · [冻结样例](reports/samples/demo-v1.json)
+演示使用合成文档、真实 PostgreSQL/pgvector 和 Redis，以及确定性模型替身。[三幕输出](reports/demo/traceability.json)
 
 ## 调用链
 
@@ -117,15 +117,16 @@ LocalLife 等 stdio 客户端可配置为：
 
 ## 验收与复现
 
+当前仓库以 `v2.0`（`cfc48ff`，2026-12-02）为唯一冻结基线，全部证据索引与校验摘要见[基线清单](reports/verification/closeout-manifest.json)。
+
 | 证据 | 实际覆盖 |
 | --- | --- |
-| [冻结回归](reports/verification/closeout-checks-v1.md) | **`fb94e12`，214 项收集、212 通过、1 跳过、1 未选中，代码覆盖率 93.53%**。 |
-| 当前全量回归 | **294 项收集、292 通过、1 跳过、1 未选中（`-m "not live"`），代码覆盖率 93.39%**。 |
-| [合成语料门禁](reports/verification/closeout-eval-v1.json) · [故障门禁](reports/verification/closeout-degraded-v1.json) | 84 题确定性评测，正常通过，注入劣化后阻断。 |
-| [真实模型抽检](reports/samples/eval-v1-qwen3-4b.md) | 历史记录，`qwen3:4b` 的 20 题抽检。 |
-| [三幕演示](reports/demo/traceability.json) · [固定原始样例](reports/samples/demo-v1.json) | 真实 PostgreSQL/pgvector 与 Redis，可控模型替身。2026-12-01 对 `5709a82` 核对正常回答、原文与运行回查、未完成拒答、更新失败后旧版本未命中缓存仍可查询。 |
+| [全量回归与静态检查](reports/verification/closeout-checks.md) | **294 项收集、292 通过、1 跳过、1 未选中（`-m "not live"`），代码覆盖率 93.39%**；`ruff` 与 `mypy` 全绿。 |
+| [合成语料门禁](reports/verification/closeout-eval.json) · [故障门禁](reports/verification/closeout-degraded.json) | 84 题确定性评测（`recall@5=1.0`，`faithfulness=0.953125`，`hallucination=0.0`，`abstention_precision=1.0`），注入劣化后 `GATE_BLOCKED` 阻断。 |
+| [真实模型抽检](reports/samples/eval-qwen3.7-flash.md) | 托管 API（`qwen3.7-flash` + `text-embedding-v4`）20 题抽检：可答题 **15/15（100.00%，全 `grounded`）**、不可答题 **5/5（100.00% 拒答）**、P50 `12373 ms` / P95 `26992 ms`。 |
+| [三幕演示](reports/demo/traceability.json) | 真实 PostgreSQL/pgvector 与 Redis，确定性模型替身，核对正常回答、原文与运行回查、未完成拒答、更新失败后旧版本未命中缓存仍可查询。 |
 
-[演示手册](docs/demo.md)包含测试服务要求与命令。`uv run --locked pytest tests/unit -q` 运行 227 项不依赖外部存储的单元测试。
+[演示手册](docs/demo.md)包含复现命令与环境要求。`uv run --locked pytest tests/unit -q` 运行 227 项不依赖外部存储的单元测试；后续工程强化项见[待办清单](todo.md)。
 
 ## 目录
 
@@ -135,5 +136,5 @@ LocalLife 等 stdio 客户端可配置为：
 | `src/youju/domain/` · `src/youju/adapters/` | 领域问答、检索与校验，存储、模型和文档适配 |
 | `alembic/` · `docker/` | 持久化结构与容器数据库初始化 |
 | `scripts/` · `tests/` | 演示、联调、回归与评测入口 |
-| `docs/` · `reports/` | 演示手册、验收和历史证据 |
+| `docs/` · `reports/` | 演示手册与冻结基线证据 |
 | `pyproject.toml` · `uv.lock` · `.env.example` | 依赖、锁定与配置模板 |

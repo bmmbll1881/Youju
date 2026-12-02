@@ -553,8 +553,6 @@ def _recompute(claim: Claim, evidence_map: dict[str, Evidence]) -> tuple[float |
         return None, "派生结论的引用不在证据集内"
     left_text = evidence_map[left_citation].text
     right_text = evidence_map[right_citation].text
-    if left_raw not in left_text or right_raw not in right_text:
-        return None, "派生结论的左右取值不存在于对应引用片段"
     try:
         left = float(left_raw)
         right = float(right_raw)
@@ -562,6 +560,12 @@ def _recompute(claim: Claim, evidence_map: dict[str, Evidence]) -> tuple[float |
         return None, "派生结论的取值不是数字"
     if kind == "percentage" and right == 0:
         return None, "百分比的基期为零，无法计算"
+    left_values = [item.value for item in extract_quantities(left_text)]
+    right_values = [item.value for item in extract_quantities(right_text)]
+    if not any(abs(value - left) <= 1e-9 for value in left_values) or not any(
+        abs(value - right) <= 1e-9 for value in right_values
+    ):
+        return None, "派生结论的左右取值不存在于对应引用片段"
     return (left - right if kind == "delta" else (left - right) / right * 100), ""
 
 

@@ -9,7 +9,7 @@ import hashlib
 import json
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal, cast
 
 from youju.adapters.models import ModelBundle, ModelError
@@ -340,6 +340,11 @@ class QAPipeline:
             try:
                 queries = await self._queries(question)
                 vectors = await self.deps.models.embedding.embed(queries)
+                fetch_top_k = (
+                    max(settings.retrieve_top_k, settings.rerank_candidates)
+                    if self.deps.models.rerank is not None
+                    else settings.retrieve_top_k
+                )
                 evidence = await self.deps.store.hybrid_search(
                     tenant,
                     kb_id,
@@ -348,7 +353,7 @@ class QAPipeline:
                         for text, vector in zip(queries, vectors, strict=True)
                     ],
                     SearchOptions(
-                        top_k=settings.retrieve_top_k,
+                        top_k=fetch_top_k,
                         candidates_per_channel=settings.retrieve_candidates,
                         rrf_k=settings.rrf_k,
                         weight_dense=settings.rrf_weight_dense,
@@ -634,7 +639,10 @@ class QAPipeline:
         ]
         reranked.sort(key=lambda item: item.gate_score, reverse=True)
         RERANK_SCORE.observe(reranked[0].gate_score if reranked else 0.0)
-        return reranked[:top_k]
+        return [
+            replace(item, citation_id=f"S{index}")
+            for index, item in enumerate(reranked[:top_k], start=1)
+        ]
 
     async def _generate(
         self, question: str, evidence: Sequence[Evidence]

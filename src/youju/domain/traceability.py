@@ -166,18 +166,16 @@ def _words(text: str) -> list[str]:
     return [item.lower() for item in WORD_RE.findall(text)]
 
 
-def _bigrams(text: str) -> set[tuple[str, ...]]:
-    tokens = _words(text)
-    if len(tokens) > 1:
-        return set(zip(tokens, tokens[1:], strict=False))
-    return {(token,) for token in tokens}
-
-
 def _coverage(claim_text: str, cited_text: str) -> float:
-    claim_grams = _bigrams(claim_text)
-    if not claim_grams:
+    claim_tokens = _words(claim_text)
+    if not claim_tokens:
         return 0.0
-    return len(claim_grams & _bigrams(cited_text)) / len(claim_grams)
+    cited_tokens = _words(cited_text)
+    if len(claim_tokens) == 1:
+        return 1.0 if claim_tokens[0] in set(cited_tokens) else 0.0
+    claim_grams = set(zip(claim_tokens, claim_tokens[1:], strict=False))
+    cited_grams = set(zip(cited_tokens, cited_tokens[1:], strict=False))
+    return len(claim_grams & cited_grams) / len(claim_grams)
 
 
 _ATTRIBUTE_SUFFIXES = (
@@ -198,6 +196,12 @@ _ATTRIBUTE_SUFFIXES = (
 
 
 _CLAUSE_END = re.compile(r"[，、。；！？,;!?\n]|(?<!\d)\.|\.(?!\d)")
+_SENTENCE_END = re.compile(r"[。！？!?\n]|(?<!\d)\.|\.(?!\d)")
+_HEADING_RE = re.compile(r"^(#+)\s+(.*)$")
+
+
+def _normalize_attr_text(text: str) -> str:
+    return "".join(text.split()).replace("的", "").casefold()
 
 
 def _binding_attribute(text: str, quantity: Quantity) -> str:
@@ -214,12 +218,66 @@ def _binding_attribute(text: str, quantity: Quantity) -> str:
             break
     for label in ("上限", "下限"):
         prefix = prefix.rstrip().removesuffix(label)
-    normalized = "".join(prefix.split()).casefold()
+    normalized = _normalize_attr_text(prefix)
     if not normalized:
         suffix = _CLAUSE_END.split(text[quantity.end :], maxsplit=1)[0].strip()
         if suffix.startswith(("为", "是")):
-            return "".join(suffix[1:].split()).casefold()
+            return _normalize_attr_text(suffix[1:])
     return normalized.removeprefix("本") if normalized.startswith("本合同") else normalized
+
+
+def _governing_scope(text: str, position: int) -> str:
+    """返回该数值所在句子与其当前生效的 Markdown 标题（规范化后以换行分隔）。"""
+    headings: dict[int, str] = {}
+    for line in text[:position].splitlines():
+        match = _HEADING_RE.match(line.strip())
+        if match:
+            level = len(match.group(1))
+            for existing in [key for key in headings if key >= level]:
+                del headings[existing]
+            headings[level] = _normalize_attr_text(match.group(2))
+    sent_start = 0
+    for boundary in _SENTENCE_END.finditer(text, 0, position):
+        sent_start = boundary.end()
+    after = _SENTENCE_END.search(text, position)
+    sent_end = after.start() if after else len(text)
+    sentence = _normalize_attr_text(text[sent_start:sent_end])
+    parts = [headings[level] for level in sorted(headings) if headings[level]]
+    if sentence:
+        parts.append(sentence)
+    return "\n".join(parts)
+
+
+def _attribute_matches(claim_attr: str, cited_attr: str, scope: str) -> bool:
+    """判定断言属性与引用属性一致：保留完整引用属性，仅允许补全同句或上级标题中的词。"""
+    if not cited_attr:
+        return False
+    if claim_attr == cited_attr:
+        return True
+    if len(cited_attr) < 2:
+        return False
+    idx = claim_attr.find(cited_attr)
+    if idx >= 0:
+        surrounding = (claim_attr[:idx], claim_attr[idx + len(cited_attr) :])
+        if all(not part or part in scope for part in surrounding):
+            return True
+    for split_at in range(2, len(cited_attr) - 1):
+        left = cited_attr[:split_at]
+        right = cited_attr[split_at:]
+        left_idx = claim_attr.find(left)
+        if left_idx < 0:
+            continue
+        right_idx = claim_attr.find(right, left_idx + len(left))
+        if right_idx < 0:
+            continue
+        fragments = (
+            claim_attr[:left_idx],
+            claim_attr[left_idx + len(left) : right_idx],
+            claim_attr[right_idx + len(right) :],
+        )
+        if all(not part or part in scope for part in fragments):
+            return True
+    return False
 
 
 # ---------------------------------------------------------------- 数值与单位
@@ -261,9 +319,9 @@ _ALL_UNITS = tuple(
 _UNIT_PATTERN = "|".join(re.escape(unit) for unit in _ALL_UNITS)
 _CHINESE_UNIT_PATTERN = "|".join(re.escape(unit) for unit in _ALL_UNITS if unit not in {"万", "亿"})
 _CHINESE_NUMBER = r"负?[零〇一二两三四五六七八九十百千万亿]+"
-# 完整数字边界：160 不能命中 1160 / 1600 / 1.60
+# 完整数字边界：160 不能命中 1160 / 1600 / 1.60，也不得从 P1 / P2 / Q3 / AB-12 / v2.1 中切数字
 QUANTITY_RE = re.compile(
-    rf"(?<![0-9.])(?P<value>-?[0-9]+(?:\.[0-9]+)?)\s*(?P<unit>{_UNIT_PATTERN})?"
+    rf"(?<![A-Za-z0-9.])(?<![A-Za-z]-)(?P<value>-?[0-9]+(?:\.[0-9]+)?)\s*(?P<unit>{_UNIT_PATTERN})?"
     rf"|百分之(?P<percentage>{_CHINESE_NUMBER}|[0-9]+(?:\.[0-9]+)?)"
     rf"|(?<![第负零〇一二两三四五六七八九十百千万亿])(?:"
     rf"(?P<chinese>{_CHINESE_NUMBER})\s*(?P<chinese_unit>{_CHINESE_UNIT_PATTERN})"
@@ -485,8 +543,12 @@ def _recompute(claim: Claim, evidence_map: dict[str, Evidence]) -> tuple[float |
         return None, "派生结论缺少可识别的计算类型"
     left_citation = str(spec.get("left_citation", ""))
     right_citation = str(spec.get("right_citation", ""))
-    left_raw = str(spec.get("left_value", ""))
-    right_raw = str(spec.get("right_value", ""))
+    raw_left = spec.get("left_value")
+    raw_right = spec.get("right_value")
+    left_raw = "" if raw_left is None else str(raw_left).strip()
+    right_raw = "" if raw_right is None else str(raw_right).strip()
+    if not left_raw or not right_raw:
+        return None, "派生结论缺少左右取值"
     if left_citation not in evidence_map or right_citation not in evidence_map:
         return None, "派生结论的引用不在证据集内"
     left_text = evidence_map[left_citation].text
@@ -565,6 +627,7 @@ def verify_claims(
                     item,
                     _binding_attribute(source, item),
                     _relation_before(source, item.position),
+                    _governing_scope(source, item.position),
                 )
                 for cid in claim.citations
                 for source in (evidence_map[cid].text,)
@@ -581,20 +644,24 @@ def verify_claims(
                 if not attribute:
                     continue
                 claim_relation = _relation_before(claim.text, quantity.position)
-                cited_attributes = {
-                    binding
-                    for item, binding, relation in cited_bindings
+                matched_bindings = [
+                    (binding, scope)
+                    for item, binding, relation, scope in cited_bindings
                     if _same_amount(quantity, item)
                     and (not claim_relation or relation in {None, claim_relation})
                     and (
                         item.unit == quantity.unit
                         or item.dimension == quantity.dimension == "money"
                     )
-                }
-                if attribute not in cited_attributes:
+                ]
+                if not any(
+                    _attribute_matches(attribute, binding, scope)
+                    for binding, scope in matched_bindings
+                ):
+                    cited_attributes = sorted({binding for binding, _ in matched_bindings})
                     failures.append(
                         f"第 {line} 行数值 {quantity.raw} 的属性 "
-                        f"{attribute} 与引用 {sorted(cited_attributes)} 不符"
+                        f"{attribute} 与引用 {cited_attributes} 不符"
                     )
         else:
             ok, reason = _verify_derived(claim, evidence_map, derived_tolerance)
@@ -913,11 +980,14 @@ SYSTEM_PROMPT = """你是「有据」的受约束作答器。只依据给定的�
 硬性规则：
 1. 输出必须是 JSON 对象，形如 {"claims": [{"text": "...", "citations": ["S1"], "derived": false}]}；
 2. 每一行 text 是一个事实断言，必须至少带一个 citations，编号只能来自给定证据；
+   非派生断言尽量沿用证据原文的主语与措辞，不要凭空增词或改写属性名；
 3. 不许使用证据之外的知识，不许推测、不许补全；证据不足时返回 {"claims": []}；
 4. 涉及差值/百分比时，必须设置 derived=true，并给出
    derived_spec: {"kind": "delta"|"percentage", "left_citation": "S1", "right_citation": "S2",
-                 "left_value": "原文里的数", "right_value": "原文里的数"}；
-   校验器会从引用片段重新取这两个值重算，对不上就判失败；
+                 "left_value": "原文里的纯数字（不含单位）",
+                 "right_value": "原文里的纯数字（不含单位）"}；
+   校验器按 left_value - right_value（或 (left_value - right_value) / right_value * 100）重算，
+   问「A 比 B 增长/增加多少」时 left_value 取 A、right_value 取 B，对不上就判失败；
 5. 数值必须带上证据里的单位（元/万元/%、个百分点/天/小时…），单位不得改写或省略；
 6. 问「是否/能否/可不可以」时，必须直接给出判定（可以 / 不可以 / 需要 / 不需要 / 允许 / 禁止），
    只陈述相关事实不算回答；若证据确实没有规定，就写「文档未明确规定……」并照常带引用，
@@ -982,6 +1052,9 @@ async def grounded_generate(
     return claims
 
 
+_SENTENCE_SPLIT_RE = re.compile(r"(?:(?<=[。！？；!?])|(?<=\.)(?!\d))\s*")
+
+
 def extractive_fallback(
     evidence: Sequence[Evidence], *, question: str, max_sentences: int = 2
 ) -> list[Claim]:
@@ -989,7 +1062,7 @@ def extractive_fallback(
     question_words = set(_words(question))
     candidates: list[tuple[float, Evidence, str]] = []
     for item in evidence:
-        for sentence in re.split(r"(?<=[。！？；.!?])\s*", item.text):
+        for sentence in _SENTENCE_SPLIT_RE.split(item.text):
             sentence = sentence.strip()
             if len(sentence) < 8:
                 continue

@@ -26,25 +26,21 @@ dist/
 data/
 .integration/
 dump.rdb
-# 临时报告默认忽略；仅允许固定演示、评测及最终验证证据。
+# 临时报告默认忽略；仅允许当前冻结基线的演示、抽检与验收证据。
 reports/*
 !reports/demo/
 reports/demo/*
 !reports/demo/traceability.json
 !reports/samples/
 reports/samples/*
-!reports/samples/demo-v1.json
-!reports/samples/eval-v1-qwen3-4b.md
-!reports/samples/eval-v1-qwen3-4b.json
+!reports/samples/eval-qwen3.7-flash.md
+!reports/samples/eval-qwen3.7-flash.json
 !reports/verification/
 reports/verification/*
-!reports/verification/closeout-checks-v1.md
-!reports/verification/closeout-container-v1.md
-!reports/verification/closeout-eval-v1.json
-!reports/verification/closeout-degraded-v1.json
-!reports/verification/closeout-manifest-v1.json
-!reports/verification/load-v1.md
-!reports/verification/load-v1.json
+!reports/verification/closeout-checks.md
+!reports/verification/closeout-eval.json
+!reports/verification/closeout-degraded.json
+!reports/verification/closeout-manifest.json
 
 # ---- IDE 与系统文件 ----
 .idea/

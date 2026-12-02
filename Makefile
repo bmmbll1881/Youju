@@ -43,7 +43,7 @@ eval-rewrite: ## 量化 query rewrite 的收益（与 make eval 的结果对比�
 eval-ragas: ## [可选] Ragas 交叉验证忠诚度（需裁判模型；先 uv sync --extra eval）
 	$(PY) --extra eval python -m tests.eval.ragas_suite --limit 5
 
-eval-report: ## [可选] 真实模型评测报告（需 PG/Redis/Ollama，20 题业务文档，产 reports/*.md）
+eval-report: ## [可选] 真实模型评测报告（需 PG/Redis 与模型后端，20 题业务文档，产 reports/*.md）
 	$(PY) python -m tests.eval.report
 
 perf: ## [可选] 真实 HTTP 负载验收（须配置 YOUJU_LOAD_BASE_URL/API_KEY/DEPLOYMENT/MODEL/HARDWARE）

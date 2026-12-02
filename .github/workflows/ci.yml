@@ -128,7 +128,7 @@ jobs:
         # live marker 需要本机 Ollama；CI 无模型服务，显式排除（测试内也有不可达 skip 兜底）
         run: uv run pytest tests -q -m "not live" --cov=youju --cov-report=term --cov-fail-under=85
 
-      - name: Retrieval quality gate (80 cases / 4 knowledge bases)
+      - name: Retrieval quality gate (84 cases / 4 knowledge bases)
         run: uv run python -m tests.eval.gate --enforce
 
       - name: Prove regression gate turns red on degradation

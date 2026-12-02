@@ -62,6 +62,21 @@ docker compose --profile tools run --rm migrate
 docker compose up -d --no-build --wait app
 ```
 
+### 模型后端
+
+`YOUJU_MODEL_BACKEND` 只有 `ollama` 与 `openai-compatible` 两个取值，**嵌入与生成共用一个后端**。托管 API 需要实现 `/embeddings` 与 `/chat/completions`（后者支持 `response_format: {"type": "json_object"}`）：
+
+```powershell
+YOUJU_MODEL_BACKEND=openai-compatible
+YOUJU_OPENAI_BASE_URL=https://<网关>/v1
+YOUJU_OPENAI_API_KEY=<key>
+YOUJU_EMBEDDING_MODEL=<嵌入模型>
+YOUJU_CHAT_MODEL=<生成模型>
+YOUJU_EMBEDDING_DIMENSIONS=0   # 网关默认返回最大维度时填目标维度
+```
+
+换嵌入模型不能沿用旧索引：索引按「模型 + 维度」分表，模型不符时查询会以 `model_mismatch` 拒答，需要把文档重新灌入目标知识库才能恢复。缓存按 `backend/embedding/chat` 指纹自动失效。生成模型若默认开启思考模式，需在网关侧关闭，否则延迟与输出计费都会失控。
+
 ## 接口
 
 请求使用 `X-API-Key`。`evidence[].source` 随文档类型包含页码、字符区间或其他定位信息。拒答响应有 `failure_type` 和 `reason`。

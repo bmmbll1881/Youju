@@ -96,6 +96,8 @@ async def test_openai_embedding_sorts_by_index_and_sends_bearer():
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/v1/embeddings"
         assert request.headers["authorization"] == "Bearer secret"
+        # 维度未配置（0）时不传 dimensions，交给服务端决定
+        assert "dimensions" not in json.loads(request.content)
         return httpx.Response(
             200,
             json={"data": [{"index": 1, "embedding": [3, 4]}, {"index": 0, "embedding": [1, 2]}]},
@@ -107,6 +109,18 @@ async def test_openai_embedding_sorts_by_index_and_sends_bearer():
         )
         vectors = await provider.embed(["a", "b"])
     assert vectors == [[1.0, 2.0], [3.0, 4.0]]
+
+
+async def test_openai_embedding_sends_configured_dimensions():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["dimensions"] == 1024
+        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [0.0] * 1024}]})
+
+    async with mock_client(handler) as client:
+        provider = OpenAICompatibleEmbeddingProvider(
+            client, "https://gateway.internal/v1", "secret", "text-embedding-3-large", 1024
+        )
+        await provider.embed(["a"])
 
 
 async def test_openai_chat_requests_json_object():

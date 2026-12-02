@@ -143,6 +143,10 @@ class OpenAICompatibleEmbeddingProvider:
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
         payload: dict[str, Any] = {"model": self.model, "input": list(texts)}
+        # 网关的嵌入模型通常默认返回最大维度（如 3072），要做维表兼容或省钱时
+        # 得显式截断。0 表示不传，按服务返回值建表。
+        if self._dimensions > 0:
+            payload["dimensions"] = self._dimensions
         data = await _post_json(
             self.client,
             f"{self.base_url}/embeddings",

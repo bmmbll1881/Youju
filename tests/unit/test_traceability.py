@@ -585,3 +585,111 @@ def test_render_answer_always_attaches_citations():
     assert rendered.count("[S1]") == 2
     assert "[S1][S2]" in rendered
     assert all(line.strip().endswith("]") for line in rendered.splitlines())
+
+
+def test_extractive_fallback_preserves_decimals_and_passes_verifier():
+    source = evidence(text="核心服务月度可用性承诺为 99.9%，未达标的按月度服务费的 10% 赔付。")
+    claims = extractive_fallback(
+        [source], question="核心服务的月度可用性承诺是多少？", max_sentences=1
+    )
+    assert len(claims) == 1
+    assert "99.9%" in claims[0].text
+    report = verify_claims(claims, [source], coverage_threshold=0.50, derived_tolerance=0.02)
+    assert report.ok, report.failures
+
+
+def test_verify_claims_handles_single_token_prose_coverage():
+    source = evidence(text="员工入职满一年享有 5 天带薪年假；满三年 10 天；满五年 15 天。")
+    ok_report = verify_claims(
+        [Claim("满五年 15 天。", ("S1",))],
+        [source],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert ok_report.ok, ok_report.failures
+
+    bad_report = verify_claims(
+        [Claim("猫五年 15 天。", ("S1",))],
+        [source],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert not bad_report.ok
+    assert any("覆盖率不足" in failure for failure in bad_report.failures)
+
+
+@pytest.mark.parametrize(
+    ("claim_text", "source_text"),
+    [
+        ("核心服务的月度可用性承诺为 99.9%。", "核心服务月度可用性承诺为 99.9%。"),
+        (
+            "员工入职满五年享有 15 天带薪年假。",
+            "员工入职满一年享有 5 天带薪年假；满三年 10 天；满五年 15 天。",
+        ),
+        (
+            "入职满五年享有 15 天带薪年假。",
+            "员工入职满一年享有 5 天带薪年假；满三年 10 天；满五年 15 天。",
+        ),
+        (
+            "一线城市住宿每晚上限 600 元。",
+            "# 差旅报销制度\n## 住宿标准\n一线城市每晚上限 600 元。",
+        ),
+        (
+            "P1 故障 15 分钟内响应。",
+            "## 故障响应\nP1 故障 15 分钟内响应，P2 故障 2 小时内响应。",
+        ),
+    ],
+)
+def test_verify_claims_accepts_particle_and_governing_scope_attributes(claim_text, source_text):
+    report = verify_claims(
+        [Claim(claim_text, ("S1",))],
+        [evidence(text=source_text)],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert report.ok, report.failures
+
+
+@pytest.mark.parametrize(
+    ("claim_text", "source_text"),
+    [
+        ("华东区域直营网点补贴金额为 100 元。", "直营网点补贴金额为 100 元。"),
+        ("华东区域直营网点补贴金额为 100 元。", "华东区域暂停补贴。直营网点补贴金额为 100 元。"),
+        (
+            "一线城市报销每晚上限 600 元。",
+            "# 差旅制度\n## 报销时限\n24 小时内提交。\n## 住宿标准\n一线城市每晚上限 600 元。",
+        ),
+    ],
+)
+def test_verify_claims_rejects_ungrounded_or_out_of_scope_attribute_qualifiers(
+    claim_text, source_text
+):
+    report = verify_claims(
+        [Claim(claim_text, ("S1",))],
+        [evidence(text=source_text)],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert not report.ok
+    assert any("属性" in failure for failure in report.failures)
+
+
+@pytest.mark.parametrize(
+    "bad_values",
+    [
+        {"left_value": "", "right_value": "90"},
+        {"left_value": None, "right_value": "90"},
+        {"left_value": "100", "right_value": ""},
+        {"left_value": "100", "right_value": None},
+    ],
+)
+def test_derived_rejects_empty_or_none_values(bad_values):
+    spec = {**delta_spec(), **bad_values}
+    report = verify_claims(
+        [derived_claim("增长 10 万元。", spec)],
+        [evidence()],
+        coverage_threshold=0.50,
+        derived_tolerance=0.02,
+    )
+    assert not report.ok
+    assert any("缺少左右取值" in failure for failure in report.failures)

@@ -225,3 +225,19 @@ def test_request_coverage_accepts_matching_claim_after_other_derived_claim():
         "第四季度营业收入的增长率是多少？", claims, [_evidence()], tolerance=0.02
     )
     assert covered, reason
+
+
+def test_quantity_ignores_alphanumeric_identifiers():
+    """P1 / P2 / Q3 / AB-12 这类编号里的数字不得被当成数量提取。"""
+    source = "P1 故障 15 分钟内响应，P2 故障 2 小时内响应；Q3 型号 AB-12 交付 3 台。"
+    items = extract_quantities(source)
+    assert [(item.raw, item.unit) for item in items] == [
+        ("15", "分钟"),
+        ("2", "小时"),
+        ("3", "台"),
+    ]
+    report = _verify(
+        Claim("P1 故障 15 分钟内响应，P2 故障 2 小时内响应。", ("S1",)),
+        source,
+    )
+    assert report.ok, report.failures

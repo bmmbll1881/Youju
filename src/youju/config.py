@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     # 0 = 运行时自动探测：以嵌入服务实际返回的维度为准，Store 按「模型+维度」分表。
     # 只有需要向支持 dimensions 参数的网关显式指定时才填具体值。
     embedding_dimensions: int = 0
+    # 单次 /embeddings 请求的文本条数。多数网关有上限（百炼 text-embedding-v4 为 10），
+    # 超限直接 400；调大只影响吞吐，不影响结果。
+    embedding_batch_size: int = 10
     model_timeout_seconds: float = 120.0
     rerank_url: str | None = None
     parser_url: str | None = None

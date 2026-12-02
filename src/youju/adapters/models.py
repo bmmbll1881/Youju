@@ -123,6 +123,10 @@ class OllamaChatProvider:
 class OpenAICompatibleEmbeddingProvider:
     """OpenAI 协议：POST /embeddings，可指向任意兼容网关。"""
 
+    # 多数网关对单次 input 条数有上限（百炼 text-embedding-v4 是 10 条），
+    # 超限直接 400，所以按批切分由客户端负责。
+    BATCH_SIZE = 10
+
     def __init__(
         self,
         client: httpx.AsyncClient,
@@ -130,18 +134,26 @@ class OpenAICompatibleEmbeddingProvider:
         api_key: str,
         model: str,
         dimensions: int,
+        batch_size: int = BATCH_SIZE,
     ):
         self.client = client
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
         self._dimensions = dimensions
+        self._batch_size = max(1, batch_size)
 
     @property
     def dimensions(self) -> int:
         return self._dimensions
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        embeddings: list[list[float]] = []
+        for start in range(0, len(texts), self._batch_size):
+            embeddings.extend(await self._embed_batch(texts[start : start + self._batch_size]))
+        return _validate_vectors(embeddings, len(texts))
+
+    async def _embed_batch(self, texts: Sequence[str]) -> list[list[float]]:
         payload: dict[str, Any] = {"model": self.model, "input": list(texts)}
         # 网关的嵌入模型通常默认返回最大维度（如 3072），要做维表兼容或省钱时
         # 得显式截断。0 表示不传，按服务返回值建表。
@@ -256,7 +268,12 @@ def build_models(settings: Settings) -> ModelBundle:
         if not api_key:
             raise ModelError("YOUJU_OPENAI_API_KEY 未配置，无法使用 openai-compatible 后端")
         embedding = OpenAICompatibleEmbeddingProvider(
-            client, base_url, api_key, settings.embedding_model, settings.embedding_dimensions
+            client,
+            base_url,
+            api_key,
+            settings.embedding_model,
+            settings.embedding_dimensions,
+            batch_size=settings.embedding_batch_size,
         )
         chat = OpenAICompatibleChatProvider(client, base_url, api_key, settings.chat_model)
 

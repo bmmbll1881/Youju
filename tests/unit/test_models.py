@@ -123,6 +123,27 @@ async def test_openai_embedding_sends_configured_dimensions():
         await provider.embed(["a"])
 
 
+async def test_openai_embedding_splits_batches_to_respect_gateway_limits():
+    """网关单次 input 有上限（百炼 v4 是 10 条），超限 400，必须客户端切批。"""
+    batches: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        batches.append(len(payload["input"]))
+        assert len(payload["input"]) <= 10
+        data = [{"index": i, "embedding": [float(i)]} for i in range(len(payload["input"]))]
+        return httpx.Response(200, json={"data": data})
+
+    async with mock_client(handler) as client:
+        provider = OpenAICompatibleEmbeddingProvider(
+            client, "https://gateway.internal/v1", "secret", "text-embedding-v4", 0
+        )
+        vectors = await provider.embed([f"t{i}" for i in range(23)])
+
+    assert batches == [10, 10, 3]
+    assert len(vectors) == 23
+
+
 async def test_openai_chat_requests_json_object():
     def handler(request: httpx.Request) -> httpx.Response:
         payload = json.loads(request.content)

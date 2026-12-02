@@ -68,12 +68,15 @@ docker compose up -d --no-build --wait app
 
 ```powershell
 YOUJU_MODEL_BACKEND=openai-compatible
-YOUJU_OPENAI_BASE_URL=https://<网关>/v1
+YOUJU_OPENAI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 YOUJU_OPENAI_API_KEY=<key>
-YOUJU_EMBEDDING_MODEL=<嵌入模型>
-YOUJU_CHAT_MODEL=<生成模型>
-YOUJU_EMBEDDING_DIMENSIONS=0   # 网关默认返回最大维度时填目标维度
+YOUJU_EMBEDDING_MODEL=text-embedding-v4
+YOUJU_EMBEDDING_DIMENSIONS=1024
+YOUJU_EMBEDDING_BATCH_SIZE=10
+YOUJU_CHAT_MODEL=qwen3.7-flash
 ```
+
+`YOUJU_EMBEDDING_BATCH_SIZE` 要按网关的单次条数上限设置（百炼 `text-embedding-v4` 是 10 条，超限 400），调大只影响吞吐。
 
 换嵌入模型不能沿用旧索引：索引按「模型 + 维度」分表，模型不符时查询会以 `model_mismatch` 拒答，需要把文档重新灌入目标知识库才能恢复。缓存按 `backend/embedding/chat` 指纹自动失效。生成模型若默认开启思考模式，需在网关侧关闭，否则延迟与输出计费都会失控。
 

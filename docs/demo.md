@@ -26,7 +26,7 @@ uv run --locked python -m scripts.demo_release --out "$env:TEMP/youju-demo.json"
 uv run --locked pytest tests/e2e/test_traceability_flow.py tests/e2e/test_incomplete_answer.py tests/e2e/test_document_lifecycle.py -q
 ```
 
-2026-12-02 在 `d00994b` 上复测三幕退出 0：正常回答、未完成拒答、更新失败后旧版本仍可答；三个文件 19 项全过，全量 274 项收集、272 通过、1 跳过、1 未选中，代码覆盖率 93.04%（上一轮 2026-12-01 于 `5709a82` 为 272 项收集 / 270 通过 / 92.95%；2026-11-23 在 `9be8e1e` 上的定向 E2E 为 24 项，是合并重复用例前的记录）。数据库和 Redis 为真实服务，模型调用使用确定性替身，语料为合成文档。独立的 [冻结回归](../reports/verification/closeout-checks-v1.md) 以 `fb94e12` 为准。
+2026-12-02 在 `fc05ab0` 上复测三幕退出 0：正常回答、未完成拒答、更新失败后旧版本仍可答；三个文件 19 项全过，全量 289 项收集、287 通过、1 跳过、1 未选中，代码覆盖率 93.18%（此前 `5709a82` 为 272 项收集 / 270 通过 / 92.95%；2026-11-23 在 `9be8e1e` 上的定向 E2E 为 24 项，是合并重复用例前的记录）。数据库和 Redis 为真实服务，模型调用使用确定性替身，语料为合成文档。独立的 [冻结回归](../reports/verification/closeout-checks-v1.md) 以 `fb94e12` 为准。
 
 ## 面试讲解
 

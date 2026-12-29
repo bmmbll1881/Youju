@@ -122,7 +122,7 @@ LocalLife 等 stdio 客户端可配置为：
 
 ## 验收与复现
 
-当前仓库以 `v2.0`（`cfc48ff`，2026-12-02）为唯一冻结基线，全部证据索引与校验摘要见[基线清单](reports/verification/closeout-manifest.json)。
+当前仓库以 `v2.1`（基于 `v2.0` / `cfc48ff` 冻结基线，新增百炼精排适配、门控标定与 5 类真实漂移 Mutation CI 门禁，CI 全绿验收见 `98ad122`）为最新验收基线，原 `v2.0` 冻结证据索引与校验摘要见[基线清单](reports/verification/closeout-manifest.json)。
 
 | 证据 | 实际覆盖 |
 | --- | --- |

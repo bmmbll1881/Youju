@@ -10,11 +10,14 @@ import pytest
 import youju.adapters.models as models
 from tests.support import make_settings
 from youju.adapters.models import (
+    DASHSCOPE_RERANK_URL,
+    DashScopeRerankProvider,
     ModelError,
     OllamaChatProvider,
     OllamaEmbeddingProvider,
     OpenAICompatibleChatProvider,
     OpenAICompatibleEmbeddingProvider,
+    OpenAICompatibleRerankProvider,
     TEIRerankProvider,
     _post_json,
     _validate_vectors,
@@ -180,6 +183,41 @@ def test_build_models_selects_backend_and_optional_rerank():
     assert isinstance(gateway.rerank, TEIRerankProvider)
 
 
+def test_build_models_selects_dashscope_and_compatible_rerank():
+    dashscope = build_models(
+        make_settings(
+            model_backend="openai-compatible",
+            openai_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+            openai_api_key="shared-key",
+            rerank_backend="dashscope",
+            rerank_model="gte-rerank-v2",
+        )
+    )
+    assert isinstance(dashscope.rerank, DashScopeRerankProvider)
+    assert dashscope.rerank.api_key == "shared-key"
+    assert dashscope.rerank.url == DASHSCOPE_RERANK_URL
+
+    compat = build_models(
+        make_settings(
+            rerank_backend="openai-compatible",
+            rerank_url="https://dashscope.aliyuncs.com/compatible-api/v1/reranks",
+            rerank_model="qwen3-rerank",
+            rerank_api_key="rerank-secret",
+        )
+    )
+    assert isinstance(compat.rerank, OpenAICompatibleRerankProvider)
+    assert compat.rerank.api_key == "rerank-secret"
+
+
+def test_build_models_validates_rerank_backend_requirements():
+    with pytest.raises(ModelError, match="YOUJU_RERANK_API_KEY"):
+        build_models(make_settings(rerank_backend="dashscope", rerank_model="gte-rerank-v2"))
+    with pytest.raises(ModelError, match="YOUJU_RERANK_MODEL"):
+        build_models(make_settings(rerank_backend="dashscope", rerank_url="https://custom/rerank"))
+    with pytest.raises(ModelError, match="YOUJU_RERANK_URL"):
+        build_models(make_settings(rerank_backend="openai-compatible", rerank_model="qwen3-rerank"))
+
+
 # ---------------------------------------------------------------- 精排与重试
 
 
@@ -219,6 +257,109 @@ async def test_tei_rerank_handles_missing_scores_and_empty_input():
         scores = await provider.rerank("q", ["a", "b"])
     assert scores[0] == pytest.approx(models._sigmoid(1.0))
     assert scores[1] == 0.0  # 缺失条目按 0 兜底，不抛错
+
+
+async def test_dashscope_rerank_sends_native_payload_and_preserves_scores():
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers["authorization"]
+        seen["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "output": {
+                    "results": [
+                        {"index": 1, "relevance_score": 0.91},
+                        {"index": 0, "relevance_score": 0.12},
+                    ]
+                }
+            },
+        )
+
+    async with mock_client(handler) as client:
+        provider = DashScopeRerankProvider(client, "secret", "gte-rerank-v2")
+        assert await provider.rerank("q", []) == []
+        scores = await provider.rerank("报销标准", ["无关内容", "差旅报销标准"])
+
+    assert seen["url"] == DASHSCOPE_RERANK_URL
+    assert seen["auth"] == "Bearer secret"
+    assert seen["payload"] == {
+        "model": "gte-rerank-v2",
+        "input": {"query": "报销标准", "documents": ["无关内容", "差旅报销标准"]},
+        "parameters": {"return_documents": False, "top_n": 2},
+    }
+    assert scores == [pytest.approx(0.12), pytest.approx(0.91)]
+
+
+async def test_dashscope_rerank_rejects_malformed_payload():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"output": {}})
+
+    async with mock_client(handler) as client:
+        provider = DashScopeRerankProvider(client, "secret", "gte-rerank-v2")
+        with pytest.raises(ModelError, match="output.results"):
+            await provider.rerank("q", ["a"])
+
+
+@pytest.mark.parametrize(
+    "raw_body",
+    [
+        '{"output": {"results": [{"index": true, "relevance_score": 0.9}]}}',
+        '{"output": {"results": [{"index": 0, "relevance_score": NaN}]}}',
+        '{"output": {"results": [{"index": 0, "relevance_score": Infinity}]}}',
+        '{"output": {"results": [{"index": 0, "relevance_score": "not-a-number"}]}}',
+        '{"output": {"results": [{"index": 0, "relevance_score": true}]}}',
+    ],
+)
+async def test_dashscope_rerank_rejects_non_finite_or_bool_entries(raw_body: str):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=raw_body.encode("utf-8"),
+            headers={"content-type": "application/json"},
+        )
+
+    async with mock_client(handler) as client:
+        provider = DashScopeRerankProvider(client, "secret", "gte-rerank-v2")
+        with pytest.raises(ModelError, match="返回格式不合法"):
+            await provider.rerank("q", ["a", "b"])
+
+
+async def test_openai_compatible_rerank_sends_flat_payload():
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["auth"] = request.headers["authorization"]
+        seen["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {"index": 0, "relevance_score": 0.88},
+                    {"index": 1, "relevance_score": 0.05},
+                ]
+            },
+        )
+
+    async with mock_client(handler) as client:
+        provider = OpenAICompatibleRerankProvider(
+            client,
+            "https://dashscope.aliyuncs.com/compatible-api/v1/reranks",
+            "secret",
+            "qwen3-rerank",
+        )
+        scores = await provider.rerank("营收", ["Q3 营收 100 万", "无关"])
+
+    assert seen["auth"] == "Bearer secret"
+    assert seen["payload"] == {
+        "model": "qwen3-rerank",
+        "query": "营收",
+        "documents": ["Q3 营收 100 万", "无关"],
+        "top_n": 2,
+    }
+    assert scores == [pytest.approx(0.88), pytest.approx(0.05)]
 
 
 async def test_post_json_4xx_fails_fast_without_retry():

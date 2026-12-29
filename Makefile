@@ -34,6 +34,9 @@ test: ## 全量测试 + 覆盖率门禁（85%，与 CI 一致）
 eval: ## 检索/答案质量回归门禁（84 题 / 4 库）
 	$(PY) python -m tests.eval.gate --enforce
 
+eval-drift: ## 5 类真实迁移漂移 Mutation 回归门禁（无需外部依赖）
+	$(PY) python -m tests.eval.drift_mutations --enforce
+
 eval-update: ## 重新生成评测基线（改动后必须人工 review 再入库）
 	$(PY) python -m tests.eval.gate --update-baseline
 

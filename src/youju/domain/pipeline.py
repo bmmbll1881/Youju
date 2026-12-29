@@ -70,6 +70,16 @@ def answer_fingerprint(settings: Settings) -> str:
     提示词也进指纹（直接取 ``SYSTEM_PROMPT`` 的摘要）：改提示词却忘了清缓存，
     等于用旧行为解释新配置，这在排障时最难查。
     """
+    rerank_key_secret = (
+        settings.rerank_api_key or settings.openai_api_key
+        if settings.rerank_backend != "tei"
+        else None
+    )
+    rerank_key_digest = (
+        hashlib.sha256(rerank_key_secret.get_secret_value().encode("utf-8")).hexdigest()[:8]
+        if rerank_key_secret and rerank_key_secret.get_secret_value()
+        else ""
+    )
     payload = {
         "backend": settings.model_backend,
         "embedding": settings.embedding_model,
@@ -82,7 +92,16 @@ def answer_fingerprint(settings: Settings) -> str:
         "w_lexical": settings.rrf_weight_lexical,
         "bm25": [settings.bm25_k1, settings.bm25_b],
         "rerank_candidates": settings.rerank_candidates,
-        "rerank": bool(settings.rerank_url),
+        "rerank": (
+            [
+                settings.rerank_backend,
+                settings.rerank_model or "",
+                settings.rerank_url or "",
+                rerank_key_digest,
+            ]
+            if settings.rerank_enabled
+            else False
+        ),
         "rewrite": [settings.query_rewrite, settings.query_rewrite_max_queries],
         "gate": [
             settings.evidence_min_score,

@@ -35,6 +35,8 @@ reports/demo/*
 reports/samples/*
 !reports/samples/eval-qwen3.7-flash.md
 !reports/samples/eval-qwen3.7-flash.json
+!reports/samples/rerank-calibration.md
+!reports/samples/rerank-calibration.json
 !reports/verification/
 reports/verification/*
 !reports/verification/closeout-checks.md

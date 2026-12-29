@@ -56,7 +56,10 @@ class Settings(BaseSettings):
     # 超限直接 400；调大只影响吞吐，不影响结果。
     embedding_batch_size: int = 10
     model_timeout_seconds: float = 120.0
+    rerank_backend: Literal["tei", "dashscope", "openai-compatible"] = "tei"
     rerank_url: str | None = None
+    rerank_model: str | None = None
+    rerank_api_key: SecretStr | None = None
     parser_url: str | None = None
 
     chunk_overlap_chars: int = 80
@@ -94,6 +97,14 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> tuple[str, ...]:
         return tuple(item.strip() for item in self.cors_allow_origins.split(",") if item.strip())
+
+    @property
+    def rerank_enabled(self) -> bool:
+        if self.rerank_backend == "tei":
+            return bool(self.rerank_url)
+        if self.rerank_backend == "dashscope":
+            return bool(self.rerank_model)
+        return bool(self.rerank_url and self.rerank_model)
 
     @property
     def is_production(self) -> bool:

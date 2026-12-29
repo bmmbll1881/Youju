@@ -74,9 +74,14 @@ YOUJU_EMBEDDING_MODEL=text-embedding-v4
 YOUJU_EMBEDDING_DIMENSIONS=1024
 YOUJU_EMBEDDING_BATCH_SIZE=10
 YOUJU_CHAT_MODEL=qwen3.7-flash
+# 推荐精排默认搭配（标定后独立评估集 100% 不可答拦截、0% 误拒/误澄清，P50 增量 +163.3 ms）：
+YOUJU_RERANK_BACKEND=dashscope
+YOUJU_RERANK_MODEL=gte-rerank-v2
+YOUJU_EVIDENCE_MIN_SCORE=0.35
+YOUJU_EVIDENCE_MIN_MARGIN=0.15
 ```
 
-`YOUJU_EMBEDDING_BATCH_SIZE` 要按网关的单次条数上限设置（百炼 `text-embedding-v4` 是 10 条，超限 400），调大只影响吞吐。
+精排同时支持 `tei`、`dashscope`（百炼原生 `gte-rerank-v2`，自动复用 `YOUJU_OPENAI_API_KEY`）与 `openai-compatible`（百炼 `qwen3-rerank` 的 `/compatible-api/v1/reranks` 及 vLLM `/v1/rerank`）。`YOUJU_EMBEDDING_BATCH_SIZE` 要按网关的单次条数上限设置（百炼 `text-embedding-v4` 是 10 条，超限 400），调大只影响吞吐。
 
 换嵌入模型不能沿用旧索引：索引按「模型 + 维度」分表，模型不符时查询会以 `model_mismatch` 拒答，需要把文档重新灌入目标知识库才能恢复。缓存按 `backend/embedding/chat` 指纹自动失效。生成模型若默认开启思考模式，需在网关侧关闭，否则延迟与输出计费都会失控。
 
@@ -124,9 +129,11 @@ LocalLife 等 stdio 客户端可配置为：
 | [全量回归与静态检查](reports/verification/closeout-checks.md) | **294 项收集、292 通过、1 跳过、1 未选中（`-m "not live"`），代码覆盖率 93.39%**；`ruff` 与 `mypy` 全绿。 |
 | [合成语料门禁](reports/verification/closeout-eval.json) · [故障门禁](reports/verification/closeout-degraded.json) | 84 题确定性评测（`recall@5=1.0`，`faithfulness=0.953125`，`hallucination=0.0`，`abstention_precision=1.0`），注入劣化后 `GATE_BLOCKED` 阻断。 |
 | [真实模型抽检](reports/samples/eval-qwen3.7-flash.md) | 托管 API（`qwen3.7-flash` + `text-embedding-v4`）20 题抽检：可答题 **15/15（100.00%，全 `grounded`）**、不可答题 **5/5（100.00% 拒答）**、P50 `12373 ms` / P95 `26992 ms`。 |
+| [百炼精排标定与消融](reports/samples/rerank-calibration.md) | 10 篇企业文档 / 30 题（12 标定 + 18 独立评估）：推荐搭配 **`dashscope/gte-rerank-v2` + 标定门控 `0.35 / 0.15`**，不可答拦截率由无精排 `50.0%` 升至 **`100.0%`**（误拒/误澄清 `0.0%`），P50 延迟增量 `+163.3 ms`。 |
+| 5 类真实漂移 Mutation 门禁 | `uv run --locked python -m tests.eval.drift_mutations --enforce`（已纳入 CI）：覆盖小数切分、编号误抽、单 token 覆盖率、上级标题/跨节属性作用域、派生空值与数字子串边界，**5/5 正向回归 + 5/5 退化变异检出**。 |
 | [三幕演示](reports/demo/traceability.json) | 真实 PostgreSQL/pgvector 与 Redis，确定性模型替身，核对正常回答、原文与运行回查、未完成拒答、更新失败后旧版本未命中缓存仍可查询。 |
 
-[演示手册](docs/demo.md)包含复现命令与环境要求。`uv run --locked pytest tests/unit -q` 运行 227 项不依赖外部存储的单元测试；后续工程强化项见[待办清单](todo.md)。
+[演示手册](docs/demo.md)包含复现命令与环境要求。`uv run --locked pytest tests/unit -q` 运行 244 项不依赖外部存储的单元测试；后续工程强化项见[待办清单](todo.md)。
 
 ## 目录
 

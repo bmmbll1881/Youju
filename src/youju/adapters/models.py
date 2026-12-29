@@ -238,6 +238,150 @@ def _sigmoid(value: float) -> float:
     return exponent / (1.0 + exponent)
 
 
+DASHSCOPE_RERANK_URL = (
+    "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank"
+)
+
+
+def _clamp_probability(value: float) -> float:
+    return max(0.0, min(1.0, value))
+
+
+def _parse_rerank_scores(results: Any, count: int, *, label: str) -> list[float]:
+    if not isinstance(results, list):
+        raise ModelError(f"{label}返回格式不合法：缺少结果列表")
+    scores = [0.0] * count
+    for item in results:
+        if not isinstance(item, dict):
+            raise ModelError(f"{label}返回格式不合法：结果条目非对象")
+        index = item.get("index")
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise ModelError(f"{label}返回格式不合法：index 必须为整数")
+        if not (0 <= index < count):
+            continue
+        raw_value = item.get("relevance_score", item.get("score"))
+        if raw_value is None or isinstance(raw_value, bool):
+            raise ModelError(f"{label}返回格式不合法：缺少有效相关分")
+        try:
+            score = float(raw_value)
+        except (TypeError, ValueError) as error:
+            raise ModelError(f"{label}返回格式不合法：相关分无法解析") from error
+        if not math.isfinite(score):
+            raise ModelError(f"{label}返回格式不合法：相关分非有限数")
+        scores[index] = _clamp_probability(score)
+    return scores
+
+
+class DashScopeRerankProvider:
+    """阿里云百炼原生文本排序接口（如 gte-rerank-v2）。
+
+    百炼返回的 ``relevance_score`` 已是 ``[0, 1]`` 归一化相关分，不可再套 sigmoid，
+    否则分值会被压到 ``[0.5, 0.73]`` 导致门控 ``min_margin`` 失真。
+    """
+
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        api_key: str,
+        model: str,
+        url: str = DASHSCOPE_RERANK_URL,
+    ):
+        self.client = client
+        self.api_key = api_key
+        self.model = model
+        self.url = url
+
+    async def rerank(self, query: str, texts: Sequence[str]) -> list[float]:
+        if not texts:
+            return []
+        payload = {
+            "model": self.model,
+            "input": {"query": query, "documents": list(texts)},
+            "parameters": {"return_documents": False, "top_n": len(texts)},
+        }
+        data = await _post_json(
+            self.client,
+            self.url,
+            payload,
+            headers={"Authorization": f"Bearer {self.api_key}"},
+        )
+        output = data.get("output") if isinstance(data, dict) else None
+        results = output.get("results") if isinstance(output, dict) else None
+        return _parse_rerank_scores(results, len(texts), label="百炼精排 output.results ")
+
+
+class OpenAICompatibleRerankProvider:
+    """扁平兼容精排接口（百炼 qwen3-rerank /compatible-api/v1/reranks、vLLM /v1/rerank 等）。
+
+    ``relevance_score`` 已在 ``[0, 1]`` 区间，直接截断保护而不重复 sigmoid。
+    """
+
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        api_key: str,
+        model: str,
+    ):
+        self.client = client
+        self.url = url
+        self.api_key = api_key
+        self.model = model
+
+    async def rerank(self, query: str, texts: Sequence[str]) -> list[float]:
+        if not texts:
+            return []
+        payload = {
+            "model": self.model,
+            "query": query,
+            "documents": list(texts),
+            "top_n": len(texts),
+        }
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else None
+        data = await _post_json(self.client, self.url, payload, headers=headers)
+        results = data.get("results") if isinstance(data, dict) else None
+        return _parse_rerank_scores(results, len(texts), label="兼容精排 results ")
+
+
+def _build_rerank(client: httpx.AsyncClient, settings: Settings) -> RerankProvider | None:
+    backend = settings.rerank_backend
+    if backend == "tei":
+        return TEIRerankProvider(client, settings.rerank_url) if settings.rerank_url else None
+
+    if backend == "dashscope":
+        if not settings.rerank_model and not settings.rerank_url:
+            return None
+        if not settings.rerank_model:
+            raise ModelError("YOUJU_RERANK_MODEL 未配置，无法使用 dashscope 精排后端")
+        api_key_secret = settings.rerank_api_key or settings.openai_api_key
+        api_key = api_key_secret.get_secret_value() if api_key_secret else ""
+        if not api_key:
+            raise ModelError(
+                "YOUJU_RERANK_API_KEY 或 YOUJU_OPENAI_API_KEY 未配置，无法使用 dashscope 精排后端"
+            )
+        return DashScopeRerankProvider(
+            client,
+            api_key=api_key,
+            model=settings.rerank_model,
+            url=settings.rerank_url or DASHSCOPE_RERANK_URL,
+        )
+
+    if not settings.rerank_url and not settings.rerank_model:
+        return None
+    if not settings.rerank_url:
+        raise ModelError("YOUJU_RERANK_URL 未配置，无法使用 openai-compatible 精排后端")
+    if not settings.rerank_model:
+        raise ModelError("YOUJU_RERANK_MODEL 未配置，无法使用 openai-compatible 精排后端")
+    api_key_secret = settings.rerank_api_key or settings.openai_api_key
+    api_key = api_key_secret.get_secret_value() if api_key_secret else ""
+    return OpenAICompatibleRerankProvider(
+        client,
+        url=settings.rerank_url,
+        api_key=api_key,
+        model=settings.rerank_model,
+    )
+
+
 @dataclass
 class ModelBundle:
     embedding: EmbeddingProvider
@@ -277,5 +421,5 @@ def build_models(settings: Settings) -> ModelBundle:
         )
         chat = OpenAICompatibleChatProvider(client, base_url, api_key, settings.chat_model)
 
-    rerank = TEIRerankProvider(client, settings.rerank_url) if settings.rerank_url else None
+    rerank = _build_rerank(client, settings)
     return ModelBundle(embedding=embedding, chat=chat, rerank=rerank, client=client)

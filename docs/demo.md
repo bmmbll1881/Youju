@@ -22,6 +22,7 @@
 使用已经迁移的专用 PostgreSQL/pgvector 库、受限应用角色和独立 Redis 测试实例或逻辑库。按自己的测试环境设置 `YOUJU_TEST_DATABASE_URL` 和 `YOUJU_TEST_REDIS_URL`。默认地址为 `127.0.0.1:55432/youju` 和 `127.0.0.1:56379/0`。所用测试入口创建临时业务数据，请勿指向生产库。
 
 ```powershell
+uv run --locked python -m tests.eval.drift_mutations --enforce
 uv run --locked python -m scripts.demo_release --out "$env:TEMP/youju-demo.json"
 uv run --locked pytest tests/e2e/test_traceability_flow.py tests/e2e/test_incomplete_answer.py tests/e2e/test_document_lifecycle.py -q
 ```

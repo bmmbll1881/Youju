@@ -31,6 +31,31 @@ def test_hnsw_ef_search_changes_answer_fingerprint():
     )
 
 
+def test_rerank_backend_and_model_change_answer_fingerprint():
+    base = answer_fingerprint(make_settings())
+    dashscope_v2 = answer_fingerprint(
+        make_settings(rerank_backend="dashscope", rerank_model="gte-rerank-v2")
+    )
+    dashscope_other = answer_fingerprint(
+        make_settings(rerank_backend="dashscope", rerank_model="gte-rerank")
+    )
+    assert base != dashscope_v2
+    assert dashscope_v2 != dashscope_other
+    assert answer_fingerprint(
+        make_settings(
+            rerank_backend="dashscope",
+            rerank_model="gte-rerank-v2",
+            openai_api_key="key-a",
+        )
+    ) != answer_fingerprint(
+        make_settings(
+            rerank_backend="dashscope",
+            rerank_model="gte-rerank-v2",
+            openai_api_key="key-b",
+        )
+    )
+
+
 def test_cors_origins_are_trimmed_and_deduplicated_by_input():
     settings = make_settings(cors_allow_origins="https://a.example, https://b.example ,")
     assert settings.cors_origins == ("https://a.example", "https://b.example")
